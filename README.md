@@ -1,17 +1,19 @@
 # OpenPatch
 
 [![license: MIT](https://img.shields.io/badge/license-MIT-2ea44f.svg)](LICENSE)
-[![console: Rust + egui](https://img.shields.io/badge/console-Rust%20%2B%20egui-b7410e.svg)](https://www.rust-lang.org/)
+[![dashboard: React + Vite](https://img.shields.io/badge/dashboard-React%20%2B%20Vite-61dafb.svg)](https://react.dev/)
 [![server and agent: Go](https://img.shields.io/badge/server%20%26%20agent-Go-00add8.svg)](https://go.dev/)
 
 OpenPatch is a self-hosted patch management, local patch cache and live
-vulnerability assessment console for Windows, Linux and macOS fleets. It keeps
+vulnerability assessment platform for Windows, Linux and macOS fleets. It keeps
 approved update binaries on your own server, serves them over the LAN to
 outbound-only agents, and keeps working on networks that never reach the
 internet.
 
-It is MIT licensed and free to self-host. There is no vendor licence, no hosted
-service and no external object store.
+There is no desktop install and no separate web server to run. One Go server
+process serves both the browser dashboard and the API on port **3000**. The
+project is MIT licensed, free to self-host, and has no vendor licence, hosted
+service or external object store.
 
 ## What you get
 
@@ -29,24 +31,26 @@ service and no external object store.
   archives, and AD/LDAP computer discovery.
 - **Air-gapped transfers.** Signed `tar.zst` bundles move update catalogs and
   cached binaries between a connected staging server and an isolated site.
-- **Desktop console.** Fleet overview, endpoints, vulnerabilities, rings, cache,
-  deploy, security, audit and AI views. It opens with clearly labelled sample
-  data when no server is connected.
+- **Browser dashboard.** Fleet overview, endpoints, vulnerabilities, rings,
+  cache, deploy, security, audit and AI views in any modern browser, on any
+  operating system. No native client to install or update.
+- **Server and agent only.** The dashboard is compiled into the server binary.
+  There is no nginx tier, no Electron shell and no separate front-end service.
 
 ## At a glance
 
 | Part | What it is | How it runs |
 | --- | --- | --- |
-| Control plane | Go API for enrollment, mTLS PKI, RBAC, audit, feeds and rollouts | Docker service `server`, port **8080** |
-| Desktop console | Rust + egui operator window (`src/`) | Native app on the operator's computer |
+| Dashboard and API | Go server with the React 18 + TypeScript dashboard embedded | One process, port **3000** |
 | Endpoint agent | Go daemon that inventories a host and runs patch tasks (`agent/`) | Binary on each managed device |
 | PostgreSQL 18 | Fleet, patch, certificate and audit records | Docker service `postgres`, private to the stack |
 | Redis 7 | Task queues and rate limiting | Docker service `redis`, private to the stack |
 | AI copilot | Optional Ollama/OpenAI-compatible model | Disabled unless configured |
 
-Compose builds one OpenPatch image, `openpatch-server`. The console is a native
-window and the agents are binaries on the endpoints, so neither runs as a
-container.
+Compose builds one `openpatch-server` image. It compiles the dashboard, packages
+it into the server binary, and publishes the dashboard and API together on
+`http://localhost:3000`. The browser is always same-origin, so there is no CORS
+setup and no reverse proxy to configure. Agents are binaries on the endpoints.
 
 ## Screenshots
 
@@ -54,53 +58,32 @@ All images use the built-in sample fleet and generic example values.
 
 | Fleet overview | Endpoints |
 | --- | --- |
-| ![Fleet overview](docs/screenshots/overview.png) | ![Endpoints](docs/screenshots/endpoints.png) |
+| ![Fleet overview](docs/screenshots/web-overview.png) | ![Endpoints](docs/screenshots/web-endpoints.png) |
 
 | Vulnerabilities | Patch rings |
 | --- | --- |
-| ![Vulnerabilities](docs/screenshots/vulnerabilities.png) | ![Patch rings](docs/screenshots/rings.png) |
+| ![Vulnerabilities](docs/screenshots/web-vulnerabilities.png) | ![Patch rings](docs/screenshots/web-rings.png) |
 
 | Local patch cache | Deploy and directory |
 | --- | --- |
-| ![Patch cache](docs/screenshots/cache.png) | ![Deploy and directory](docs/screenshots/deploy.png) |
+| ![Patch cache](docs/screenshots/web-cache.png) | ![Deploy and directory](docs/screenshots/web-deploy.png) |
 
 | Security and access | Audit and reports |
 | --- | --- |
-| ![Security and access](docs/screenshots/security.png) | ![Audit and reports](docs/screenshots/audit.png) |
+| ![Security and access](docs/screenshots/web-security.png) | ![Audit and reports](docs/screenshots/web-audit.png) |
 
 ## Requirements
 
-- **Console:** Rust stable and the native libraries for egui (`cc`, OpenGL/GLX,
-  X11 or Wayland). On Arch: `base-devel clang libx11 libxkbcommon mesa`.
-- **Server:** Go 1.26+.
+- **Browser:** any current Chrome, Edge, Firefox or Safari. Nothing is
+  installed on the operator's computer.
+- **Server:** Go 1.26+ when running without Docker.
+- **Dashboard source:** Node 22+ to build the React bundle. Docker does this
+  automatically; a release binary already contains it.
 - **Agent:** Go 1.23+.
 - **Full stack:** Docker with Compose. PostgreSQL 18 and Redis 7 come from the
   Compose file and need no separate install.
 
-## Run the desktop console
-
-From the repository root:
-
-```bash
-cargo build
-cargo run
-```
-
-The console starts in sample mode with invented but clearly labelled data, so
-it is usable before any server exists. Use the connection panel in the top
-right to enter a server URL and admin token, then choose **Connect**.
-
-To launch straight into live mode:
-
-```bash
-cargo run -- --api http://localhost:8080 --api-token "$OPENPATCH_ADMIN_TOKEN"
-```
-
-The admin token is not issued by OpenPatch. Whoever runs the server sets
-`OPENPATCH_ADMIN_TOKEN` in `.env`; the connect panel can also generate one and
-write it to the local `.env` for you.
-
-## Deploy the control plane
+## Quick start with Docker
 
 On a fresh clone, prepare `.env` and the data folders:
 
@@ -113,28 +96,91 @@ with random values, matches the container user to your own UID/GID, and creates
 the data folders with the right permissions. It never prints a secret and never
 overwrites a value you have already changed, so it is safe to run again.
 
-Start the stack:
+Start the stack and open the dashboard:
 
 ```bash
 docker compose up -d --build
-curl -s http://localhost:8080/api/v1/health
-docker compose logs -f server
+curl -s http://localhost:3000/api/v1/health
+open http://localhost:3000
 ```
 
-Then connect the console with the admin token from `.env`. The API is the
-separate `server` service: PostgreSQL and Redis being up does not make port
-8080 answer.
+The `server` container serves `index.html`, the hashed assets and every API
+route from the same port. PostgreSQL and Redis stay on the private Compose
+network. Only port 3000 is published.
+
+## Run the server without Docker
+
+Keep PostgreSQL 18 and Redis 7 reachable (for example with
+`docker compose up -d postgres redis`), set `DATABASE_URL`, then:
+
+```bash
+make server
+```
+
+`make server` builds the dashboard into `web/dist` and starts the Go server on
+port 3000. The server finds the bundle automatically.
+
+To build a single self-contained binary and the agent:
+
+```bash
+make
+./openpatch-server          # dashboard and API on :3000
+```
+
+`make` compiles the dashboard into `./openpatch-server` with the `webui` build
+tag; the binary needs no `web/` folder at runtime. It can also save the
+dashboard to a PNG for documentation without a database:
+
+```bash
+./openpatch-server --screenshot docs/dashboard.png
+```
+
+If the dashboard has not been built yet, the API still starts and `/` explains
+the one command needed to build it.
+
+## Open the dashboard and connect
+
+Open **http://localhost:3000**. The page and API share an origin, so the
+**Connect server** URL can stay empty.
+
+The dashboard starts in sample mode with invented but clearly labelled data.
+To read the live control plane, choose **Connect server**, leave the server URL
+empty when using port 3000, and paste the admin token from the server `.env`.
+The mode badge changes from **SAMPLE** to **LIVE**, and the dashboard reads the
+same API the agent uses.
+
+The admin token is not issued by OpenPatch. Whoever runs the server sets
+`OPENPATCH_ADMIN_TOKEN` in `.env`. Keep it in a secret manager, not in the
+repository. An operator email and password (created with
+`OPENPATCH_BOOTSTRAP_EMAIL` / `OPENPATCH_BOOTSTRAP_PASSWORD`) is the
+no-token alternative.
+
+To change the dashboard during development:
+
+```bash
+cd web
+npm ci
+npm run dev      # http://localhost:5173, proxies /api to :3000
+npm run build    # static bundle in web/dist
+```
+
+On every server start the Go process serves that bundle at `/`. For a
+self-contained binary, `make` and the Docker image embed the bundle with the
+`webui` build tag.
 
 The settings below are the ones most deployments change:
 
 | Setting | Purpose |
 | --- | --- |
-| `OPENPATCH_ADMIN_TOKEN` | Bearer token for the console and admin API |
+| `OPENPATCH_ADMIN_TOKEN` | Bearer token for the dashboard and admin API |
 | `OPENPATCH_MASTER_KEY` | Seals saved AD/LDAP bind passwords with AES-256-GCM |
 | `POSTGRES_PASSWORD` | Password for the private PostgreSQL service |
 | `OPENPATCH_PUBLIC_URL` | Stable public URL used in agent download links |
+| `SERVER_PORT` | Published dashboard and API port (default `3000`) |
+| `OPENPATCH_ADDR` | Listen address inside the process (default `:3000`) |
+| `OPENPATCH_WEB_DIR` | Optional path to an external dashboard build |
 | `OPENPATCH_TLS_CERT_FILE`, `OPENPATCH_TLS_KEY_FILE` | Optional server TLS |
-| `OPENPATCH_ALLOWED_ORIGIN` | Browser origin allowed by the API |
+| `OPENPATCH_ALLOWED_ORIGIN` | Extra browser origin allowed when embedding the dashboard elsewhere |
 
 Migrations run automatically on server start. To apply them manually:
 
@@ -147,7 +193,7 @@ production checklist, see **[docs/deployment.md](docs/deployment.md)**.
 
 ## Connect endpoints
 
-1. Open **Deploy & directory** in the console and issue a one-use enrollment
+1. Open **Deploy & directory** in the dashboard and issue a one-use enrollment
    token.
 2. Download the installer for the platform, or export the Windows GPO package.
 3. Run the installer with the token. The agent enrolls outbound, stores its
@@ -177,21 +223,33 @@ The transfer workflow is described in
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
 | [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, patch rings, rollback, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
-| [Console](docs/console.md) | Views, sample/live mode, screenshot and layout flags, AI copilot |
+| [Dashboard](docs/web-console.md) | Views, sample/live mode, connecting, building and hosting |
 | [Security](SECURITY.md) | Internal CA, agent certificates, RBAC and audit |
 
 ## Build and test
 
 ```bash
-cargo build
-cargo test
-(cd server && go vet ./... && go test ./...)
+(cd web && npm ci && npm run build)
+(cd server && go vet ./... && go test ./... && go build ./...)
 (cd agent && go vet ./... && go build ./...)
 docker compose config
 ```
 
-Or run the complete release guard, which also checks for tracked secrets and
-takes one non-focusing screenshot:
+`make` builds a single `./openpatch-server` with the dashboard inside and the
+agent binary beside it. The server can also save its own dashboard picture with
+`./openpatch-server --screenshot docs/dashboard.png` (it launches the installed
+Chrome/Chromium headlessly; set `OPENPATCH_CHROME` if it is not on `PATH`).
+
+To prove the dashboard can be packaged into a single server binary:
+
+```bash
+cp -R web/dist server/internal/webui/dist
+(cd server && go build -tags webui ./cmd/server)
+```
+
+Or run the complete release guard, which checks tracked secrets, builds the
+dashboard, embeds it into the server, runs the tests, builds the agent and
+validates Compose:
 
 ```bash
 ./scripts/verify-release.sh
@@ -209,7 +267,7 @@ Actions.
 - Set `OPENPATCH_MASTER_KEY` before saving a directory bind password. Changing
   the key invalidates previously sealed secrets.
 - Keep the stack on localhost or put TLS in front of it before exposing it to a
-  network.
+  network. Serving the dashboard and API on one origin means one TLS endpoint.
 
 Report security problems privately using the process in [SECURITY.md](SECURITY.md).
 

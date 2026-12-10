@@ -1,0 +1,310 @@
+export type ViewId =
+  | "overview"
+  | "endpoints"
+  | "vulnerabilities"
+  | "rings"
+  | "cache"
+  | "deploy"
+  | "security"
+  | "audit"
+  | "copilot";
+
+export interface InstalledApp {
+  id: string;
+  node_id: string;
+  name: string;
+  version: string;
+  publisher: string;
+  source_manager: string;
+  cpe_string: string;
+  ecosystem?: string;
+  install_date?: string | null;
+  last_scanned?: string | null;
+}
+
+export interface Patch {
+  id: string;
+  node_id: string;
+  patch_cache_id?: string | null;
+  package_name: string;
+  current_version: string;
+  target_version: string;
+  severity: string;
+  advisory_id: string;
+  is_security: boolean;
+  status: string;
+  exit_code?: number | null;
+  error_log?: string;
+  installed_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NodeVuln {
+  cve_id: string;
+  cvss_v3_score: number;
+  epss_score: number;
+  severity: string;
+  description: string;
+  is_cisa_kev: boolean;
+  status: string;
+  detected_at?: string | null;
+  remediated_at?: string | null;
+}
+
+export interface ComplianceCheck {
+  node_id?: string;
+  check_id: string;
+  category: string;
+  title: string;
+  status: "pass" | "fail" | string;
+  evidence: string;
+  remediation_hint?: string;
+  checked_at?: string;
+}
+
+export interface Node {
+  id: string;
+  hostname: string;
+  fqdn: string;
+  ad_ou: string;
+  os_type: string;
+  os_version: string;
+  os_build: string;
+  kernel_version: string;
+  arch: string;
+  ip_address: string;
+  mac_address: string;
+  agent_version: string;
+  enrolled: boolean;
+  network_mode: string;
+  ring_id: string;
+  status: string;
+  pending_reboot: boolean;
+  last_seen?: string | null;
+  last_seen_seconds_ago?: number | null;
+  tags?: unknown;
+  created_at?: string;
+  updated_at?: string;
+  installed_apps_count: number;
+  pending_patches_count: number;
+  open_vulnerabilities_count: number;
+  critical_vulnerabilities_count: number;
+  installed_apps?: InstalledApp[];
+  patches?: Patch[];
+  vulnerabilities?: NodeVuln[];
+  compliance_checks?: ComplianceCheck[];
+}
+
+export interface Vulnerability {
+  cve_id: string;
+  cvss_v3_score: number;
+  epss_score: number;
+  severity: string;
+  description: string;
+  affected_cpe: string;
+  fixed_version: string;
+  is_cisa_kev: boolean;
+  published_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PatchCacheItem {
+  id: string;
+  os_type: string;
+  package_name: string;
+  version: string;
+  advisory_or_kb_id: string;
+  minio_object_key: string;
+  sha256_hash: string;
+  file_size_bytes: number;
+  download_status: string;
+  last_accessed_at?: string | null;
+  cached_at?: string | null;
+  created_at?: string;
+}
+
+export interface Ring {
+  id: string;
+  name: string;
+  priority_order: number;
+  auto_approve_severity: string;
+  maintenance_window_cron: string;
+  max_failure_percent_threshold: number;
+  reboot_policy: string;
+  node_count: number;
+  state: string;
+  pause_reason: string;
+  total_patches: number;
+  completed_patches: number;
+  failures: number;
+  progress: number;
+  within_window: boolean;
+  next_window?: string | null;
+}
+
+export interface EnrollmentToken {
+  id: string;
+  token_prefix: string;
+  note: string;
+  max_uses: number;
+  uses: number;
+  revoked: boolean;
+  expires_at: string;
+  used_at?: string | null;
+  created_at: string;
+  state: string;
+  token?: string;
+}
+
+export interface AuditLog {
+  id: number;
+  actor_id: string;
+  actor_type: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata?: unknown;
+  ip_address: string;
+  created_at: string;
+}
+
+export interface CertificateRecord {
+  serial: string;
+  node_id: string;
+  hostname: string;
+  fingerprint: string;
+  expires_at: string;
+  revoked_at?: string | null;
+  revoked_by: string;
+  reason: string;
+  created_at: string;
+  state: string;
+}
+
+export interface DeploymentTarget {
+  hostname: string;
+  fqdn?: string;
+  ou?: string;
+  os?: string;
+  ring?: string;
+  node_id?: string;
+  enrolled: boolean;
+  agent_state: string;
+  agent_version?: string;
+  last_seen?: string | null;
+  last_seen_seconds_ago?: number | null;
+}
+
+export interface DeploymentJob {
+  id: string;
+  method: string;
+  ring_id: string;
+  status: string;
+  created_by: string;
+  token_prefix: string;
+  artifact_name: string;
+  targets: DeploymentTarget[];
+  target_count: number;
+  enrolled_count: number;
+  online_count: number;
+  pending_count: number;
+  progress_percent: number;
+  dispatched_at?: string | null;
+  last_error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BundleTransfer {
+  id: string;
+  filename: string;
+  direction: string;
+  size_bytes: number;
+  sha256: string;
+  status: string;
+  file_count: number;
+  artifact_count: number;
+  signer_fingerprint: string;
+  created_by: string;
+  error: string;
+  created_at: string;
+}
+
+export interface FeedState {
+  feed: string;
+  status: string;
+  records: number;
+  error: string;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+}
+
+export interface DirectoryIntegration {
+  id: string;
+  host: string;
+  port: number;
+  use_tls: boolean;
+  bind_dn: string;
+  base_dn: string;
+  ou_ring_mappings?: unknown;
+  group_role_mappings?: unknown;
+  user_filter?: string;
+  computer_filter?: string;
+  username_attribute?: string;
+  sync_interval_seconds: number;
+  enabled: boolean;
+  secret_set: boolean;
+  tls_verify?: boolean;
+  tls_ca_pem?: string;
+  last_sync_at?: string | null;
+  last_error?: string;
+}
+
+export interface DistributionTotals {
+  nodes: number;
+  online: number;
+  cache_bytes: number;
+  open_vulnerabilities: number;
+  kev_vulnerabilities: number;
+  enrolled_last_24h: number;
+}
+
+export interface PkiStatus {
+  root_ca_configured?: boolean;
+  root_ca_pem?: string;
+  root_ca_fingerprint?: string;
+  root_ca_expires_at?: string;
+  revoked_serials?: number;
+  issued_serials?: number;
+  note?: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  ip_address: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export interface FleetSnapshot {
+  totals: DistributionTotals;
+  nodes: Node[];
+  vulnerabilities: Vulnerability[];
+  cache: PatchCacheItem[];
+  rings: Ring[];
+  tokens: EnrollmentToken[];
+  audit: AuditLog[];
+  certificates: CertificateRecord[];
+  deployments: DeploymentJob[];
+  bundles: BundleTransfer[];
+  feeds: FeedState[];
+  directory: DirectoryIntegration | null;
+  pki: PkiStatus | null;
+  sessions: SessionInfo[];
+}
+
+export type Mode = "sample" | "live";

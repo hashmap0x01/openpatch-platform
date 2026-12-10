@@ -12,6 +12,7 @@ import (
 type Config struct {
 	Addr            string
 	PublicURL       string
+	WebDir          string
 	DatabaseURL     string
 	RedisAddr       string
 	AdminToken      string
@@ -66,12 +67,13 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		Addr:            env("OPENPATCH_ADDR", ":8080"),
-		PublicURL:       strings.TrimRight(env("OPENPATCH_PUBLIC_URL", "http://localhost:8080"), "/"),
+		Addr:            env("OPENPATCH_ADDR", ":3000"),
+		PublicURL:       strings.TrimRight(env("OPENPATCH_PUBLIC_URL", "http://localhost:3000"), "/"),
+		WebDir:          env("OPENPATCH_WEB_DIR", ""),
 		DatabaseURL:     env("DATABASE_URL", "postgres://openpatch:openpatch_dev_change_me@localhost:5432/openpatch?sslmode=disable"),
 		RedisAddr:       env("REDIS_ADDR", "localhost:6379"),
 		AdminToken:      env("OPENPATCH_ADMIN_TOKEN", ""),
-		AllowedOrigin:   env("OPENPATCH_ALLOWED_ORIGIN", "http://localhost:5173"),
+		AllowedOrigin:   env("OPENPATCH_ALLOWED_ORIGIN", "http://localhost:3000"),
 		MigrationsDir:   env("MIGRATIONS_DIR", ""),
 		MigrateOnStart:  envBool("MIGRATE_ON_START", true),
 		HeartbeatEvery:  envDuration("OPENPATCH_HEARTBEAT_INTERVAL", 30*time.Second),

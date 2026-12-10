@@ -21,6 +21,7 @@ import (
 	"github.com/openpatch/server/internal/secret"
 	"github.com/openpatch/server/internal/store"
 	"github.com/openpatch/server/internal/va"
+	"github.com/openpatch/server/internal/webui"
 )
 
 type API struct {
@@ -192,7 +193,18 @@ func (a *API) Routes() http.Handler {
 
 	mux.Handle("GET /api/v1/keygen", a.requirePerm("*", http.HandlerFunc(a.generateKey)))
 
+	// Unknown API paths stay JSON instead of falling through to the dashboard.
+	mux.HandleFunc("GET /api/", a.apiNotFound)
+
+	// The compiled React dashboard is served by the same process and port as
+	// the API. A deep link such as /rings is handled by the single-page app.
+	mux.Handle("GET /", webui.Handler(a.cfg.WebDir))
+
 	return a.middleware(mux)
+}
+
+func (a *API) apiNotFound(w http.ResponseWriter, r *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "no such API endpoint: "+r.URL.Path)
 }
 
 func (a *API) middleware(next http.Handler) http.Handler {

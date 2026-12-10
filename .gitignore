@@ -27,14 +27,20 @@ id_ed25519*
 *.backup
 *.bak
 
-# Build products and tool state.
-/target/
+# Build products and tool state. The dashboard is compiled into the server
+# image; it is not committed.
+/server/internal/webui/dist/
 /server/openpatch-server
+/openpatch-server
+/openpatch-agent
 /agent/openpatch-agent-*
 *.exe
 *.msi
 coverage.out
 *.test
+*.tsbuildinfo
+/web/node_modules/
+/web/dist/
 .DS_Store
 Thumbs.db
 

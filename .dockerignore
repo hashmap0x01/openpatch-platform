@@ -1,4 +1,4 @@
-# Never send local secrets, runtime state or desktop build output to a build.
+# Never send local secrets, runtime state or build output to a build.
 .git
 .gitignore
 .env
@@ -9,6 +9,10 @@ shots
 checks
 data
 certs
+web/node_modules
+web/dist
+server/internal/webui/dist
+server/openpatch-server
 *.pem
 *.key
 *.crt

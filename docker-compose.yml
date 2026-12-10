@@ -2,19 +2,17 @@
 #
 #   ./scripts/bootstrap.sh          # creates .env, secrets and data folders
 #   docker compose up -d --build
-#   curl http://localhost:8080/api/v1/health
+#   open http://localhost:3000      # dashboard and API, one server process
 #
 # PostgreSQL 18 and Redis 7 are the only infrastructure services. Patch
 # artifacts live on local disk (./data/patch-cache), so no object-store image
-# or external registry credential is required. The desktop console is a native
-# Rust app, so it is not a container. Point it at http://localhost:8080 with the
-# admin token from your .env file.
+# or external registry credential is required. The Go server embeds the
+# compiled React dashboard and serves it together with the API on port 3000;
+# there is no separate web container or nginx tier.
 #
-# The API itself is the separate "server" service below. PostgreSQL and Redis
-# being up do not make http://localhost:8080 answer: the server container must
-# be running too. Only the API port is published to the host; PostgreSQL and
-# Redis stay on the private Compose network so another PostgreSQL/Redis already
-# installed on this machine cannot block the stack with a port conflict.
+# Only port 3000 is published to the host. PostgreSQL and Redis stay on the
+# private Compose network so another PostgreSQL/Redis already installed on this
+# machine cannot block the stack with a port conflict.
 name: openpatch
 
 services:
@@ -59,7 +57,7 @@ services:
     restart: unless-stopped
     # Run as the host user that owns ./data (default 1000). The image's
     # built-in openpatch user (10001) cannot read a bind-mounted CA key that
-    # belongs to the desktop user, which used to make the API restart-loop.
+    # belongs to the host user, which used to make the API restart-loop.
     # On a machine whose user is not 1000, set OPENPATCH_UID/OPENPATCH_GID in
     # .env to `id -u` and `id -g`.
     user: "${OPENPATCH_UID:-1000}:${OPENPATCH_GID:-1000}"
@@ -69,13 +67,13 @@ services:
       redis:
         condition: service_healthy
     environment:
-      OPENPATCH_ADDR: ":8080"
+      OPENPATCH_ADDR: ":3000"
       # PostgreSQL 18 service name inside the Compose network.
       DATABASE_URL: postgres://${POSTGRES_USER:-openpatch}:${POSTGRES_PASSWORD:-openpatch_dev_change_me}@postgres:5432/${POSTGRES_DB:-openpatch}?sslmode=disable
       # Redis 7 service name inside the Compose network.
       REDIS_ADDR: redis:6379
       OPENPATCH_ADMIN_TOKEN: ${OPENPATCH_ADMIN_TOKEN:-change-me-admin-token}
-      OPENPATCH_ALLOWED_ORIGIN: ${OPENPATCH_ALLOWED_ORIGIN:-http://localhost:5173}
+      OPENPATCH_ALLOWED_ORIGIN: ${OPENPATCH_ALLOWED_ORIGIN:-http://localhost:3000}
       # Leave blank to derive agent download links from the request host.
       # Set a stable https URL when the API is behind a reverse proxy.
       OPENPATCH_PUBLIC_URL: ${OPENPATCH_PUBLIC_URL:-}
@@ -108,7 +106,7 @@ services:
       OPENPATCH_DIRECTORY_PORT: ${OPENPATCH_DIRECTORY_PORT:-389}
       OPENPATCH_DIRECTORY_BASE_DN: ${OPENPATCH_DIRECTORY_BASE_DN:-}
     ports:
-      - "${SERVER_PORT:-8080}:8080"
+      - "${SERVER_PORT:-3000}:3000"
     volumes:
       - ./migrations:/migrations:ro
       - ./data/ca:/data/ca

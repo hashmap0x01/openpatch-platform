@@ -111,15 +111,16 @@ A failed bind returns the LDAP result code as an actionable message:
 
 Local password and token sign-in continue to work alongside directory sign-in.
 
-## Direct directory mode
+## Server-side directory access
 
-When no control plane is connected, **Test connection** and **Discover
-computers** query the directory directly from the desktop app over plain LDAP.
-The bind password stays in memory for that request only. The status line says
-`DIRECT AD` and the rows are labelled as coming from the directory.
+The browser dashboard never connects to Active Directory or LDAP directly; the
+bind password and LDAP traffic stay on the control plane. **Test connection**
+and **Discover computers** call the server, which performs the bind over plain
+LDAP, StartTLS or LDAPS according to the saved integration. The status line says
+`LIVE AD` after a successful server-side discovery.
 
-On a live connection, the **Discovered computers** view shows **LIVE AD** only
-after a successful server-side discovery. A failed or empty live search clears
+When no control plane is connected, the Deploy view shows labelled sample rows
+and says that no directory was contacted. A failed or empty live search clears
 the sample rows instead of leaving them on screen.
 
 ## Storage and security

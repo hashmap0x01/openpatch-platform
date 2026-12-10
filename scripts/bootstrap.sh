@@ -86,5 +86,5 @@ chmod 600 .env
 echo
 echo "Local secrets and folders are ready (values were not printed)."
 echo "Start the stack:   docker compose up -d --build"
-echo "Health check:      curl -fsS http://localhost:8080/api/v1/health"
-echo "Open the console:  cargo run"
+echo "Health check:      curl -fsS http://localhost:3000/api/v1/health"
+echo "Open the dashboard: http://localhost:3000"

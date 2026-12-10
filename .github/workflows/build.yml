@@ -10,39 +10,37 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build and test
+  dashboard:
+    name: Dashboard
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Install native libraries for the desktop console
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev \
-            libwayland-dev libxcb1-dev xvfb
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Node
+        uses: actions/setup-node@v4
         with:
-          components: rustfmt
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
 
-      - name: Build the desktop console
-        run: cargo build --locked
+      - name: Build the dashboard
+        working-directory: web
+        run: npm run build
 
-      - name: Test the desktop console
-        run: cargo test --locked
+      - name: Check the bundle exists
+        run: test -s web/dist/index.html
 
-      - name: Draw and save the console window
-        run: |
-          xvfb-run -a cargo run --locked -- --screenshot "$RUNNER_TEMP/openpatch.png"
-          test -s "$RUNNER_TEMP/openpatch.png"
+  build:
+    name: Server and agent
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -50,12 +48,24 @@ jobs:
           go-version: "1.26"
           cache: false
 
-      - name: Check the server
+      - name: Test the server
         working-directory: server
         run: |
           go vet ./...
           go test ./...
           go build ./...
+
+      - name: Build the dashboard into the server
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          rm -rf ../server/internal/webui/dist
+          cp -R dist ../server/internal/webui/dist
+
+      - name: Verify the packaged dashboard
+        working-directory: server
+        run: go build -tags webui -o openpatch-server ./cmd/server
 
       - name: Check the agent
         working-directory: agent

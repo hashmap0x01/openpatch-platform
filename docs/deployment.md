@@ -1,9 +1,10 @@
 # Deployment guide
 
-This guide covers the OpenPatch control plane: PostgreSQL, Redis and the Go API
-in Docker Compose, plus the settings and checks needed for a production
-install. For the desktop window and endpoint agents, see
-[console.md](console.md) and [endpoints.md](endpoints.md).
+This guide covers the OpenPatch stack: PostgreSQL, Redis, and the Go server that
+serves the browser dashboard and API together in Docker Compose, plus the
+settings and checks needed for a production install. For the dashboard itself
+and endpoint agents, see [web-console.md](web-console.md) and
+[endpoints.md](endpoints.md).
 
 ## Requirements
 
@@ -12,7 +13,8 @@ install. For the desktop window and endpoint agents, see
   host UID/GID that owns `./data`.
 - Enough disk for the patch cache. The cache is the main capacity driver; plan
   for the update sets you intend to mirror.
-- Port 8080 published on the LAN, or a reverse proxy in front of it.
+- Port 3000 published on the LAN, or a reverse proxy in front of it. The same
+  port serves the dashboard, the API and the health endpoint.
 
 ## Prepare the environment
 
@@ -47,14 +49,17 @@ cannot write its cache.
 
 ```bash
 docker compose up -d --build
-curl -s http://localhost:8080/api/v1/health
+curl -s http://localhost:3000/api/v1/health
+open http://localhost:3000
 docker compose logs -f server
 ```
 
 The Compose file uses `postgres:18-alpine`, `redis:7-alpine` and local disk
-storage under `./data/patch-cache`. There is no MinIO/S3 container and no
-external registry credential. Only the API port is published; PostgreSQL and
-Redis stay on the private Compose network.
+storage under `./data/patch-cache`. There is no MinIO/S3 container, no external
+registry credential, no nginx tier and no separate web container. The Go server
+image compiles the React dashboard into the binary and serves it together with
+the API on port 3000, so the browser stays same-origin. Only port 3000 is
+published; PostgreSQL and Redis stay on the private Compose network.
 
 If an older PostgreSQL 16 volume is present, run `docker compose down -v` once
 before starting PostgreSQL 18, or point `DATABASE_URL` at the existing 18
@@ -92,10 +97,12 @@ development calls.
 | `POSTGRES_DB` | `openpatch` | Database name |
 | `POSTGRES_USER` | `openpatch` | Database user |
 | `POSTGRES_PASSWORD` | generated | Database password |
-| `SERVER_PORT` | `8080` | Published API port |
+| `SERVER_PORT` | `3000` | Published dashboard and API port |
+| `OPENPATCH_ADDR` | `:3000` | Listen address inside the server process |
+| `OPENPATCH_WEB_DIR` | empty | Optional external dashboard build to serve |
 | `OPENPATCH_ADMIN_TOKEN` | generated | Admin bearer token |
 | `OPENPATCH_MASTER_KEY` | generated | AES-256-GCM key for sealed secrets |
-| `OPENPATCH_ALLOWED_ORIGIN` | `http://localhost:5173` | Allowed browser origin |
+| `OPENPATCH_ALLOWED_ORIGIN` | `http://localhost:3000` | Allowed origin when the console is hosted separately |
 | `OPENPATCH_PUBLIC_URL` | empty | Stable URL used in agent links |
 | `OPENPATCH_FEED_SYNC` | `true` | Upstream CVE/KEV/EPSS sync |
 | `OPENPATCH_OLLAMA_URL` | empty | Optional OpenAI-compatible endpoint |
@@ -186,10 +193,10 @@ previous tag and rebuild; database migrations may need a matching restore.
 
 ## Troubleshooting
 
-- **Console says API DOWN while PostgreSQL and Redis are running.** Those are
+- **Dashboard says API DOWN while PostgreSQL and Redis are running.** Those are
   databases, not the API. Start the `server` service and check
-  `curl http://localhost:8080/api/v1/health`. The console's **Self-host stack**
-  view shows each component.
+  `curl http://localhost:3000/api/v1/health`. The dashboard and API must come
+  from the same server process.
 - **Port conflict on 5432 or 6379.** This stack does not publish PostgreSQL or
   Redis to the host. Update an older checkout, or stop the process that owns
   the port.

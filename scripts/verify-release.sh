@@ -4,9 +4,9 @@
 #   ./scripts/verify-release.sh
 #
 # It checks that no runtime state or obvious secret is tracked, builds the
-# console, server and agent, runs the tests, validates Compose and takes one
-# non-focusing screenshot. It does not print secret values and does not start a
-# long-running service. Run it from any clone of the repository.
+# dashboard, server and agent, runs the tests, validates Compose and proves the
+# server can package the dashboard into its binary. It does not print secret
+# values and does not start a long-running service.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0
@@ -36,11 +36,14 @@ else
     echo "ok: no private key header or provider token found"
 fi
 
-section "console build"
-cargo build
-
-section "console tests"
-cargo test --quiet
+section "dashboard build"
+(
+    cd web
+    npm ci --no-audit --no-fund
+    npm run build
+)
+test -s web/dist/index.html
+echo "ok: dashboard bundles into web/dist"
 
 section "server checks"
 (
@@ -48,6 +51,17 @@ section "server checks"
     go vet ./...
     go test ./...
 )
+
+section "embedded dashboard build"
+rm -rf server/internal/webui/dist
+cp -R web/dist server/internal/webui/dist
+(
+    cd server
+    go build -tags webui -o openpatch-server ./cmd/server
+)
+test -s server/openpatch-server
+echo "ok: the server binary packages the dashboard"
+rm -f server/openpatch-server
 
 section "agent build"
 (
@@ -60,15 +74,9 @@ section "Compose file"
 docker compose config --quiet
 echo "ok: Compose config validates"
 
-section "non-focusing screenshot"
-shot_dir="$(mktemp -d)"
-cargo run --quiet -- --screenshot "$shot_dir/release.png"
-test -s "$shot_dir/release.png"
-echo "ok: saved $(stat -c %s "$shot_dir/release.png" 2>/dev/null || stat -f %z "$shot_dir/release.png") bytes to $shot_dir/release.png"
-
 section "result"
 if [ "$fail" -ne 0 ]; then
     echo "FAIL: review the messages above before sharing this copy."
     exit 1
 fi
-echo "PASS: this copy builds and contains no tracked runtime secrets."
+echo "PASS: this web-only copy builds and contains no tracked runtime secrets."

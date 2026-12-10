@@ -22,7 +22,7 @@ openssl rand -base64 32
 # OPENPATCH_BOOTSTRAP_PASSWORD=<at least 10 characters>
 
 docker compose up -d --build
-curl -s http://localhost:8080/api/v1/health
+curl -s http://localhost:3000/api/v1/health
 ```
 
 `OPENPATCH_CA_DIR` defaults to `/data/ca` inside the server container and is
@@ -37,7 +37,7 @@ verification, `OPENPATCH_CLIENT_CA_FILE`.
 ADMIN_TOKEN='change-me-admin-token' # value from .env
 
 # Issue a one-use enrollment token.
-ENROLL=$(curl -s -X POST http://localhost:8080/api/v1/tokens \
+ENROLL=$(curl -s -X POST http://localhost:3000/api/v1/tokens \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"note":"linux canary","expires_in_hours":24,"max_uses":1}' \
@@ -46,7 +46,7 @@ ENROLL=$(curl -s -X POST http://localhost:8080/api/v1/tokens \
 # Run one agent. It enrolls, stores the certificate state under
 # OPENPATCH_DATA_DIR (default /var/lib/openpatch) and then heartbeats.
 cd ../agent
-OPENPATCH_SERVER_URL=http://localhost:8080 \
+OPENPATCH_SERVER_URL=http://localhost:3000 \
 OPENPATCH_DATA_DIR=/tmp/openpatch-agent \
 OPENPATCH_ENROLLMENT_TOKEN="$ENROLL" \
 go run .
@@ -56,16 +56,16 @@ The agent renews automatically when the certificate is within 14 days of
 expiry. To inspect or revoke certificates:
 
 ```bash
-curl -s http://localhost:8080/api/v1/certificates \
+curl -s http://localhost:3000/api/v1/certificates \
   -H "Authorization: Bearer $ADMIN_TOKEN" | jq '.certificates[] | {serial,hostname,state,expires_at}'
 
 SERIAL=1234567890 # from the previous command
-curl -s -X POST "http://localhost:8080/api/v1/certificates/$SERIAL/revoke" \
+curl -s -X POST "http://localhost:3000/api/v1/certificates/$SERIAL/revoke" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"reason":"key_compromise"}'
 
-curl -s http://localhost:8080/api/v1/pki/crl.pem \
+curl -s http://localhost:3000/api/v1/pki/crl.pem \
   | openssl crl -inform PEM -text -noout
 ```
 
@@ -76,34 +76,34 @@ directory account. Session tokens start with `op_sess_` and expire after
 `OPENPATCH_SESSION_TTL` (default 12h).
 
 ```bash
-LOGIN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+LOGIN=$(curl -s -X POST http://localhost:3000/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@corp.internal","password":"<bootstrap password>"}')
 SESSION=$(echo "$LOGIN" | jq -r .token)
 echo "$LOGIN" | jq '{role,via,expires_at}'
 
-curl -s http://localhost:8080/api/v1/auth/me \
+curl -s http://localhost:3000/api/v1/auth/me \
   -H "Authorization: Bearer $SESSION" | jq
 
 # Create an auditor, then prove they cannot create enrollment tokens.
-curl -s -X POST http://localhost:8080/api/v1/users \
+curl -s -X POST http://localhost:3000/api/v1/users \
   -H "Authorization: Bearer $SESSION" \
   -H 'Content-Type: application/json' \
   -d '{"email":"auditor@corp.internal","display_name":"Security Auditor","password":"long-enough-password","role":"security_auditor"}'
 
-AUDIT_LOGIN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+AUDIT_LOGIN=$(curl -s -X POST http://localhost:3000/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"auditor@corp.internal","password":"long-enough-password"}')
 AUDIT_SESSION=$(echo "$AUDIT_LOGIN" | jq -r .token)
 
 # Expected: HTTP 403, because security_auditor has no tokens:write permission.
-curl -i -X POST http://localhost:8080/api/v1/tokens \
+curl -i -X POST http://localhost:3000/api/v1/tokens \
   -H "Authorization: Bearer $AUDIT_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{"note":"must fail"}'
 
 # Expected: HTTP 200, because security_auditor has audit:read.
-curl -s "http://localhost:8080/api/v1/audit-logs?limit=5" \
+curl -s "http://localhost:3000/api/v1/audit-logs?limit=5" \
   -H "Authorization: Bearer $AUDIT_SESSION" | jq '.audit_logs | length'
 ```
 
@@ -149,18 +149,18 @@ jq -n --arg ca "$CA" '{
   enabled:true
 }' > /tmp/openpatch-directory.json
 
-curl -s -X PUT http://localhost:8080/api/v1/integrations/directory \
+curl -s -X PUT http://localhost:3000/api/v1/integrations/directory \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   --data @/tmp/openpatch-directory.json | jq '.integration | {host,enabled,secret_set,tls_verify}'
 
-curl -s -X POST http://localhost:8080/api/v1/integrations/directory/test \
+curl -s -X POST http://localhost:3000/api/v1/integrations/directory/test \
   -H "Authorization: Bearer $ADMIN_TOKEN" | jq
 
-curl -s -X POST http://localhost:8080/api/v1/integrations/directory/discover \
+curl -s -X POST http://localhost:3000/api/v1/integrations/directory/discover \
   -H "Authorization: Bearer $ADMIN_TOKEN" | jq
 
-curl -s -X POST http://localhost:8080/api/v1/integrations/directory/sync \
+curl -s -X POST http://localhost:3000/api/v1/integrations/directory/sync \
   -H "Authorization: Bearer $ADMIN_TOKEN" | jq
 ```
 
@@ -180,7 +180,7 @@ Disable the connector at any time without deleting its config:
 ```bash
 jq '.enabled = false | del(.bind_password)' /tmp/openpatch-directory.json \
   > /tmp/openpatch-directory-off.json
-curl -s -X PUT http://localhost:8080/api/v1/integrations/directory \
+curl -s -X PUT http://localhost:3000/api/v1/integrations/directory \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   --data @/tmp/openpatch-directory-off.json | jq '.integration.enabled'
@@ -191,8 +191,8 @@ curl -s -X PUT http://localhost:8080/api/v1/integrations/directory \
 The copilot is advisory and does not receive a write tool.
 
 - Prefer the control-plane route (`OPENPATCH_OLLAMA_URL`, `OPENPATCH_OLLAMA_MODEL`)
-  where the key and prompts stay on the server. A direct desktop endpoint is for
-  evaluation or a local model; its key is held in memory only.
+  where the key and prompts stay on the server. The dashboard has no direct
+  provider connection and never holds a model key.
 - The prompt contains fleet counts, CVE ids, ring names and failure text. It does
   not contain agent secrets, bind passwords, API keys or personal data.
 - Model output never approves, caches, pushes or rolls back. Those remain
@@ -211,8 +211,8 @@ The copilot is optional and advisory. Keep it that way:
   the control plane's configured model. A hosted API is opt-in.
 - The prompt carries fleet counts, CVE ids, ring names and failure text. Never
   include agent secrets, bind passwords, API keys or personal data.
-- Keep keys on the control plane for production. The desktop's direct-provider
-  mode holds the key in memory only; it is not written to disk or the audit log.
+- Keep keys on the control plane. The dashboard only calls the server's model
+  route; it has no direct-provider mode and never stores a provider key.
 - Treat package names, log lines and vendor text as untrusted data. The system
   prompt says so, and the model has no tool that can approve, cache, push or
   roll back.

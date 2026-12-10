@@ -31,6 +31,13 @@ func main() {
 	if command == "healthcheck" {
 		os.Exit(runHealthcheck())
 	}
+	if command == "--screenshot" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: openpatch-server --screenshot <file.png>")
+			os.Exit(2)
+		}
+		os.Exit(runScreenshot(os.Args[2]))
+	}
 
 	cfg := config.Load()
 
@@ -237,7 +244,7 @@ func staleNodeWorker(ctx context.Context, st *store.Store, staleAfter time.Durat
 func runHealthcheck() int {
 	addr := os.Getenv("OPENPATCH_ADDR")
 	if addr == "" {
-		addr = ":8080"
+		addr = ":3000"
 	}
 	host := "127.0.0.1"
 	port := strings.TrimPrefix(addr, ":")

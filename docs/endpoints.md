@@ -26,7 +26,7 @@ Tokens are one-use by default and expire. Issue one per machine, or raise
 
 ```bash
 ADMIN_TOKEN='<OPENPATCH_ADMIN_TOKEN>'
-BASE=http://localhost:8080
+BASE=http://localhost:3000
 
 ENROLL=$(curl -s -X POST "$BASE/api/v1/tokens" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -71,13 +71,13 @@ Generate one enrollment token per batch, then place the installer on a share
 readable by `Domain Computers`:
 
 ```powershell
-Invoke-WebRequest "http://openpatch.example.internal:8080/api/v1/agents/install.ps1" `
+Invoke-WebRequest "http://openpatch.example.internal:3000/api/v1/agents/install.ps1" `
   -OutFile "\\fileserver\openpatch\install.ps1"
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File "\\fileserver\openpatch\install.ps1" `
   -Token "<enrollment-token>" `
-  -ServerUrl "https://openpatch.example.internal:8080"
+  -ServerUrl "https://openpatch.example.internal:3000"
 ```
 
 Use it as a GPO startup script, or wrap it in an MSI for Intune or SCCM. Keep

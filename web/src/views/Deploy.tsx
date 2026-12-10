@@ -1,0 +1,682 @@
+import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  Check,
+  ChevronRight,
+  CloudDownload,
+  Copy,
+  Download,
+  FileArchive,
+  KeyRound,
+  Laptop,
+  Loader2,
+  Monitor,
+  Network,
+  Play,
+  Plus,
+  Rocket,
+  Server,
+  ShieldCheck,
+  Terminal,
+  Users,
+  Zap,
+} from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useFleet } from "@/lib/fleet";
+import { useShell } from "@/lib/shell";
+import {
+  createToken,
+  discoverDirectory,
+  downloadWithToken,
+  gpoUrl,
+  createDeployment,
+  revokeToken,
+  saveDirectory,
+  syncDirectory,
+  testDirectory,
+} from "@/lib/api";
+import {
+  bytes,
+  fmtDate,
+  fmtDateTime,
+  humanStatus,
+  relTime,
+  ringLabel,
+  statusTone,
+} from "@/lib/format";
+import { SAMPLE_DISCOVERED } from "@/data/sample";
+import type { EnrollmentToken } from "@/lib/types";
+import {
+  Badge,
+  Card,
+  CopyButton,
+  EmptyState,
+  Modal,
+  ProgressBar,
+  Tabs,
+  Toggle,
+} from "@/components/ui";
+import { PageHeader, SampleBanner } from "@/components/Layout";
+import { useToast } from "@/components/Toast";
+
+const OS_TABS = [
+  { id: "linux", label: "Linux" },
+  { id: "windows", label: "Windows" },
+  { id: "macos", label: "macOS" },
+];
+
+export function Deploy() {
+  const fleet = useFleet();
+  const shell = useShell();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const { tokens, deployments, directory, nodes } = fleet.snapshot;
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [issued, setIssued] = useState<string>("");
+  const [osTab, setOsTab] = useState("linux");
+  const [pushOpen, setPushOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const base = fleet.base || (typeof window !== "undefined" ? window.location.origin : "");
+  const enrollBase = base && base !== "null" ? base : "https://openpatch.example.com";
+  const previewToken = issued || "op_enroll_your_token";
+
+  const snippets: Record<string, string> = {
+    linux: `curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
+  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=pilot bash`,
+    windows: `$env:OPENPATCH_TOKEN="${previewToken}"
+$env:OPENPATCH_RING="pilot"
+iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
+    macos: `curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
+  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=pilot bash`,
+  };
+
+  const newToken = async (note: string, uses: number, ttl: number) => {
+    if (!fleet.isLive) {
+      setIssued("op_enroll_sample_7f3c9a2e");
+      setTokenOpen(false);
+      toast.push("Sample token", "Sample mode cannot issue a real enrollment token. The string shown is a placeholder.", "info");
+      return;
+    }
+    setBusy("token");
+    try {
+      const token = await createToken(note, uses, ttl);
+      setIssued(token.token ?? token.token_prefix);
+      setTokenOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push("Enrollment token issued", "Copy it once; the server stores only a hash.", "success");
+    } catch (error) {
+      toast.push("Could not issue token", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revoke = async (token: EnrollmentToken) => {
+    if (!fleet.isLive) {
+      toast.push("Sample revoke", `${token.token_prefix} was not revoked.`, "info");
+      return;
+    }
+    try {
+      await revokeToken(token.id);
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push("Token revoked", `${token.token_prefix} can no longer enroll an agent.`, "success");
+    } catch (error) {
+      toast.push("Revoke failed", error instanceof Error ? error.message : String(error), "error");
+    }
+  };
+
+  const downloadGpo = async () => {
+    if (!fleet.isLive) {
+      toast.push("Sample GPO export", "Connect a server to download a real GPO package.", "info");
+      return;
+    }
+    const { url, token } = gpoUrl();
+    try {
+      await downloadWithToken(url, "openpatch-gpo.zip", token);
+    } catch (error) {
+      toast.push("GPO download failed", error instanceof Error ? error.message : String(error), "error");
+    }
+  };
+
+  const activeTokens = tokens.filter((token) => token.state === "active").length;
+  const pending = nodes.filter((node) => !node.enrolled).length;
+
+  return (
+    <>
+      <PageHeader
+        title="Deploy & directory"
+        subtitle="Enrollment tokens, installers, push jobs and AD discovery"
+        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        actions={
+          <>
+            <button className="btn" onClick={downloadGpo}>
+              <FileArchive className="h-3.5 w-3.5" /> Export GPO
+            </button>
+            <button className="btn-primary" onClick={() => setTokenOpen(true)}>
+              <Plus className="h-3.5 w-3.5" /> New token
+            </button>
+          </>
+        }
+      />
+      <SampleBanner />
+
+      <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="panel p-4">
+          <div className="label">Active tokens</div>
+          <div className="mt-1 text-[24px] font-semibold text-ink tabular">{activeTokens}</div>
+          <div className="mt-1 text-[10.5px] text-muted">One-use by default</div>
+        </div>
+        <div className="panel p-4">
+          <div className="label">Awaiting enrollment</div>
+          <div className="mt-1 text-[24px] font-semibold text-amber tabular">{pending}</div>
+          <div className="mt-1 text-[10.5px] text-muted">Known computers without an agent</div>
+        </div>
+        <div className="panel p-4">
+          <div className="label">Deployment jobs</div>
+          <div className="mt-1 text-[24px] font-semibold text-ink tabular">{deployments.length}</div>
+          <div className="mt-1 text-[10.5px] text-muted">{deployments.filter((job) => job.status === "running").length} running now</div>
+        </div>
+        <div className="panel p-4">
+          <div className="label">Directory</div>
+          <div className="mt-1 flex items-center gap-2">
+            <span className={`h-2 w-2 rounded-full ${directory?.enabled ? "bg-accent" : "bg-muted"}`} />
+            <span className="text-[13px] font-semibold text-ink">{directory?.enabled ? "Connected" : "Not enabled"}</span>
+          </div>
+          <div className="mt-1 truncate text-[10.5px] text-muted">{directory?.host || "No AD/LDAP integration"}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+        <Card
+          className="xl:col-span-7"
+          title="Enrollment tokens"
+          subtitle="Short-lived, single-use secrets that bind an agent to this server"
+          bodyClass="p-0"
+          action={<button className="btn-ghost" onClick={() => setTokenOpen(true)}><Plus className="h-3 w-3" /> Issue</button>}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px]">
+              <thead className="border-b border-softline bg-raised/30">
+                <tr>
+                  <th className="table-head px-4 py-2.5">Token</th>
+                  <th className="table-head px-4 py-2.5">Note</th>
+                  <th className="table-head px-4 py-2.5">Uses</th>
+                  <th className="table-head px-4 py-2.5">Expires</th>
+                  <th className="table-head px-4 py-2.5">State</th>
+                  <th className="table-head px-4 py-2.5"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {tokens.map((token) => (
+                  <tr key={token.id} className="border-b border-softline last:border-0">
+                    <td className="px-4 py-2.5 font-mono text-[10.5px] text-soft">{token.token_prefix}…</td>
+                    <td className="px-4 py-2.5 text-[10.5px] text-muted">{token.note || "—"}</td>
+                    <td className="px-4 py-2.5 text-[10.5px] text-soft tabular">{token.uses}/{token.max_uses}</td>
+                    <td className="px-4 py-2.5 text-[10.5px] text-muted">{fmtDate(token.expires_at)}</td>
+                    <td className="px-4 py-2.5"><Badge tone={statusTone(token.state)} dot>{humanStatus(token.state)}</Badge></td>
+                    <td className="px-4 py-2.5 text-right">
+                      {token.state === "active" && (
+                        <button className="btn-ghost text-danger hover:text-danger" onClick={() => revoke(token)}>
+                          Revoke
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {tokens.length === 0 && (
+            <div className="p-4">
+              <EmptyState icon={<KeyRound className="h-4 w-4" />} title="No enrollment tokens" body="Issue a one-use token, then paste it into the installer on the endpoint." action={<button className="btn-primary" onClick={() => setTokenOpen(true)}>New token</button>} />
+            </div>
+          )}
+        </Card>
+
+        <Card className="xl:col-span-5" title="Install an agent" subtitle="One outbound connection, no inbound port on the endpoint">
+          <Tabs tabs={OS_TABS} value={osTab} onChange={setOsTab} />
+          <div className="mt-3 rounded-xl border border-line bg-canvas p-3">
+            <pre className="whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-soft">
+{snippets[osTab]}
+            </pre>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <CopyButton value={snippets[osTab]} label="Copy command" className="border border-line" />
+            <span className="text-[10px] text-muted">
+              {issued ? "Uses the token you just issued." : "Replace the placeholder token with a real one."}
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {[
+              ["curl", "Download the signed binary"],
+              ["register", "Exchange the token for a client certificate"],
+              ["service", "Install and start the system service"],
+            ].map(([title, text], index) => (
+              <div key={title} className="rounded-lg border border-softline bg-raised/30 p-2">
+                <div className="text-[9px] font-semibold uppercase tracking-wider text-accent">Step {index + 1}</div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-soft">{title}</div>
+                <div className="mt-0.5 text-[9px] leading-relaxed text-muted">{text}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card
+          className="xl:col-span-8"
+          title="Deployment jobs"
+          subtitle="Push installs over WinRM, SSH or Ansible and track them in one ledger"
+          bodyClass="p-0"
+          action={<button className="btn-ghost" onClick={() => setPushOpen(true)}><Play className="h-3 w-3" /> New job</button>}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px]">
+              <thead className="border-b border-softline bg-raised/30">
+                <tr>
+                  <th className="table-head px-4 py-2.5">Job</th>
+                  <th className="table-head px-4 py-2.5">Method</th>
+                  <th className="table-head px-4 py-2.5">Targets</th>
+                  <th className="table-head px-4 py-2.5">Progress</th>
+                  <th className="table-head px-4 py-2.5">Status</th>
+                  <th className="table-head px-4 py-2.5">Created</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deployments.map((job) => (
+                  <tr key={job.id} className="border-b border-softline last:border-0">
+                    <td className="px-4 py-2.5">
+                      <div className="font-mono text-[10px] text-soft">{job.id}</div>
+                      <div className="text-[9.5px] text-muted">{ringLabel(fleet.snapshot.rings, job.ring_id)}</div>
+                    </td>
+                    <td className="px-4 py-2.5"><Badge tone="blue">{job.method}</Badge></td>
+                    <td className="px-4 py-2.5 text-[10.5px] text-soft tabular">
+                      {job.online_count}/{job.target_count} online
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <ProgressBar value={job.progress_percent} tone={job.status === "completed" ? "accent" : "blue"} className="w-20" />
+                        <span className="text-[10px] text-muted tabular">{job.progress_percent}%</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5"><Badge tone={statusTone(job.status)} dot>{humanStatus(job.status)}</Badge></td>
+                    <td className="px-4 py-2.5 text-[10px] text-muted">{relTime(job.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {deployments.length === 0 && <div className="p-4"><EmptyState title="No deployment jobs" body="Create a job to push the agent to a group of discovered computers." action={<button className="btn" onClick={() => setPushOpen(true)}>New job</button>} /></div>}
+        </Card>
+
+        <Card className="xl:col-span-4" title="GPO & remote push" subtitle="Bake the server URL, CA and token into a package">
+          <div className="space-y-2">
+            {[
+              ["Windows GPO startup script", "ZIP with install.ps1, root CA and a one-use token", FileArchive],
+              ["WinRM push", "Copies the installer to Windows hosts with an admin account", Terminal],
+              ["SSH / Ansible", "Runs the installer on Linux and macOS over SSH", Network],
+            ].map(([title, text, Icon]) => (
+              <div key={String(title)} className="flex items-start gap-2.5 rounded-lg border border-softline bg-raised/30 p-3">
+                <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11.5px] font-medium text-ink">{title as string}</div>
+                  <div className="mt-0.5 text-[10px] leading-relaxed text-muted">{text as string}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="btn mt-3 w-full" onClick={downloadGpo}>
+            <Download className="h-3.5 w-3.5" /> Download GPO package
+          </button>
+          <div className="mt-2 rounded-lg border border-line bg-raised/30 px-3 py-2 text-[10px] leading-relaxed text-muted">
+            The package contains a one-use token. Treat it as a secret and do not commit it.
+          </div>
+        </Card>
+
+        <DirectoryCard className="xl:col-span-12" />
+      </div>
+
+      <IssueTokenModal open={tokenOpen} busy={busy === "token"} onClose={() => setTokenOpen(false)} onIssue={newToken} />
+      <PushModal open={pushOpen} onClose={() => setPushOpen(false)} />
+      {issued && (
+        <div className="fixed bottom-4 left-1/2 z-[65] w-[min(94vw,620px)] -translate-x-1/2 animate-rise rounded-xl border border-accent/30 bg-surface p-3 shadow-drawer">
+          <div className="flex items-start gap-2">
+            <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11.5px] font-semibold text-ink">Token issued — copy it now</div>
+              <div className="mt-1 flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-md border border-line bg-canvas px-2 py-1 font-mono text-[10px] text-accent">{issued}</code>
+                <CopyButton value={issued} label="Copy" />
+              </div>
+              <div className="mt-1 text-[9.5px] text-muted">The server keeps only a hash. It will not be shown again.</div>
+            </div>
+            <button className="btn-ghost" onClick={() => setIssued("")}>Close</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function DirectoryCard({ className }: { className?: string }) {
+  const fleet = useFleet();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const directory = fleet.snapshot.directory;
+  const [host, setHost] = useState(directory?.host ?? "dc01.corp.example.com");
+  const [port, setPort] = useState(String(directory?.port ?? 636));
+  const [useTls, setUseTls] = useState(directory?.use_tls ?? true);
+  const [bindDn, setBindDn] = useState(directory?.bind_dn ?? "CN=svc-openpatch,OU=Service Accounts,DC=corp,DC=example,DC=com");
+  const [baseDn, setBaseDn] = useState(directory?.base_dn ?? "DC=corp,DC=example,DC=com");
+  const [password, setPassword] = useState("");
+  const [enabled, setEnabled] = useState(directory?.enabled ?? false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [computers, setComputers] = useState<Array<{ hostname: string; ou: string; os: string; ring?: string; enrolled?: boolean }>>(
+    fleet.isLive ? [] : SAMPLE_DISCOVERED,
+  );
+
+  const body = () => ({
+    host,
+    port: Number(port) || 389,
+    use_tls: useTls,
+    bind_dn: bindDn,
+    bind_password: password,
+    base_dn: baseDn,
+    enabled,
+    sync_interval_seconds: directory?.sync_interval_seconds ?? 3600,
+  });
+
+  const run = async (kind: "save" | "test" | "discover" | "sync") => {
+    if (!fleet.isLive) {
+      toast.push(
+        `Sample ${kind === "discover" ? "discovery" : kind}`,
+        kind === "discover"
+          ? `Found ${SAMPLE_DISCOVERED.length} example computers. No directory was contacted.`
+          : "Connect a server to talk to a real directory.",
+        "info",
+      );
+      return;
+    }
+    setBusy(kind);
+    try {
+      if (kind === "save") {
+        await saveDirectory(body());
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        toast.push("Directory settings saved", "The bind password is sealed on the server.", "success");
+      } else if (kind === "test") {
+        const result = await testDirectory();
+        toast.push("Directory answered", `Bind succeeded. ${JSON.stringify(result).slice(0, 120)}`, "success");
+      } else if (kind === "discover") {
+        const result = await discoverDirectory();
+        const found = (result.computers ?? []) as typeof computers;
+        setComputers(found);
+        toast.push("Discovery complete", `${found.length} computer objects returned.`, "success");
+      } else {
+        const result = await syncDirectory();
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        toast.push("Directory sync complete", JSON.stringify(result).slice(0, 140), "success");
+      }
+    } catch (error) {
+      toast.push(`Directory ${kind} failed`, error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card
+      className={className}
+      title="Active Directory / LDAP"
+      subtitle="Optional: import computers and groups, then map an OU to a patch ring"
+      action={
+        <Badge tone={directory?.enabled ? "accent" : "neutral"} dot>
+          {directory?.enabled ? "Enabled" : "Optional"}
+        </Badge>
+      }
+    >
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-3 lg:col-span-5">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="col-span-2">
+              <label className="label" htmlFor="dir-host">Directory host</label>
+              <input id="dir-host" className="input mt-1" value={host} onChange={(event) => setHost(event.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="dir-port">Port</label>
+              <input id="dir-port" className="input mt-1" value={port} onChange={(event) => setPort(event.target.value)} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label" htmlFor="dir-bind">Bind DN</label>
+              <input id="dir-bind" className="input mt-1 font-mono text-[10px]" value={bindDn} onChange={(event) => setBindDn(event.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="dir-base">Base DN</label>
+              <input id="dir-base" className="input mt-1 font-mono text-[10px]" value={baseDn} onChange={(event) => setBaseDn(event.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="dir-pass">Bind password</label>
+            <input
+              id="dir-pass"
+              type="password"
+              className="input mt-1"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder={directory?.secret_set ? "Leave blank to reuse the sealed password" : "Not set"}
+              autoComplete="new-password"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3 rounded-lg border border-softline bg-raised/30 p-3">
+            <Toggle checked={useTls} onChange={setUseTls} label="Use TLS" description="LDAPS / StartTLS" />
+            <Toggle checked={enabled} onChange={setEnabled} label="Enabled" description="Scheduled import" />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary h-8" onClick={() => run("save")} disabled={busy !== null}>
+              {busy === "save" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Save
+            </button>
+            <button className="btn h-8" onClick={() => run("test")} disabled={busy !== null}>
+              {busy === "test" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Network className="h-3 w-3" />} Test bind
+            </button>
+            <button className="btn h-8" onClick={() => run("discover")} disabled={busy !== null}>
+              {busy === "discover" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Users className="h-3 w-3" />} Discover
+            </button>
+            <button className="btn h-8" onClick={() => run("sync")} disabled={busy !== null}>
+              {busy === "sync" ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCwIcon />} Sync now
+            </button>
+          </div>
+          {directory?.last_error && (
+            <div className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10px] leading-relaxed text-danger">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {directory.last_error}
+            </div>
+          )}
+          {directory?.last_sync_at && (
+            <div className="text-[10px] text-muted">Last sync {fmtDateTime(directory.last_sync_at)}</div>
+          )}
+        </div>
+
+        <div className="lg:col-span-7">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11.5px] font-semibold text-ink">Discovered computers</span>
+            <span className="text-[10px] text-muted">{computers.length} shown</span>
+          </div>
+          <div className="max-h-[260px] overflow-y-auto rounded-xl border border-softline">
+            <table className="w-full">
+              <thead className="sticky top-0 border-b border-softline bg-surface">
+                <tr>
+                  <th className="table-head px-3 py-2">Computer</th>
+                  <th className="table-head px-3 py-2">OU</th>
+                  <th className="table-head px-3 py-2">OS</th>
+                  <th className="table-head px-3 py-2">Agent</th>
+                </tr>
+              </thead>
+              <tbody>
+                {computers.map((computer) => (
+                  <tr key={computer.hostname} className="border-b border-softline last:border-0">
+                    <td className="px-3 py-2 text-[10.5px] font-medium text-ink">{computer.hostname}</td>
+                    <td className="px-3 py-2 text-[9.5px] text-muted">{computer.ou}</td>
+                    <td className="px-3 py-2 text-[9.5px] text-muted">{computer.os}</td>
+                    <td className="px-3 py-2">
+                      {computer.enrolled ? <Badge tone="accent">managed</Badge> : <Badge tone="amber">pending</Badge>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {computers.length === 0 && (
+              <div className="px-3 py-8 text-center text-[10.5px] text-muted">
+                Run Discover to list computers from the directory. Nothing is imported until a sync.
+              </div>
+            )}
+          </div>
+          <div className="mt-2 text-[10px] leading-relaxed text-muted">
+            A discovered object is not a managed endpoint. It becomes one after the agent enrolls with a
+            token. Map an OU to a ring to place new computers in the right rollout group automatically.
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function RefreshCwIcon() {
+  return <Zap className="h-3 w-3" />;
+}
+
+function IssueTokenModal({
+  open,
+  busy,
+  onClose,
+  onIssue,
+}: {
+  open: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onIssue: (note: string, uses: number, ttl: number) => void;
+}) {
+  const [note, setNote] = useState("Branch rollout");
+  const [uses, setUses] = useState("1");
+  const [ttl, setTtl] = useState("24");
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Issue an enrollment token"
+      subtitle="The endpoint exchanges it once for a client certificate. No inbound port is opened."
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button
+            className="btn-primary"
+            onClick={() => onIssue(note, Number(uses) || 1, Number(ttl) || 24)}
+            disabled={busy}
+          >
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+            Issue token
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <label className="label" htmlFor="token-note">Note</label>
+          <input id="token-note" className="input mt-1" value={note} onChange={(event) => setNote(event.target.value)} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label" htmlFor="token-uses">Maximum uses</label>
+            <input id="token-uses" className="input mt-1" type="number" min={1} value={uses} onChange={(event) => setUses(event.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="token-ttl">Expires in hours</label>
+            <input id="token-ttl" className="input mt-1" type="number" min={1} value={ttl} onChange={(event) => setTtl(event.target.value)} />
+          </div>
+        </div>
+        <div className="rounded-lg border border-line bg-raised/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
+          Prefer one use per endpoint. The token value is shown once after issuing; the database stores only
+          its hash.
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function PushModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const fleet = useFleet();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [method, setMethod] = useState("ssh");
+  const [ring, setRing] = useState(fleet.snapshot.rings[1]?.id ?? fleet.snapshot.rings[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!fleet.isLive) {
+      toast.push("Sample deployment", "No job was created. Connect a server to push the agent.", "info");
+      onClose();
+      return;
+    }
+    const targets = fleet.snapshot.nodes
+      .filter((node) => node.ring_id === ring)
+      .map((node) => ({ hostname: node.hostname, fqdn: node.fqdn, os: node.os_type, ring }));
+    if (!targets.length) {
+      toast.push("No targets in that ring", "Enroll at least one endpoint, or pick another ring.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const ringName = fleet.snapshot.rings.find((item) => item.id === ring)?.name ?? "production";
+      await createDeployment(method, ringName.toLowerCase(), targets);
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push("Deployment created", `A ${method} job was queued for ${ringLabel(fleet.snapshot.rings, ring)} (${targets.length} targets).`, "success");
+      onClose();
+    } catch (error) {
+      toast.push("Deployment failed", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Create a deployment job"
+      subtitle="The server writes a signed archive with the installer and a one-use token."
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn-primary" onClick={submit} disabled={busy}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
+            Create job
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <label className="label" htmlFor="push-method">Push method</label>
+          <select id="push-method" className="input mt-1" value={method} onChange={(event) => setMethod(event.target.value)}>
+            <option value="ssh">SSH</option>
+            <option value="winrm">WinRM</option>
+            <option value="ansible">Ansible</option>
+            <option value="gpo">GPO package</option>
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="push-ring">Target ring</label>
+          <select id="push-ring" className="input mt-1" value={ring} onChange={(event) => setRing(event.target.value)}>
+            {fleet.snapshot.rings.map((item) => (
+              <option key={item.id} value={item.id}>{item.name} · {item.node_count} endpoints</option>
+            ))}
+          </select>
+        </div>
+        <div className="rounded-lg border border-line bg-raised/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
+          Credentials for WinRM and SSH are supplied to the server through its environment or a sealed
+          secret. This page never sees them.
+        </div>
+      </div>
+    </Modal>
+  );
+}
