@@ -1,0 +1,28 @@
+[package]
+name = "openpatch-console"
+version = "0.1.0"
+edition = "2021"
+description = "OpenPatch — self-hosted patch management and vulnerability console"
+publish = false
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "x11",
+    "wayland",
+    "accesskit",
+    "clipboard",
+] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", features = ["json"] }
+ldap3 = { version = "0.12", default-features = false, features = ["sync"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+
+[profile.release]
+opt-level = 2

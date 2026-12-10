@@ -1,0 +1,606 @@
+package model
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Node is the fleet record returned by the read API. Count fields are computed
+// on read so the desktop console can render a summary without extra calls.
+type Node struct {
+	ID            string `json:"id"`
+	Hostname      string `json:"hostname"`
+	FQDN          string `json:"fqdn"`
+	ADOU          string `json:"ad_ou"`
+	OSType        string `json:"os_type"`
+	OSVersion     string `json:"os_version"`
+	OSBuild       string `json:"os_build"`
+	KernelVersion string `json:"kernel_version"`
+	Arch          string `json:"arch"`
+	IPAddress     string `json:"ip_address"`
+	MACAddress    string `json:"mac_address"`
+	AgentVersion  string `json:"agent_version"`
+	// Enrolled is true once an agent has registered an agent secret (or sent a
+	// heartbeat). Directory sync creates an unenrolled node row for every
+	// discovered computer, which is why a physically reachable LAN host can be
+	// "offline" with no heartbeat until the agent is installed.
+	Enrolled                bool              `json:"enrolled"`
+	NetworkMode             string            `json:"network_mode"`
+	RingID                  string            `json:"ring_id"`
+	Status                  string            `json:"status"`
+	PendingReboot           bool              `json:"pending_reboot"`
+	LastSeen                *time.Time        `json:"last_seen"`
+	LastSeenSecondsAgo      *int64            `json:"last_seen_seconds_ago"`
+	Tags                    json.RawMessage   `json:"tags"`
+	CreatedAt               time.Time         `json:"created_at"`
+	UpdatedAt               time.Time         `json:"updated_at"`
+	InstalledAppsCount      int               `json:"installed_apps_count"`
+	PendingPatchesCount     int               `json:"pending_patches_count"`
+	OpenVulnerabilities     int               `json:"open_vulnerabilities_count"`
+	CriticalVulnerabilities int               `json:"critical_vulnerabilities_count"`
+	InstalledApps           []InstalledApp    `json:"installed_apps,omitempty"`
+	Patches                 []Patch           `json:"patches,omitempty"`
+	Vulnerabilities         []NodeVuln        `json:"vulnerabilities,omitempty"`
+	ComplianceChecks        []ComplianceCheck `json:"compliance_checks,omitempty"`
+}
+
+type InstalledApp struct {
+	ID            string     `json:"id"`
+	NodeID        string     `json:"node_id"`
+	Name          string     `json:"name"`
+	Version       string     `json:"version"`
+	Publisher     string     `json:"publisher"`
+	SourceManager string     `json:"source_manager"`
+	CPE           string     `json:"cpe_string"`
+	Ecosystem     string     `json:"ecosystem"`
+	InstallDate   *time.Time `json:"install_date"`
+	LastScanned   *time.Time `json:"last_scanned"`
+}
+
+type Patch struct {
+	ID             string     `json:"id"`
+	NodeID         string     `json:"node_id"`
+	PatchCacheID   *string    `json:"patch_cache_id"`
+	PackageName    string     `json:"package_name"`
+	CurrentVersion string     `json:"current_version"`
+	TargetVersion  string     `json:"target_version"`
+	Severity       string     `json:"severity"`
+	AdvisoryID     string     `json:"advisory_id"`
+	IsSecurity     bool       `json:"is_security"`
+	Status         string     `json:"status"`
+	ExitCode       *int       `json:"exit_code"`
+	ErrorLog       string     `json:"error_log"`
+	InstalledAt    *time.Time `json:"installed_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type NodeVuln struct {
+	CVEID        string     `json:"cve_id"`
+	CVSSV3Score  float64    `json:"cvss_v3_score"`
+	EPSSScore    float64    `json:"epss_score"`
+	Severity     string     `json:"severity"`
+	Description  string     `json:"description"`
+	IsCisaKEV    bool       `json:"is_cisa_kev"`
+	Status       string     `json:"status"`
+	DetectedAt   *time.Time `json:"detected_at"`
+	RemediatedAt *time.Time `json:"remediated_at"`
+}
+
+type Vulnerability struct {
+	CVEID        string     `json:"cve_id"`
+	CVSSV3Score  float64    `json:"cvss_v3_score"`
+	EPSSScore    float64    `json:"epss_score"`
+	Severity     string     `json:"severity"`
+	Description  string     `json:"description"`
+	AffectedCPE  string     `json:"affected_cpe"`
+	FixedVersion string     `json:"fixed_version"`
+	IsCisaKEV    bool       `json:"is_cisa_kev"`
+	PublishedAt  *time.Time `json:"published_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type PatchCache struct {
+	ID             string     `json:"id"`
+	OSType         string     `json:"os_type"`
+	PackageName    string     `json:"package_name"`
+	Version        string     `json:"version"`
+	AdvisoryOrKBID string     `json:"advisory_or_kb_id"`
+	MinioObjectKey string     `json:"minio_object_key"`
+	SHA256Hash     string     `json:"sha256_hash"`
+	FileSizeBytes  int64      `json:"file_size_bytes"`
+	DownloadStatus string     `json:"download_status"`
+	LastAccessedAt *time.Time `json:"last_accessed_at"`
+	CachedAt       *time.Time `json:"cached_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+type EnrollmentToken struct {
+	ID          string     `json:"id"`
+	TokenPrefix string     `json:"token_prefix"`
+	Note        string     `json:"note"`
+	MaxUses     int        `json:"max_uses"`
+	Uses        int        `json:"uses"`
+	Revoked     bool       `json:"revoked"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	UsedAt      *time.Time `json:"used_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	State       string     `json:"state"`
+}
+
+func (t *EnrollmentToken) ComputeState(now time.Time) {
+	switch {
+	case t.Revoked:
+		t.State = "revoked"
+	case t.Uses >= t.MaxUses:
+		t.State = "used"
+	case now.After(t.ExpiresAt):
+		t.State = "expired"
+	default:
+		t.State = "active"
+	}
+}
+
+type TokenIssued struct {
+	EnrollmentToken
+	Token string `json:"token"`
+}
+
+type AuditLog struct {
+	ID         int64           `json:"id"`
+	ActorID    string          `json:"actor_id"`
+	ActorType  string          `json:"actor_type"`
+	Action     string          `json:"action"`
+	TargetType string          `json:"target_type"`
+	TargetID   string          `json:"target_id"`
+	Metadata   json.RawMessage `json:"metadata"`
+	IPAddress  string          `json:"ip_address"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
+type RegisterRequest struct {
+	Token         string   `json:"token"`
+	Hostname      string   `json:"hostname"`
+	FQDN          string   `json:"fqdn"`
+	ADOU          string   `json:"ad_ou"`
+	OSType        string   `json:"os_type"`
+	OSVersion     string   `json:"os_version"`
+	OSBuild       string   `json:"os_build"`
+	KernelVersion string   `json:"kernel_version"`
+	Arch          string   `json:"arch"`
+	IPAddress     string   `json:"ip_address"`
+	MACAddress    string   `json:"mac_address"`
+	AgentVersion  string   `json:"agent_version"`
+	NetworkMode   string   `json:"network_mode"`
+	RingID        string   `json:"ring_id"`
+	Tags          []string `json:"tags"`
+}
+
+type RegisterResult struct {
+	NodeID                string       `json:"node_id"`
+	AgentSecret           string       `json:"agent_secret"`
+	HeartbeatIntervalSecs int          `json:"heartbeat_interval_seconds"`
+	ServerTime            time.Time    `json:"server_time"`
+	Certificate           *Certificate `json:"certificate,omitempty"`
+	RootCA                string       `json:"root_ca,omitempty"`
+}
+
+// Certificate is returned exactly once at enrollment or rotation.
+type Certificate struct {
+	CertPEM     string    `json:"certificate"`
+	KeyPEM      string    `json:"private_key"`
+	RootCAPEM   string    `json:"root_ca"`
+	Serial      string    `json:"serial"`
+	Fingerprint string    `json:"fingerprint"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+type HeartbeatRequest struct {
+	NodeID        string   `json:"node_id"`
+	Status        string   `json:"status"`
+	PendingReboot *bool    `json:"pending_reboot"`
+	IPAddress     *string  `json:"ip_address"`
+	OSBuild       *string  `json:"os_build"`
+	AgentVersion  *string  `json:"agent_version"`
+	KernelVersion *string  `json:"kernel_version"`
+	NetworkMode   *string  `json:"network_mode"`
+	Tags          []string `json:"tags"`
+}
+
+type HeartbeatResult struct {
+	NodeID               string    `json:"node_id"`
+	ServerTime           time.Time `json:"server_time"`
+	PendingPatches       int       `json:"pending_patches"`
+	PendingReboot        bool      `json:"pending_reboot"`
+	NextHeartbeatSeconds int       `json:"next_heartbeat_seconds"`
+}
+
+type ComplianceCheck struct {
+	CheckID         string     `json:"check_id"`
+	Category        string     `json:"category"`
+	Title           string     `json:"title"`
+	Status          string     `json:"status"`
+	Evidence        string     `json:"evidence"`
+	RemediationHint string     `json:"remediation_hint"`
+	CheckedAt       *time.Time `json:"checked_at,omitempty"`
+}
+
+type InventoryRequest struct {
+	NodeID string            `json:"node_id,omitempty"`
+	OS     *InventoryHost    `json:"host,omitempty"`
+	Apps   []InventoryApp    `json:"apps"`
+	Checks []ComplianceCheck `json:"checks"`
+}
+
+type InventoryHost struct {
+	Hostname      string `json:"hostname"`
+	FQDN          string `json:"fqdn"`
+	ADOU          string `json:"ad_ou"`
+	OSType        string `json:"os_type"`
+	OSVersion     string `json:"os_version"`
+	OSBuild       string `json:"os_build"`
+	OSEcosystem   string `json:"os_ecosystem"`
+	KernelVersion string `json:"kernel_version"`
+	Arch          string `json:"arch"`
+	IPAddress     string `json:"ip_address"`
+	MACAddress    string `json:"mac_address"`
+	AgentVersion  string `json:"agent_version"`
+	NetworkMode   string `json:"network_mode"`
+	PendingReboot bool   `json:"pending_reboot"`
+}
+
+type InventoryApp struct {
+	Name          string     `json:"name"`
+	Version       string     `json:"version"`
+	Publisher     string     `json:"publisher"`
+	SourceManager string     `json:"source_manager"`
+	CPE           string     `json:"cpe_string"`
+	Ecosystem     string     `json:"ecosystem"`
+	InstallDate   *time.Time `json:"install_date,omitempty"`
+}
+
+type AgentTask struct {
+	ID             string     `json:"id"`
+	PatchID        string     `json:"patch_id"`
+	Kind           string     `json:"kind"`
+	Status         string     `json:"status"`
+	PackageName    string     `json:"package_name"`
+	CurrentVersion string     `json:"current_version"`
+	TargetVersion  string     `json:"target_version"`
+	AdvisoryID     string     `json:"advisory_id"`
+	SHA256         string     `json:"sha256,omitempty"`
+	FileSize       int64      `json:"file_size_bytes,omitempty"`
+	CacheID        string     `json:"cache_id,omitempty"`
+	DownloadURL    string     `json:"download_url,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`
+}
+
+type TaskResultRequest struct {
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code"`
+	Output   string `json:"output"`
+}
+
+type FeedState struct {
+	Feed          string     `json:"feed"`
+	Status        string     `json:"status"`
+	Records       int        `json:"records"`
+	Error         string     `json:"error"`
+	LastAttemptAt *time.Time `json:"last_attempt_at"`
+	LastSuccessAt *time.Time `json:"last_success_at"`
+}
+
+type Ring struct {
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	PriorityOrder         int        `json:"priority_order"`
+	AutoApproveSeverity   string     `json:"auto_approve_severity"`
+	MaintenanceWindowCron string     `json:"maintenance_window_cron"`
+	MaxFailurePercent     float64    `json:"max_failure_percent_threshold"`
+	RebootPolicy          string     `json:"reboot_policy"`
+	NodeCount             int        `json:"node_count"`
+	State                 string     `json:"state"`
+	PauseReason           string     `json:"pause_reason"`
+	Total                 int        `json:"total_patches"`
+	Completed             int        `json:"completed_patches"`
+	Failures              int        `json:"failures"`
+	Progress              float64    `json:"progress"`
+	WithinWindow          bool       `json:"within_window"`
+	NextWindow            *time.Time `json:"next_window,omitempty"`
+}
+
+// PatchActionOutcome is returned after an operator approves, caches, pushes or
+// rolls back patches on one endpoint.
+type PatchActionOutcome struct {
+	Action       string     `json:"action"`
+	NodeID       string     `json:"node_id"`
+	Updated      int        `json:"updated"`
+	Blocked      bool       `json:"blocked"`
+	Queued       bool       `json:"queued"`
+	WithinWindow bool       `json:"within_window"`
+	NextWindow   *time.Time `json:"next_window,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+}
+
+// RingActionOutcome is returned after a rollout is started, paused, resumed,
+// retried or rolled back.
+type RingActionOutcome struct {
+	RingID  string `json:"ring_id"`
+	Name    string `json:"name"`
+	Action  string `json:"action"`
+	State   string `json:"state"`
+	Updated int    `json:"updated"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+type DirectoryIntegration struct {
+	ID                string          `json:"id"`
+	Host              string          `json:"host"`
+	Port              int             `json:"port"`
+	UseTLS            bool            `json:"use_tls"`
+	BindDN            string          `json:"bind_dn"`
+	BaseDN            string          `json:"base_dn"`
+	OURingMappings    json.RawMessage `json:"ou_ring_mappings"`
+	GroupRoleMappings json.RawMessage `json:"group_role_mappings"`
+	UserFilter        string          `json:"user_filter"`
+	ComputerFilter    string          `json:"computer_filter"`
+	UsernameAttribute string          `json:"username_attribute"`
+	SyncInterval      int             `json:"sync_interval_seconds"`
+	Enabled           bool            `json:"enabled"`
+	SecretSet         bool            `json:"secret_set"`
+	TLSVerify         bool            `json:"tls_verify"`
+	TLSCAPEM          string          `json:"tls_ca_pem"`
+	LastSyncAt        *time.Time      `json:"last_sync_at"`
+	LastError         string          `json:"last_error"`
+}
+
+type DirectoryUpdate struct {
+	Host              string          `json:"host"`
+	Port              int             `json:"port"`
+	UseTLS            bool            `json:"use_tls"`
+	BindDN            string          `json:"bind_dn"`
+	BindPassword      string          `json:"bind_password"`
+	BaseDN            string          `json:"base_dn"`
+	OURingMappings    json.RawMessage `json:"ou_ring_mappings"`
+	GroupRoleMappings json.RawMessage `json:"group_role_mappings"`
+	UserFilter        string          `json:"user_filter"`
+	ComputerFilter    string          `json:"computer_filter"`
+	UsernameAttribute string          `json:"username_attribute"`
+	SyncInterval      int             `json:"sync_interval_seconds"`
+	Enabled           bool            `json:"enabled"`
+	TLSCAPEM          string          `json:"tls_ca_pem"`
+}
+
+// DirectoryMapping maps an OU (kind=ou) or an AD group (kind=group) to a patch
+// ring and optional node tag. It is stored as JSON on the integration row.
+type DirectoryMapping struct {
+	Match string `json:"match"`
+	Kind  string `json:"kind"`
+	Ring  string `json:"ring"`
+	Tag   string `json:"tag"`
+}
+
+// GroupRoleMapping grants a local role to members of an LDAP/AD group.
+type GroupRoleMapping struct {
+	Group string `json:"group"`
+	Role  string `json:"role"`
+}
+
+type CertificateRecord struct {
+	Serial      string     `json:"serial"`
+	NodeID      string     `json:"node_id"`
+	Hostname    string     `json:"hostname"`
+	Fingerprint string     `json:"fingerprint"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+	RevokedBy   string     `json:"revoked_by"`
+	Reason      string     `json:"reason"`
+	CreatedAt   time.Time  `json:"created_at"`
+	State       string     `json:"state"`
+}
+
+type User struct {
+	ID          string          `json:"id"`
+	Email       string          `json:"email"`
+	DisplayName string          `json:"display_name"`
+	Role        string          `json:"role"`
+	Source      string          `json:"source"`
+	LDAPDN      string          `json:"ldap_dn"`
+	LDAPGroups  json.RawMessage `json:"ldap_groups"`
+	Disabled    bool            `json:"disabled"`
+	PasswordSet bool            `json:"password_set"`
+	LastLoginAt *time.Time      `json:"last_login_at"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+type Role struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Permissions json.RawMessage `json:"permissions"`
+	UserCount   int             `json:"user_count"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type LoginResult struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+	User      User      `json:"user"`
+	Role      string    `json:"role"`
+	Via       string    `json:"via"`
+}
+
+type SessionInfo struct {
+	ID         string    `json:"id"`
+	IPAddress  string    `json:"ip_address"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	Current    bool      `json:"current"`
+}
+
+type CreateUserRequest struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+	Role        string `json:"role"`
+}
+
+type UpdateUserRequest struct {
+	Role     string `json:"role"`
+	Disabled *bool  `json:"disabled"`
+	Password string `json:"password"`
+}
+
+type DirectorySyncResult struct {
+	StartedAt       time.Time `json:"started_at"`
+	FinishedAt      time.Time `json:"finished_at"`
+	ComputersSeen   int       `json:"computers_seen"`
+	ComputersMapped int       `json:"computers_mapped"`
+	UsersSeen       int       `json:"users_seen"`
+	UsersMapped     int       `json:"users_mapped"`
+	GroupsSeen      int       `json:"groups_seen"`
+	Warnings        []string  `json:"warnings"`
+}
+
+// DirectoryProbe is the optional body posted to the test/discover endpoints.
+// Empty fields fall back to the stored integration and then to the environment
+// defaults, so the console can probe an unsaved host without losing the sealed
+// password that is already on the server.
+type DirectoryProbe struct {
+	Host              string  `json:"host"`
+	Port              int     `json:"port"`
+	UseTLS            *bool   `json:"use_tls"`
+	BindDN            *string `json:"bind_dn"`
+	BindPassword      string  `json:"bind_password"`
+	BaseDN            *string `json:"base_dn"`
+	ComputerFilter    string  `json:"computer_filter"`
+	UserFilter        string  `json:"user_filter"`
+	UsernameAttribute string  `json:"username_attribute"`
+	TLSCAPEM          string  `json:"tls_ca_pem"`
+}
+
+// DirectoryComputer is one AD computer object returned by discovery.
+type DirectoryComputer struct {
+	Hostname      string   `json:"hostname"`
+	FQDN          string   `json:"fqdn"`
+	DN            string   `json:"dn"`
+	OU            string   `json:"ou"`
+	OS            string   `json:"os"`
+	OSVersion     string   `json:"os_version"`
+	OSServicePack string   `json:"os_service_pack"`
+	Description   string   `json:"description"`
+	Enabled       bool     `json:"enabled"`
+	LastLogon     string   `json:"last_logon"`
+	Groups        []string `json:"groups"`
+	Ring          string   `json:"ring"`
+	Tags          []string `json:"tags"`
+	// Enrollment overlay: a discovered object is not a managed endpoint until
+	// the agent registers. These fields separate "AD says the computer exists"
+	// from "the agent is heartbeating right now".
+	NodeID       string     `json:"node_id,omitempty"`
+	Enrolled     bool       `json:"enrolled"`
+	NodeStatus   string     `json:"node_status,omitempty"`
+	AgentVersion string     `json:"agent_version,omitempty"`
+	LastSeen     *time.Time `json:"last_seen,omitempty"`
+	LastSeenAgo  *int64     `json:"last_seen_seconds_ago,omitempty"`
+}
+
+// DeploymentTarget is one selected AD computer with its live enrollment
+// overlay. The static fields are stored with the job; the overlay is computed
+// on every read so progress cannot go stale.
+type DeploymentTarget struct {
+	Hostname     string     `json:"hostname"`
+	FQDN         string     `json:"fqdn,omitempty"`
+	OU           string     `json:"ou,omitempty"`
+	OS           string     `json:"os,omitempty"`
+	Ring         string     `json:"ring,omitempty"`
+	NodeID       string     `json:"node_id,omitempty"`
+	Enrolled     bool       `json:"enrolled"`
+	AgentState   string     `json:"agent_state"`
+	AgentVersion string     `json:"agent_version,omitempty"`
+	LastSeen     *time.Time `json:"last_seen,omitempty"`
+	LastSeenAgo  *int64     `json:"last_seen_seconds_ago,omitempty"`
+}
+
+// DeploymentJob is the auditable deployment ledger row. It stores the selected
+// targets and ring; commands and the one-use token are only returned once at
+// creation (the token is also sealed inside the artifact archive).
+type DeploymentJob struct {
+	ID            string             `json:"id"`
+	Method        string             `json:"method"`
+	RingID        string             `json:"ring_id"`
+	Status        string             `json:"status"`
+	CreatedBy     string             `json:"created_by"`
+	TokenID       string             `json:"-"`
+	TokensPrefix  string             `json:"token_prefix"`
+	ArtifactName  string             `json:"artifact_name"`
+	Targets       []DeploymentTarget `json:"targets"`
+	TargetCount   int                `json:"target_count"`
+	EnrolledCount int                `json:"enrolled_count"`
+	OnlineCount   int                `json:"online_count"`
+	PendingCount  int                `json:"pending_count"`
+	Progress      int                `json:"progress_percent"`
+	DispatchedAt  *time.Time         `json:"dispatched_at,omitempty"`
+	LastError     string             `json:"last_error,omitempty"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+// NodeEnrollmentState is the small lookup used to overlay live agent state on
+// discovered computers and deployment targets.
+type NodeEnrollmentState struct {
+	NodeID       string     `json:"node_id"`
+	Hostname     string     `json:"hostname"`
+	Enrolled     bool       `json:"enrolled"`
+	Status       string     `json:"status"`
+	AgentVersion string     `json:"agent_version"`
+	RingID       string     `json:"ring_id"`
+	LastSeen     *time.Time `json:"last_seen"`
+	LastSeenAgo  *int64     `json:"last_seen_seconds_ago"`
+}
+
+// DirectoryDiscovery is the response for a live computer/OU browser.
+type DirectoryDiscovery struct {
+	OK            bool                `json:"ok"`
+	BaseDN        string              `json:"base_dn"`
+	Filter        string              `json:"filter"`
+	Count         int                 `json:"count"`
+	EnrolledCount int                 `json:"enrolled_count"`
+	OnlineCount   int                 `json:"online_count"`
+	PendingCount  int                 `json:"pending_count"`
+	Computers     []DirectoryComputer `json:"computers"`
+	Warnings      []string            `json:"warnings"`
+	Details       map[string]string   `json:"details"`
+}
+
+// BundleTransfer is one row in the air-gap transfer ledger. The archive
+// itself is a signed .tar.zst on the bundle volume.
+type BundleTransfer struct {
+	ID                string    `json:"id"`
+	Filename          string    `json:"filename"`
+	Direction         string    `json:"direction"`
+	SizeBytes         int64     `json:"size_bytes"`
+	SHA256            string    `json:"sha256"`
+	Status            string    `json:"status"`
+	FileCount         int       `json:"file_count"`
+	ArtifactCount     int       `json:"artifact_count"`
+	SignerFingerprint string    `json:"signer_fingerprint"`
+	CreatedBy         string    `json:"created_by"`
+	Error             string    `json:"error"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+type DistributionTotals struct {
+	Nodes       int   `json:"nodes"`
+	Online      int   `json:"online"`
+	CacheBytes  int64 `json:"cache_bytes"`
+	OpenVulns   int   `json:"open_vulnerabilities"`
+	KEVVulns    int   `json:"kev_vulnerabilities"`
+	Enrolled24h int   `json:"enrolled_last_24h"`
+}

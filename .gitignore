@@ -1,0 +1,44 @@
+# Local secrets. Commit only the documented example file.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+*cacert*
+*cakey*
+
+# Runtime state: local patch cache, air-gap bundles, CA material and databases.
+/data/
+/server/data/
+/certs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.bak
+
+# Build products and tool state.
+/target/
+/server/openpatch-server
+/agent/openpatch-agent-*
+*.exe
+*.msi
+coverage.out
+*.test
+.DS_Store
+Thumbs.db
+
+# Temporary screenshots and check artifacts. Keep source assets under assets/.
+/shots/
+/checks/
+*.png.tmp

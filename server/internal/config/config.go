@@ -1,0 +1,152 @@
+package config
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is deliberately small: every value comes from the environment so the
+// same binary runs in Docker, on a staging host and on an air-gapped server.
+type Config struct {
+	Addr            string
+	PublicURL       string
+	DatabaseURL     string
+	RedisAddr       string
+	AdminToken      string
+	AllowedOrigin   string
+	MigrationsDir   string
+	MigrateOnStart  bool
+	HeartbeatEvery  time.Duration
+	NodeStaleAfter  time.Duration
+	ShutdownTimeout time.Duration
+
+	// Local object cache. The server owns the bytes and exposes them over the
+	// same authenticated API, so a fresh install does not depend on MinIO.
+	CacheDir    string
+	AgentDir    string
+	MasterKey   string
+	CADir       string
+	TLSCertFile string
+	TLSKeyFile  string
+	ClientCA    string
+
+	// Air-gap transfer archives and the optional trust anchor used to verify a
+	// staging server's bundle signature on an isolated server.
+	BundleDir       string
+	BundleTrustFile string
+
+	// Generated remote-deployment artifacts (zip archives with a one-use token
+	// sealed inside). They are written with mode 0600 and never listed publicly.
+	DeploymentDir string
+
+	// Bootstrap administrator. Both values must be set; they are only used to
+	// create the first account and never overwrite an existing one.
+	BootstrapEmail    string
+	BootstrapPassword string
+	SessionTTL        time.Duration
+
+	FeedSync         bool
+	FeedSyncInterval time.Duration
+	OSVEndpoint      string
+	KEVEndpoint      string
+	EPSSEndpoint     string
+	OllamaEndpoint   string
+	OllamaModel      string
+	OllamaAPIKey     string
+
+	// Defaults used by the Deploy / Directory probe before an integration has
+	// been saved. They are intentionally environment-driven so a new install
+	// points at the site's directory without editing source.
+	DirectoryHost   string
+	DirectoryPort   int
+	DirectoryBaseDN string
+}
+
+func Load() Config {
+	return Config{
+		Addr:            env("OPENPATCH_ADDR", ":8080"),
+		PublicURL:       strings.TrimRight(env("OPENPATCH_PUBLIC_URL", "http://localhost:8080"), "/"),
+		DatabaseURL:     env("DATABASE_URL", "postgres://openpatch:openpatch_dev_change_me@localhost:5432/openpatch?sslmode=disable"),
+		RedisAddr:       env("REDIS_ADDR", "localhost:6379"),
+		AdminToken:      env("OPENPATCH_ADMIN_TOKEN", ""),
+		AllowedOrigin:   env("OPENPATCH_ALLOWED_ORIGIN", "http://localhost:5173"),
+		MigrationsDir:   env("MIGRATIONS_DIR", ""),
+		MigrateOnStart:  envBool("MIGRATE_ON_START", true),
+		HeartbeatEvery:  envDuration("OPENPATCH_HEARTBEAT_INTERVAL", 30*time.Second),
+		NodeStaleAfter:  envDuration("OPENPATCH_NODE_STALE_AFTER", 5*time.Minute),
+		ShutdownTimeout: envDuration("OPENPATCH_SHUTDOWN_TIMEOUT", 10*time.Second),
+
+		CacheDir:    env("OPENPATCH_CACHE_DIR", "./data/patch-cache"),
+		AgentDir:    env("OPENPATCH_AGENT_DIR", "./dist/agent"),
+		MasterKey:   env("OPENPATCH_MASTER_KEY", ""),
+		CADir:       env("OPENPATCH_CA_DIR", ""),
+		TLSCertFile: env("OPENPATCH_TLS_CERT_FILE", ""),
+		TLSKeyFile:  env("OPENPATCH_TLS_KEY_FILE", ""),
+		ClientCA:    env("OPENPATCH_CLIENT_CA_FILE", ""),
+
+		BundleDir:       env("OPENPATCH_BUNDLE_DIR", "./data/bundles"),
+		BundleTrustFile: env("OPENPATCH_BUNDLE_TRUST_PEM", ""),
+		DeploymentDir:   env("OPENPATCH_DEPLOYMENT_DIR", "./data/deployments"),
+
+		BootstrapEmail:    strings.ToLower(env("OPENPATCH_BOOTSTRAP_EMAIL", "")),
+		BootstrapPassword: env("OPENPATCH_BOOTSTRAP_PASSWORD", ""),
+		SessionTTL:        envDuration("OPENPATCH_SESSION_TTL", 12*time.Hour),
+
+		FeedSync:         envBool("OPENPATCH_FEED_SYNC", true),
+		FeedSyncInterval: envDuration("OPENPATCH_FEED_SYNC_INTERVAL", 6*time.Hour),
+		OSVEndpoint:      env("OPENPATCH_OSV_URL", "https://api.osv.dev"),
+		KEVEndpoint:      env("OPENPATCH_KEV_URL", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"),
+		EPSSEndpoint:     env("OPENPATCH_EPSS_URL", "https://epss.cyentia.com/epss_scores-current.csv.gz"),
+		OllamaEndpoint:   strings.TrimRight(env("OPENPATCH_OLLAMA_URL", ""), "/"),
+		OllamaModel:      env("OPENPATCH_OLLAMA_MODEL", "llama3.2"),
+		OllamaAPIKey:     env("OPENPATCH_OLLAMA_API_KEY", ""),
+
+		DirectoryHost:   env("OPENPATCH_DIRECTORY_HOST", "192.0.2.10"),
+		DirectoryPort:   envInt("OPENPATCH_DIRECTORY_PORT", 389),
+		DirectoryBaseDN: env("OPENPATCH_DIRECTORY_BASE_DN", ""),
+	}
+}
+
+func env(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}

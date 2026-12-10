@@ -1,0 +1,145 @@
+# OpenPatch self-hosted stack.
+#
+#   ./scripts/bootstrap.sh          # creates .env, secrets and data folders
+#   docker compose up -d --build
+#   curl http://localhost:8080/api/v1/health
+#
+# PostgreSQL 18 and Redis 7 are the only infrastructure services. Patch
+# artifacts live on local disk (./data/patch-cache), so no object-store image
+# or external registry credential is required. The desktop console is a native
+# Rust app, so it is not a container. Point it at http://localhost:8080 with the
+# admin token from your .env file.
+#
+# The API itself is the separate "server" service below. PostgreSQL and Redis
+# being up do not make http://localhost:8080 answer: the server container must
+# be running too. Only the API port is published to the host; PostgreSQL and
+# Redis stay on the private Compose network so another PostgreSQL/Redis already
+# installed on this machine cannot block the stack with a port conflict.
+name: openpatch
+
+services:
+  postgres:
+    # PostgreSQL 18 keeps its cluster under /var/lib/postgresql by default
+    # (PGDATA=/var/lib/postgresql/18/docker), so mount the parent directory.
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-openpatch}
+      POSTGRES_USER: ${POSTGRES_USER:-openpatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openpatch_dev_change_me}
+    # No host port: only the server container needs to reach PostgreSQL.
+    # Use `docker compose exec postgres psql -U openpatch` for a shell.
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [openpatch]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "allkeys-lru"]
+    # No host port: only the server container needs Redis.
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [openpatch]
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    # Run as the host user that owns ./data (default 1000). The image's
+    # built-in openpatch user (10001) cannot read a bind-mounted CA key that
+    # belongs to the desktop user, which used to make the API restart-loop.
+    # On a machine whose user is not 1000, set OPENPATCH_UID/OPENPATCH_GID in
+    # .env to `id -u` and `id -g`.
+    user: "${OPENPATCH_UID:-1000}:${OPENPATCH_GID:-1000}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      OPENPATCH_ADDR: ":8080"
+      # PostgreSQL 18 service name inside the Compose network.
+      DATABASE_URL: postgres://${POSTGRES_USER:-openpatch}:${POSTGRES_PASSWORD:-openpatch_dev_change_me}@postgres:5432/${POSTGRES_DB:-openpatch}?sslmode=disable
+      # Redis 7 service name inside the Compose network.
+      REDIS_ADDR: redis:6379
+      OPENPATCH_ADMIN_TOKEN: ${OPENPATCH_ADMIN_TOKEN:-change-me-admin-token}
+      OPENPATCH_ALLOWED_ORIGIN: ${OPENPATCH_ALLOWED_ORIGIN:-http://localhost:5173}
+      # Leave blank to derive agent download links from the request host.
+      # Set a stable https URL when the API is behind a reverse proxy.
+      OPENPATCH_PUBLIC_URL: ${OPENPATCH_PUBLIC_URL:-}
+      OPENPATCH_FEED_SYNC: ${OPENPATCH_FEED_SYNC:-true}
+      OPENPATCH_OLLAMA_URL: ${OPENPATCH_OLLAMA_URL:-}
+      OPENPATCH_OLLAMA_MODEL: ${OPENPATCH_OLLAMA_MODEL:-llama3.2}
+      MIGRATIONS_DIR: /migrations
+      MIGRATE_ON_START: "true"
+      # Local disk cache: patch bytes and air-gap bundles stay on this host.
+      # No MinIO endpoint, access key or bucket is configured.
+      OPENPATCH_CACHE_DIR: /data/patch-cache
+      OPENPATCH_BUNDLE_DIR: /data/bundles
+      OPENPATCH_DEPLOYMENT_DIR: /data/deployments
+      OPENPATCH_CA_DIR: /data/ca
+      OPENPATCH_AGENT_DIR: /data/agent
+      OPENPATCH_BUNDLE_TRUST_PEM: ${OPENPATCH_BUNDLE_TRUST_PEM:-}
+      # Security hardening. The CA issues per-agent certificates; the master
+      # key seals the AD bind password; bootstrapping creates the first
+      # super_admin only when it does not already exist.
+      OPENPATCH_MASTER_KEY: ${OPENPATCH_MASTER_KEY:-}
+      OPENPATCH_BOOTSTRAP_EMAIL: ${OPENPATCH_BOOTSTRAP_EMAIL:-}
+      OPENPATCH_BOOTSTRAP_PASSWORD: ${OPENPATCH_BOOTSTRAP_PASSWORD:-}
+      OPENPATCH_SESSION_TTL: ${OPENPATCH_SESSION_TTL:-12h}
+      OPENPATCH_TLS_CERT_FILE: ${OPENPATCH_TLS_CERT_FILE:-}
+      OPENPATCH_TLS_KEY_FILE: ${OPENPATCH_TLS_KEY_FILE:-}
+      OPENPATCH_CLIENT_CA_FILE: ${OPENPATCH_CLIENT_CA_FILE:-}
+      # Defaults shown in the Deploy / Directory panel. The operator can
+      # override host, port, TLS mode, bind DN/UPN and base DN before testing.
+      OPENPATCH_DIRECTORY_HOST: ${OPENPATCH_DIRECTORY_HOST:-192.0.2.10}
+      OPENPATCH_DIRECTORY_PORT: ${OPENPATCH_DIRECTORY_PORT:-389}
+      OPENPATCH_DIRECTORY_BASE_DN: ${OPENPATCH_DIRECTORY_BASE_DN:-}
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - ./migrations:/migrations:ro
+      - ./data/ca:/data/ca
+      - ./data/patch-cache:/data/patch-cache
+      - ./data/bundles:/data/bundles
+      - ./data/deployments:/data/deployments
+      - ./data/agent:/data/agent:ro
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/openpatch-server", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [openpatch]
+
+  # Optional and off by default. Enable with: docker compose --profile ai up -d
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [openpatch]
+
+volumes:
+  postgres-data:
+  redis-data:
+  ollama-data:
+
+networks:
+  openpatch:
+    driver: bridge

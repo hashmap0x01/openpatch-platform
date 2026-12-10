@@ -1,0 +1,19 @@
+# Never send local secrets, runtime state or desktop build output to a build.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+target
+shots
+checks
+data
+certs
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.log
