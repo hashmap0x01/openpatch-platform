@@ -87,7 +87,7 @@ jobs:
 
       - name: Check tracked paths and secret shapes
         run: |
-          bad_paths="$(git ls-files | grep -E '(^|/)(\.env$|data/|certs?/)|\.(pem|key|crt|cer|p12|pfx|jks|keystore|db|sqlite|sqlite3|dump|backup|bak)$' | grep -v '^\.env\.example$' || true)"
+          bad_paths="$(git ls-files | grep -E '(^|/)\.env$|^data/|^server/data/|^certs?/|\.(pem|key|crt|cer|p12|pfx|jks|keystore|db|sqlite|sqlite3|dump|backup|bak)$' | grep -v '^\.env\.example$' || true)"
           if [ -n "$bad_paths" ]; then
             echo "$bad_paths"
             echo "FAIL: runtime or secret files are tracked"

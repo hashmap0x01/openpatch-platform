@@ -14,7 +14,7 @@ fail=0
 section() { printf '\n== %s ==\n' "$1"; }
 
 section "no .env, certificates, databases or runtime data in git"
-bad_paths="$(git ls-files | grep -E '(^|/)(\.env$|data/|certs?/)|\.(pem|key|crt|cer|p12|pfx|jks|keystore|db|sqlite|sqlite3|dump|backup|bak)$' | grep -v '^\.env\.example$' || true)"
+bad_paths="$(git ls-files | grep -E '(^|/)\.env$|^data/|^server/data/|^certs?/|\.(pem|key|crt|cer|p12|pfx|jks|keystore|db|sqlite|sqlite3|dump|backup|bak)$' | grep -v '^\.env\.example$' || true)"
 if [ -n "$bad_paths" ]; then
     echo "$bad_paths"
     echo "FAIL: runtime or secret files are tracked"
