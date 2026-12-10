@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -364,17 +364,30 @@ function DirectoryCard({ className }: { className?: string }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const directory = fleet.snapshot.directory;
-  const [host, setHost] = useState(directory?.host ?? "dc01.corp.example.com");
-  const [port, setPort] = useState(String(directory?.port ?? 636));
-  const [useTls, setUseTls] = useState(directory?.use_tls ?? true);
-  const [bindDn, setBindDn] = useState(directory?.bind_dn ?? "CN=svc-openpatch,OU=Service Accounts,DC=corp,DC=example,DC=com");
-  const [baseDn, setBaseDn] = useState(directory?.base_dn ?? "DC=corp,DC=example,DC=com");
+  const [host, setHost] = useState(directory?.host ?? (fleet.isLive ? "" : "dc01.corp.example.com"));
+  const [port, setPort] = useState(String(directory?.port ?? (fleet.isLive ? 389 : 636)));
+  const [useTls, setUseTls] = useState(directory?.use_tls ?? !fleet.isLive);
+  const [bindDn, setBindDn] = useState(directory?.bind_dn ?? (fleet.isLive ? "" : "CN=svc-openpatch,OU=Service Accounts,DC=corp,DC=example,DC=com"));
+  const [baseDn, setBaseDn] = useState(directory?.base_dn ?? (fleet.isLive ? "" : "DC=corp,DC=example,DC=com"));
   const [password, setPassword] = useState("");
   const [enabled, setEnabled] = useState(directory?.enabled ?? false);
   const [busy, setBusy] = useState<string | null>(null);
   const [computers, setComputers] = useState<Array<{ hostname: string; ou: string; os: string; ring?: string; enrolled?: boolean }>>(
     fleet.isLive ? [] : SAMPLE_DISCOVERED,
   );
+
+  // The fleet snapshot usually arrives after this panel mounts, so hydrate the
+  // editable form once the saved integration is known. It only reacts to the
+  // saved values, not to the operator's in-progress edits.
+  useEffect(() => {
+    if (!directory) return;
+    setHost(directory.host ?? "");
+    setPort(String(directory.port || 389));
+    setUseTls(directory.use_tls ?? false);
+    setBindDn(directory.bind_dn ?? "");
+    setBaseDn(directory.base_dn ?? "");
+    setEnabled(directory.enabled ?? false);
+  }, [directory?.id, directory?.host, directory?.port, directory?.use_tls, directory?.bind_dn, directory?.base_dn, directory?.enabled]);
 
   const body = () => ({
     host,
@@ -610,6 +623,12 @@ function PushModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [method, setMethod] = useState("ssh");
   const [ring, setRing] = useState(fleet.snapshot.rings[1]?.id ?? fleet.snapshot.rings[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!ring && fleet.snapshot.rings.length) {
+      setRing(fleet.snapshot.rings[1]?.id ?? fleet.snapshot.rings[0].id);
+    }
+  }, [ring, fleet.snapshot.rings]);
 
   const submit = async () => {
     if (!fleet.isLive) {

@@ -57,34 +57,38 @@ export function Overview() {
         if (key in counts) counts[key] += 1;
       }),
     );
-    if (!nodes.some((n) => (n.vulnerabilities ?? []).length)) {
+    // A live fleet reports endpoint findings only. The global CVE feed is not
+    // an exposure count, so it must not make an empty fleet look compromised.
+    if (!fleet.isLive && !nodes.some((n) => (n.vulnerabilities ?? []).length)) {
       vulnerabilities.forEach((v) => {
         const key = (v.severity as keyof typeof counts) ?? "low";
         if (key in counts) counts[key] += 1;
       });
     }
     return counts;
-  }, [nodes, vulnerabilities]);
+  }, [nodes, vulnerabilities, fleet.isLive]);
 
-  const attention = useMemo(
-    () =>
-      [...nodes]
-        .filter((n) => n.status !== "offline")
-        .sort(
-          (a, b) =>
-            b.critical_vulnerabilities_count - a.critical_vulnerabilities_count ||
-            b.pending_patches_count - a.pending_patches_count,
-        )
-        .slice(0, 5),
-    [nodes],
-  );
+  const attention = useMemo(() => {
+    const enrolled = [...nodes]
+      .filter((n) => n.status !== "offline")
+      .sort(
+        (a, b) =>
+          b.critical_vulnerabilities_count - a.critical_vulnerabilities_count ||
+          b.pending_patches_count - a.pending_patches_count,
+      );
+    if (enrolled.length) return enrolled.slice(0, 5);
+    // An AD-only fleet has no heartbeat yet. Pending enrollment is the thing
+    // that actually needs attention, so show those instead of an empty card.
+    return nodes.filter((n) => !n.enrolled).sort((a, b) => a.hostname.localeCompare(b.hostname)).slice(0, 5);
+  }, [nodes]);
 
   const cacheUsed = bytes(totals.cache_bytes);
   const cacheCap = 536_870_912_000;
   const cachePct = Math.min(100, (totals.cache_bytes / cacheCap) * 100);
 
   const liveTrend = fleet.snapshot.trend ?? [];
-  const hasTrend = fleet.isLive && liveTrend.length >= 2 && liveTrend.some((point) => point.vulnerabilities > 0 || point.patches > 0);
+  const hasTrend = fleet.isLive && liveTrend.length >= 2;
+  const hasExposureData = hasTrend && liveTrend.some((point) => point.vulnerabilities > 0 || point.patches > 0);
   const vulnerabilitySeries = hasTrend
     ? liveTrend.map((point) => point.vulnerabilities)
     : trend(Math.max(8, stats.critical * 3 + 6), 30, 0.3);
@@ -135,7 +139,7 @@ export function Overview() {
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <StatCard
-          label="Managed agents"
+          label="Known endpoints"
           value={nodes.length}
           hint={<span>{stats.enrolled} of {nodes.length} enrolled · <span className="text-amber">{nodes.length - stats.enrolled} pending</span></span>}
           icon={<Monitor className="h-4 w-4" />}
@@ -192,10 +196,20 @@ export function Overview() {
             </div>
           }
         >
-          <ExposureChart vulnerabilities={vulnerabilitySeries} patches={patchSeries} />
+          {hasExposureData || !fleet.isLive ? (
+            <ExposureChart vulnerabilities={vulnerabilitySeries} patches={patchSeries} />
+          ) : (
+            <div className="flex h-[190px] flex-col items-center justify-center rounded-xl border border-dashed border-softline bg-raised/20 px-6 text-center">
+              <ShieldCheck className="h-6 w-6 text-faint" />
+              <div className="mt-2 text-[12px] font-medium text-soft">No exposure history yet</div>
+              <div className="mt-1 max-w-sm text-[10.5px] leading-relaxed text-muted">
+                Findings appear after an agent reports its inventory and the local CVE feed matches a package. Pending endpoints have no scan data yet.
+              </div>
+            </div>
+          )}
         </Card>
 
-        <Card title="Severity mix" subtitle="Findings on managed endpoints, with feed fallback" className="xl:col-span-4">
+        <Card title="Severity mix" subtitle={fleet.isLive ? "Open findings reported by managed endpoints" : "Findings on sample endpoints, with feed fallback"} className="xl:col-span-4">
           <div className="flex items-center gap-5">
             <Donut counts={severity} />
             <div className="min-w-0 flex-1 space-y-2.5">
@@ -295,10 +309,19 @@ export function Overview() {
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block text-[11px] font-semibold text-danger tabular">
-                    {node.critical_vulnerabilities_count} critical
-                  </span>
-                  <span className="block text-[10px] text-muted">{node.pending_patches_count} patches</span>
+                  {node.enrolled ? (
+                    <>
+                      <span className="block text-[11px] font-semibold text-danger tabular">
+                        {node.critical_vulnerabilities_count} critical
+                      </span>
+                      <span className="block text-[10px] text-muted">{node.pending_patches_count} patches</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="block text-[11px] font-semibold text-amber">Agent not installed</span>
+                      <span className="block text-[10px] text-muted">Pending enrollment</span>
+                    </>
+                  )}
                 </span>
               </button>
             ))}
@@ -443,7 +466,8 @@ function RocketIcon() {
 }
 
 function Donut({ counts }: { counts: { critical: number; high: number; medium: number; low: number } }) {
-  const total = counts.critical + counts.high + counts.medium + counts.low || 1;
+  const findings = counts.critical + counts.high + counts.medium + counts.low;
+  const total = findings || 1;
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
   const segments = [
@@ -479,7 +503,7 @@ function Donut({ counts }: { counts: { critical: number; high: number; medium: n
         })}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-[19px] font-semibold leading-none text-ink tabular">{total}</span>
+        <span className="text-[19px] font-semibold leading-none text-ink tabular">{findings}</span>
         <span className="mt-0.5 max-w-[72px] text-center text-[8px] uppercase leading-tight tracking-wider text-muted">findings</span>
       </div>
     </div>
@@ -491,7 +515,7 @@ function ExposureChart({ vulnerabilities, patches }: { vulnerabilities: number[]
   const height = 190;
   const pad = { top: 12, right: 8, bottom: 22, left: 30 };
   const all = [...vulnerabilities, ...patches];
-  const max = Math.max(...all) * 1.08;
+  const max = Math.max(1, ...all) * 1.08;
   const step = (width - pad.left - pad.right) / (vulnerabilities.length - 1);
   const y = (value: number) => pad.top + (height - pad.top - pad.bottom) * (1 - value / max);
   const line = (values: number[]) =>

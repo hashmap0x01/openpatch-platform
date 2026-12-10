@@ -429,7 +429,8 @@ func (s *Store) Totals(ctx context.Context, cacheBytes int64) (model.Distributio
 			(SELECT count(*)::int FROM node_vulnerabilities WHERE status = 'open'),
 			(SELECT count(*)::int FROM node_vulnerabilities nv JOIN vulnerabilities v ON v.cve_id = nv.cve_id
 			   WHERE nv.status = 'open' AND v.is_cisa_kev),
-			(SELECT count(*)::int FROM nodes WHERE created_at > now() - interval '24 hours')`,
+			(SELECT count(*)::int FROM nodes
+			   WHERE agent_secret_hash IS NOT NULL AND created_at > now() - interval '24 hours')`,
 		time.Duration(s.staleAfter).String()).Scan(&out.Nodes, &out.Online, &out.OpenVulns, &out.KEVVulns, &out.Enrolled24h)
 	return out, err
 }
