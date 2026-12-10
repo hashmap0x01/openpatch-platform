@@ -64,6 +64,10 @@ All images use the built-in sample fleet and generic example values.
 | --- | --- |
 | ![Patch cache](docs/screenshots/cache.png) | ![Deploy and directory](docs/screenshots/deploy.png) |
 
+| Security and access | Audit and reports |
+| --- | --- |
+| ![Security and access](docs/screenshots/security.png) | ![Audit and reports](docs/screenshots/audit.png) |
+
 ## Requirements
 
 - **Console:** Rust stable and the native libraries for egui (`cc`, OpenGL/GLX,
