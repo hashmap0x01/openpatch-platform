@@ -38,7 +38,7 @@ func runScreenshot(target string) int {
 		fmt.Fprintln(os.Stderr, "screenshot:", err)
 		return 1
 	}
-	server := &http.Server{Handler: webui.Handler(dir), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: screenshotHandler(dir), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 
@@ -102,6 +102,40 @@ func runScreenshot(target string) int {
 	slog.Info("dashboard screenshot saved", "file", output, "bytes", info.Size())
 	fmt.Printf("openpatch: saved dashboard screenshot to %s\n", output)
 	return 0
+}
+
+// screenshotHandler serves the dashboard plus a tiny read-only API that
+// returns an empty fleet. The captured image is honest: it shows the real
+// first-run state, not invented endpoints. No database or admin token is used.
+func screenshotHandler(dir string) http.Handler {
+	mux := http.NewServeMux()
+	jsonResponse := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	mux.HandleFunc("GET /api/v1/auth/local", jsonResponse(`{"token":"screenshot-local","via":"screenshot"}`))
+	mux.HandleFunc("GET /api/v1/health", jsonResponse(`{"status":"ok","database":"ok","redis":"ok","cache":"ok","version":"screenshot"}`))
+	mux.HandleFunc("GET /api/v1/dashboard/totals", jsonResponse(`{"nodes":0,"online":0,"cache_bytes":0,"open_vulnerabilities":0,"kev_vulnerabilities":0,"enrolled_last_24h":0}`))
+	mux.HandleFunc("GET /api/v1/dashboard/trend", jsonResponse(`{"points":[]}`))
+	mux.HandleFunc("GET /api/v1/nodes", jsonResponse(`{"nodes":[]}`))
+	mux.HandleFunc("GET /api/v1/vulnerabilities", jsonResponse(`{"vulnerabilities":[]}`))
+	mux.HandleFunc("GET /api/v1/patch-cache", jsonResponse(`{"patch_cache":[]}`))
+	mux.HandleFunc("GET /api/v1/rings", jsonResponse(`{"rings":[]}`))
+	mux.HandleFunc("GET /api/v1/tokens", jsonResponse(`{"tokens":[]}`))
+	mux.HandleFunc("GET /api/v1/audit-logs", jsonResponse(`{"audit_logs":[]}`))
+	mux.HandleFunc("GET /api/v1/certificates", jsonResponse(`{"certificates":[]}`))
+	mux.HandleFunc("GET /api/v1/deployments", jsonResponse(`{"deployments":[]}`))
+	mux.HandleFunc("GET /api/v1/airgap/bundles", jsonResponse(`{"bundles":[]}`))
+	mux.HandleFunc("GET /api/v1/feeds", jsonResponse(`{"feeds":[]}`))
+	mux.HandleFunc("GET /api/v1/integrations/directory", jsonResponse(`{"integration":null}`))
+	mux.HandleFunc("GET /api/v1/pki/status", jsonResponse(`{}`))
+	mux.HandleFunc("GET /api/v1/auth/sessions", jsonResponse(`{"sessions":[]}`))
+	mux.HandleFunc("GET /api/", jsonResponse(`{}`))
+	mux.Handle("GET /", webui.Handler(dir))
+	return mux
 }
 
 func findBrowser() string {

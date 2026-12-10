@@ -15,9 +15,8 @@ import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
 import { downloadWithToken, reportUrl } from "@/lib/api";
 import { downloadCsv, fmtDateTime, humanAction, relTime } from "@/lib/format";
-import { COMPLIANCE_BENCHMARKS } from "@/data/sample";
 import { Badge, Card, EmptyState, Gauge, ProgressBar, SearchBox } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 const ACTORS = ["all", "user", "system", "llm"] as const;
@@ -33,10 +32,10 @@ export function Audit() {
 
   const checks = useMemo(() => nodes.flatMap((node) => node.compliance_checks ?? []), [nodes]);
   const passed = checks.filter((check) => check.status === "pass").length;
-  const score = checks.length ? (passed / checks.length) * 100 : fleet.isLive ? 0 : 75;
+  const score = checks.length ? (passed / checks.length) * 100 : 0;
 
   const benchmarks = useMemo(() => {
-    if (!checks.length) return fleet.isLive ? [] : COMPLIANCE_BENCHMARKS;
+    if (!checks.length) return [];
     const map = new Map<string, { pass: number; total: number }>();
     checks.forEach((check) => {
       const current = map.get(check.category) ?? { pass: 0, total: 0 };
@@ -57,7 +56,7 @@ export function Audit() {
       pass: value.pass,
       total: value.total,
     }));
-  }, [checks, fleet.isLive]);
+  }, [checks]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -71,19 +70,6 @@ export function Audit() {
   }, [audit, search, actor]);
 
   const exportRows = async (kind: string, filename: string) => {
-    if (!fleet.isLive) {
-      if (kind === "audit") {
-        downloadCsv(filename, filtered as unknown as Array<Record<string, unknown>>);
-        toast.push("CSV exported", `${filtered.length} audit rows written from the sample data.`, "success");
-      } else if (kind === "vulnerabilities") {
-        downloadCsv(filename, fleet.snapshot.vulnerabilities as unknown as Array<Record<string, unknown>>);
-        toast.push("CSV exported", "Sample vulnerabilities written.", "success");
-      } else {
-        downloadCsv(filename, nodes as unknown as Array<Record<string, unknown>>);
-        toast.push("CSV exported", "Sample endpoints written.", "success");
-      }
-      return;
-    }
     setBusy(kind);
     try {
       const { url, token } = reportUrl(kind);
@@ -101,7 +87,7 @@ export function Audit() {
       <PageHeader
         title="Audit & reports"
         subtitle="Append-only activity trail and compliance exports"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={audit.length ? "accent" : "blue"} dot>{audit.length ? "LIVE" : "NO ACTIVITY YET"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={() => window.print()}>
@@ -113,13 +99,12 @@ export function Audit() {
           </>
         }
       />
-      <SampleBanner />
 
       <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Card className="xl:col-span-4" title="CIS-aligned compliance" subtitle="Live hardening checks reported by enrolled agents">
           <Gauge value={score} label="score" tone={score >= 85 ? "accent" : score >= 70 ? "amber" : "danger"} size={116} />
           <div className="mt-3 flex items-center justify-between text-[10.5px]">
-            <span className="text-muted">{checks.length ? `${passed}/${checks.length} checks passing` : fleet.isLive ? "No hardening data yet" : "Sample benchmark"}</span>
+            <span className="text-muted">{checks.length ? `${passed}/${checks.length} checks passing` : "No hardening data yet"}</span>
             <Badge tone={score >= 85 ? "accent" : "amber"}>{Math.round(score)}%</Badge>
           </div>
           <div className="mt-2 space-y-1.5">

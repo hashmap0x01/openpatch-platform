@@ -73,6 +73,9 @@ services:
       # Redis 7 service name inside the Compose network.
       REDIS_ADDR: redis:6379
       OPENPATCH_ADMIN_TOKEN: ${OPENPATCH_ADMIN_TOKEN:-change-me-admin-token}
+      # The dashboard served at localhost signs itself in. LAN and public host
+      # names are refused and must use an account or the admin token.
+      OPENPATCH_LOCAL_AUTOLOGIN: ${OPENPATCH_LOCAL_AUTOLOGIN:-true}
       OPENPATCH_ALLOWED_ORIGIN: ${OPENPATCH_ALLOWED_ORIGIN:-http://localhost:3000}
       # Leave blank to derive agent download links from the request host.
       # Set a stable https URL when the API is behind a reverse proxy.
@@ -113,7 +116,6 @@ services:
       - ./data/patch-cache:/data/patch-cache
       - ./data/bundles:/data/bundles
       - ./data/deployments:/data/deployments
-      - ./data/agent:/data/agent:ro
       - ./certs:/certs:ro
     healthcheck:
       test: ["CMD", "/usr/local/bin/openpatch-server", "healthcheck"]

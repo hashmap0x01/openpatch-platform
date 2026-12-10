@@ -16,6 +16,7 @@ type Config struct {
 	DatabaseURL     string
 	RedisAddr       string
 	AdminToken      string
+	LocalAutoLogin  bool
 	AllowedOrigin   string
 	MigrationsDir   string
 	MigrateOnStart  bool
@@ -75,6 +76,7 @@ func Load() Config {
 		DatabaseURL:     env("DATABASE_URL", "postgres://openpatch:openpatch_dev_change_me@localhost:5432/openpatch?sslmode=disable"),
 		RedisAddr:       env("REDIS_ADDR", "localhost:6379"),
 		AdminToken:      env("OPENPATCH_ADMIN_TOKEN", ""),
+		LocalAutoLogin:  envBool("OPENPATCH_LOCAL_AUTOLOGIN", true),
 		AllowedOrigin:   env("OPENPATCH_ALLOWED_ORIGIN", "http://localhost:3000"),
 		MigrationsDir:   env("MIGRATIONS_DIR", ""),
 		MigrateOnStart:  envBool("MIGRATE_ON_START", true),

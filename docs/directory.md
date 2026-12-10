@@ -119,9 +119,9 @@ and **Discover computers** call the server, which performs the bind over plain
 LDAP, StartTLS or LDAPS according to the saved integration. The status line says
 `LIVE AD` after a successful server-side discovery.
 
-When no control plane is connected, the Deploy view shows labelled sample rows
-and says that no directory was contacted. A failed or empty live search clears
-the sample rows instead of leaving them on screen.
+The Deploy view starts with an empty discovery table and says no directory has
+been contacted. A failed or empty search leaves an honest empty table instead of
+inventing computers.
 
 ## Storage and security
 

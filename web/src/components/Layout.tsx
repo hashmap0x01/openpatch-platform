@@ -208,41 +208,43 @@ export function Layout({ children }: { children: ReactNode }) {
               <span className="label">Control plane</span>
               <span
                 className={`inline-flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-wider ${
-                  fleet.isLive ? "text-accent" : "text-amber"
+                  fleet.serverHealthy === false
+                    ? "text-danger"
+                    : fleet.hasToken
+                      ? "text-accent"
+                      : "text-amber"
                 }`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${fleet.isLive ? "bg-accent" : "bg-amber"}`} />
-                {fleet.isLive ? "Live" : "Sample"}
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    fleet.serverHealthy === false ? "bg-danger" : fleet.hasToken ? "bg-accent" : "bg-amber"
+                  }`}
+                />
+                {fleet.serverHealthy === false ? "Offline" : fleet.hasToken ? "Live" : "Sign in"}
               </span>
             </div>
             <div className="mt-2 truncate text-[11px] font-medium text-soft">
-              {fleet.isLive ? fleet.base || "Same origin" : "Sample fleet — no server connected"}
+              {fleet.base || "Same origin"}
             </div>
             <div className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-              {fleet.isLive
-                ? fleet.serverHealthy === false
+              {!fleet.hasToken
+                ? "Sign in to read this server's fleet."
+                : fleet.serverHealthy === false
                   ? "API is not answering health checks."
-                  : "Reading from your self-hosted API."
-                : "Invented rows, clearly labelled. Nothing is sent anywhere."}
+                  : "Reading from your self-hosted API."}
             </div>
-            {fleet.isLive ? (
-              <button className="btn-ghost mt-2 w-full justify-center border border-line" onClick={fleet.disconnect}>
-                Switch to sample
-              </button>
-            ) : (
-              <button className="btn-primary mt-2 h-8 w-full" onClick={shell.openConnect}>
-                <PlugZap className="h-3.5 w-3.5" />
-                Connect server
-              </button>
-            )}
+            <button className="btn-ghost mt-2 w-full justify-center border border-line" onClick={shell.openConnect}>
+              <PlugZap className="h-3.5 w-3.5" />
+              Connection
+            </button>
           </div>
           <div className="mt-2 flex items-center gap-2 rounded-lg px-1 py-1.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-full bg-violet/15 text-[10px] font-semibold text-violet ring-1 ring-violet/25">
-              AM
+              OP
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[11.5px] font-medium text-ink">Alex Mercer</div>
-              <div className="truncate text-[9.5px] text-muted">Patch operator</div>
+              <div className="truncate text-[11.5px] font-medium text-ink">Local operator</div>
+              <div className="truncate text-[9.5px] text-muted">Self-hosted workspace</div>
             </div>
             <button className="btn-ghost" aria-label="Workspace settings" onClick={() => shell.navigate("security")}>
               <Settings2 className="h-3.5 w-3.5" />
@@ -336,13 +338,17 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div className="hidden items-center gap-1.5 sm:flex">
-            {fleet.isLive ? (
+            {fleet.serverHealthy === false ? (
+              <Badge tone="amber" dot>
+                API OFFLINE
+              </Badge>
+            ) : fleet.hasToken ? (
               <Badge tone="accent" dot>
                 LIVE
               </Badge>
             ) : (
-              <Badge tone="amber" dot>
-                SAMPLE
+              <Badge tone="blue" dot>
+                SIGN IN
               </Badge>
             )}
           </div>
@@ -350,8 +356,8 @@ export function Layout({ children }: { children: ReactNode }) {
           <button
             className="btn-ghost"
             onClick={() => {
-              if (!fleet.isLive) {
-                toast.push("Sample mode", "Connect a server to refresh real data.", "info");
+              if (!fleet.hasToken) {
+                shell.openConnect();
                 return;
               }
               fleet.refresh();
@@ -408,15 +414,17 @@ export function Layout({ children }: { children: ReactNode }) {
           </button>
 
           <div className="hidden h-7 w-7 items-center justify-center rounded-full bg-violet/15 text-[10px] font-semibold text-violet ring-1 ring-violet/25 sm:flex">
-            AM
+            OP
           </div>
         </header>
 
-        {fleet.isLive && fleet.error && (
+        {fleet.error && (
           <div className="mx-3 mt-3 flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/[0.06] px-3 py-2.5 sm:mx-5">
             <WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" />
             <div className="min-w-0 flex-1 text-[11.5px] leading-relaxed text-soft">
-              <span className="font-semibold text-danger">Control plane unreachable. </span>
+              <span className="font-semibold text-danger">
+                {fleet.hasToken ? "Control plane unreachable. " : "Sign in required. "}
+              </span>
               {fleet.error}
             </div>
             <button className="btn h-7 shrink-0" onClick={shell.openConnect}>
@@ -437,13 +445,13 @@ export function Layout({ children }: { children: ReactNode }) {
           </span>
           <span>Self-hosted · MIT licensed</span>
           <span className="ml-auto inline-flex items-center gap-1">
-            {fleet.isLive ? (
+            {fleet.hasToken && fleet.serverHealthy !== false ? (
               <>
                 <Wifi className="h-3 w-3 text-accent" /> API {fleet.base || "same origin"}
               </>
             ) : (
               <>
-                <WifiOff className="h-3 w-3" /> Sample mode
+                <WifiOff className="h-3 w-3" /> API not connected
               </>
             )}
           </span>
@@ -676,29 +684,6 @@ export function PageHeader({
         {subtitle && <p className="mt-1 text-[12px] leading-relaxed text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
-    </div>
-  );
-}
-
-export function SampleBanner() {
-  const fleet = useFleet();
-  const shell = useShell();
-  if (fleet.isLive || fleet.sampleHidden) return null;
-  return (
-    <div className="no-print mb-4 flex flex-col items-start gap-3 rounded-xl border border-amber/25 bg-amber/[0.05] px-3 py-2.5 sm:flex-row sm:items-center">
-      <AlertTriangle className="h-4 w-4 shrink-0 text-amber" />
-      <div className="min-w-0 w-full flex-1 text-[11.5px] leading-relaxed text-soft">
-        <span className="font-semibold text-amber">Sample fleet. </span>
-        These rows are invented and labelled. Connect a server to read your own endpoints.
-      </div>
-      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-        <button className="btn h-8" onClick={shell.openConnect}>
-          <PlugZap className="h-3.5 w-3.5" /> Connect server
-        </button>
-        <button className="btn-ghost h-8" onClick={fleet.hideSample}>
-          Clear sample data
-        </button>
-      </div>
     </div>
   );
 }

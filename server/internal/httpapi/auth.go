@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,6 +20,49 @@ import (
 // ---------------------------------------------------------------------------
 // Session authentication
 // ---------------------------------------------------------------------------
+
+// localConsoleToken hands the dashboard the operator's admin token when the
+// request arrives on a loopback host name. It exists so that starting the
+// server on a workstation produces a live dashboard without a copy-and-paste
+// step. The route is deliberately refused for anything else: a browser on the
+// LAN or behind a domain name still has to sign in.
+func (a *API) localConsoleToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !a.cfg.LocalAutoLogin {
+		writeError(w, http.StatusForbidden, "local_autologin_disabled",
+			"OPENPATCH_LOCAL_AUTOLOGIN is off; sign in with an account or an admin token")
+		return
+	}
+	if !loopbackHost(r.Host) {
+		writeError(w, http.StatusForbidden, "not_loopback",
+			"automatic local sign-in is only available at localhost; sign in with an account or an admin token")
+		return
+	}
+	if a.cfg.AdminToken == "" {
+		// With no admin token the middleware already trusts local requests
+		// when no users exist, so there is nothing to hand back.
+		writeError(w, http.StatusConflict, "admin_token_missing",
+			"set OPENPATCH_ADMIN_TOKEN in the server environment or sign in with an account")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": a.cfg.AdminToken,
+		"via":   "local_console",
+	})
+}
+
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if parsed, _, err := net.SplitHostPort(hostport); err == nil {
+		host = parsed
+	}
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var req model.LoginRequest

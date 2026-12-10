@@ -21,29 +21,10 @@ import { createUser, downloadWithToken, loadUsers, revokeCertificate, updateUser
 import { fmtDate, fmtDateTime, humanStatus, relTime, statusTone } from "@/lib/format";
 import type { CertificateRecord, RoleRecord, UserRecord } from "@/lib/types";
 import { Badge, Card, EmptyState, KeyValue, Modal, ProgressBar } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
-const SAMPLE_ROLES: RoleRecord[] = [
-  {
-    name: "super_admin",
-    description: "Full control, including users, tokens, certificates and settings.",
-    permissions: ["users:write", "tokens:write", "certificates:write", "directory:write", "audit:read", "*"],
-    user_count: 1,
-  },
-  {
-    name: "patch_operator",
-    description: "Runs the fleet: approves and pushes patches, manages rings and the cache.",
-    permissions: ["nodes:read", "patches:write", "cache:write", "rings:write", "deployment:write"],
-    user_count: 3,
-  },
-  {
-    name: "security_auditor",
-    description: "Read-only access to exposure, hardening evidence, audit and reports.",
-    permissions: ["nodes:read", "vulnerabilities:read", "audit:read", "reports:read"],
-    user_count: 2,
-  },
-];
+const FALLBACK_ROLES: RoleRecord[] = [];
 
 export function Security() {
   const fleet = useFleet();
@@ -66,11 +47,10 @@ export function Security() {
     staleTime: 30_000,
   });
   const users = usersQuery.data?.users ?? [];
-  const roles = usersQuery.data?.roles ?? SAMPLE_ROLES;
+  const roles = usersQuery.data?.roles ?? FALLBACK_ROLES;
   const userError = usersQuery.error instanceof Error ? usersQuery.error.message : null;
 
   const changeRole = async (user: UserRecord, role: string) => {
-    if (!fleet.isLive) return;
     setUserBusy(user.id);
     try {
       await updateUser(user.id, { role });
@@ -118,11 +98,6 @@ export function Security() {
 
   const revoke = async () => {
     if (!revokeTarget) return;
-    if (!fleet.isLive) {
-      toast.push("Sample revoke", `${revokeTarget.hostname} was not changed. Sample mode never revokes a certificate.`, "info");
-      setRevokeTarget(null);
-      return;
-    }
     setBusy(true);
     try {
       await revokeCertificate(revokeTarget.serial, reason);
@@ -155,14 +130,13 @@ export function Security() {
       <PageHeader
         title="Security & access"
         subtitle="Internal CA, agent certificates, roles and sessions"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={certificates.length ? "accent" : "blue"} dot>{certificates.length ? "LIVE" : "NO CERTIFICATES YET"}</Badge>}
         actions={
           <button className="btn" onClick={downloadCrl}>
             <Download className="h-3.5 w-3.5" /> Download CRL
           </button>
         }
       />
-      <SampleBanner />
 
       <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <div className="panel p-4">

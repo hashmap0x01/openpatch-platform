@@ -355,4 +355,4 @@ export interface FleetSnapshot {
   trend?: TrendPoint[];
 }
 
-export type Mode = "sample" | "live";
+export type Mode = "live";

@@ -1,15 +1,16 @@
 # OpenPatch developer shortcuts. Run from the repository root.
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle init up down logs ps migrate server web web-dev check check-fast
+.PHONY: help all build bundle agents init up down logs ps migrate server web web-dev check check-fast
 
 help:
-	@echo "all        build the dashboard and a single server binary at ./openpatch-server"
+	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
 	@echo "init       create .env, local secrets and data folders (safe to re-run)"
 	@echo "up         start PostgreSQL 18, Redis 7 and the server (dashboard on :3000)"
 	@echo "down       stop the stack (volumes are kept)"
 	@echo "logs       follow server logs"
 	@echo "migrate    apply SQL migrations to the running database"
-	@echo "server     build the dashboard, then run the Go server on :3000"
+	@echo "server     build the dashboard and agents, then run the Go server on :3000"
+	@echo "agents     cross-build linux/macOS/Windows agent binaries into dist/agent"
 	@echo "web        build the React dashboard into web/dist"
 	@echo "web-dev    run the Vite dev server on :5173 (proxies /api to :3000)"
 	@echo "check      run the full release guard (builds, tests, secrets)"
@@ -17,11 +18,29 @@ help:
 
 all: build
 
-build: web bundle
+build: web bundle agents agent
 	cd server && go build -tags webui -trimpath -o ../openpatch-server ./cmd/server
-	cd agent && go build -o ../openpatch-agent .
 	cargo build --quiet
-	@echo "Built ./openpatch-server (dashboard and API on :3000), ./openpatch-agent and the screenshot check helper"
+	@echo "Built ./openpatch-server (dashboard and API on :3000), dist/agent/* and the screenshot check helper"
+
+# Cross-build every supported endpoint. The server serves these files from
+# OPENPATCH_AGENT_DIR (./dist/agent by default), so install.sh never points at
+# a missing binary.
+agents:
+	rm -rf dist/agent
+	mkdir -p dist/agent
+	cd agent && \
+	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
+		os="$${target%/*}"; arch="$${target#*/}"; suffix=""; \
+		if [ "$$os" = "windows" ]; then suffix=".exe"; fi; \
+		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags="-s -w" \
+			-o "../dist/agent/openpatch-agent-$${os}-$${arch}$${suffix}" . || exit 1; \
+	done
+	@echo "Cross-built the agent for linux, macOS and Windows into dist/agent"
+
+# Keep a current-platform copy for `./openpatch-agent version` and quick tests.
+agent:
+	cd agent && go build -o ../openpatch-agent .
 
 bundle:
 	rm -rf server/internal/webui/dist
@@ -45,7 +64,7 @@ ps:
 migrate:
 	docker compose run --rm --no-deps server migrate
 
-server: web
+server: web agents
 	cd server && go run ./cmd/server
 
 web:

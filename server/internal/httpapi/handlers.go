@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -211,11 +212,18 @@ func (a *API) downloadAgentBinary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "agent binary not found")
 		return
 	}
-	if a.cfg.AgentDir == "" {
-		writeError(w, http.StatusServiceUnavailable, "agent_dir_missing", "OPENPATCH_AGENT_DIR is not configured")
+	path := ""
+	for _, candidate := range agentBinaryCandidates(a.cfg.AgentDir, name) {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			path = candidate
+			break
+		}
+	}
+	if path == "" {
+		writeError(w, http.StatusNotFound, "agent_binary_missing",
+			"the agent binary has not been built on this server; run `make build` or rebuild the Compose image")
 		return
 	}
-	path := filepath.Join(a.cfg.AgentDir, name)
 	file, err := os.Open(path)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "agent binary has not been built yet")
@@ -231,6 +239,44 @@ func (a *API) downloadAgentBinary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	http.ServeContent(w, r, name, info.ModTime(), file)
+}
+
+// agentBinaryCandidates looks where a checkout, a release directory or the
+// Compose image normally keeps cross-built agents. The configured directory
+// wins; the fallbacks make a local `make build` work without copying files.
+func agentBinaryCandidates(configured, name string) []string {
+	var candidates []string
+	add := func(path string) {
+		if path == "" {
+			return
+		}
+		clean := filepath.Clean(path)
+		for _, existing := range candidates {
+			if existing == clean {
+				return
+			}
+		}
+		candidates = append(candidates, clean)
+	}
+	if configured != "" {
+		add(filepath.Join(configured, name))
+	}
+	add(filepath.Join("dist", "agent", name))
+	add(filepath.Join("data", "agent", name))
+	add(filepath.Join("/usr/local/share/openpatch/agents", name))
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		add(filepath.Join(dir, name))
+		add(filepath.Join(dir, "dist", "agent", name))
+		add(filepath.Join(dir, "data", "agent", name))
+		// A locally built agent uses the generic name. It only matches the
+		// platform that is running this server.
+		if name == "openpatch-agent-"+runtime.GOOS+"-"+runtime.GOARCH || name == "openpatch-agent-"+runtime.GOOS+"-"+runtime.GOARCH+".exe" {
+			add(filepath.Join(dir, "openpatch-agent"))
+			add(filepath.Join("dist", "agent", "openpatch-agent-"+runtime.GOOS+"-"+runtime.GOARCH))
+		}
+	}
+	return candidates
 }
 
 func (a *API) rotateCertificate(w http.ResponseWriter, r *http.Request) {
@@ -678,21 +724,37 @@ BIN="openpatch-agent-${OS}-${ARCH}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 umask 077
-curl -fsSL "$BASE/$BIN" -o "$TMP/openpatch-agent"
+json_escape() { printf '%%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+HOST_VALUE="$(hostname -f 2>/dev/null || hostname)"
+echo "Downloading $BASE/$BIN"
+if ! curl -fsSL "$BASE/$BIN" -o "$TMP/openpatch-agent"; then
+  echo "Could not download the agent binary from $BASE/$BIN." >&2
+  echo "Build it on the server with 'make build' or 'docker compose build', then retry." >&2
+  exit 1
+fi
 chmod 0755 "$TMP/openpatch-agent"
 REGISTER="$TMP/register.json"
-curl -fsSL -X POST "$BASE/register" \
-  -H 'Content-Type: application/json' \
-  -d "$(printf '{"token":%%s,"hostname":%%s,"os_type":%%s,"ring_id":%%s}' \
-        "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$TOKEN")" \
-        "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$(hostname -f 2>/dev/null || hostname)")" \
-        "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$OS")" \
-        "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$RING")")" > "$REGISTER"
-SECRET="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agent_secret"])' "$REGISTER")"
-NODE_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node_id"])' "$REGISTER")"
-CONFIG_DIR="${OPENPATCH_CONFIG_DIR:-/etc/openpatch}"
-DATA_DIR="${OPENPATCH_DATA_DIR:-/var/lib/openpatch}"
-mkdir -p "$CONFIG_DIR" "$DATA_DIR"
+BODY="$(printf '{"token":"%%s","hostname":"%%s","os_type":"%%s","ring_id":"%%s"}' \
+  "$(json_escape "$TOKEN")" "$(json_escape "$HOST_VALUE")" "$OS" "$(json_escape "$RING")")"
+echo "Registering $HOST_VALUE with the server"
+if ! curl -fsSL -X POST "$BASE/register" -H 'Content-Type: application/json' -d "$BODY" -o "$REGISTER"; then
+  echo "Enrollment failed. Server response:" >&2
+  cat "$REGISTER" 2>/dev/null || true
+  exit 1
+fi
+field() { sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p' "$REGISTER" | head -1; }
+SECRET="$(field agent_secret)"
+NODE_ID="$(field node_id)"
+if [[ -z "$SECRET" || -z "$NODE_ID" ]]; then
+  echo "The server did not return an agent secret and node id. Response:" >&2
+  cat "$REGISTER" >&2
+  exit 1
+fi
+INSTALL_ROOT="${OPENPATCH_INSTALL_ROOT:-}"
+BIN_DIR="${INSTALL_ROOT}/usr/local/bin"
+CONFIG_DIR="${OPENPATCH_CONFIG_DIR:-${INSTALL_ROOT}/etc/openpatch}"
+DATA_DIR="${OPENPATCH_DATA_DIR:-${INSTALL_ROOT}/var/lib/openpatch}"
+mkdir -p "$BIN_DIR" "$CONFIG_DIR" "$DATA_DIR"
 cat > "$CONFIG_DIR/agent.env" <<EOF
 OPENPATCH_SERVER_URL=$SERVER_URL
 OPENPATCH_NODE_ID=$NODE_ID
@@ -700,15 +762,22 @@ OPENPATCH_AGENT_SECRET=$SECRET
 OPENPATCH_DATA_DIR=$DATA_DIR
 EOF
 chmod 0600 "$CONFIG_DIR/agent.env"
-install -m 0755 "$TMP/openpatch-agent" /usr/local/bin/openpatch-agent
+install -m 0755 "$TMP/openpatch-agent" "$BIN_DIR/openpatch-agent"
+if [[ "${OPENPATCH_SKIP_SERVICE:-0}" == "1" ]]; then
+  echo "OpenPatch agent enrolled as $NODE_ID"
+  echo "Service installation skipped. Run it with:"
+  echo "  OPENPATCH_CONFIG_FILE=$CONFIG_DIR/agent.env sudo -E $BIN_DIR/openpatch-agent"
+  exit 0
+fi
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  PLIST="/Library/LaunchDaemons/com.openpatch.agent.plist"
+  PLIST="${INSTALL_ROOT}/Library/LaunchDaemons/com.openpatch.agent.plist"
+  mkdir -p "$(dirname "$PLIST")"
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>com.openpatch.agent</string>
-<key>ProgramArguments</key><array><string>/usr/local/bin/openpatch-agent</string></array>
+<key>ProgramArguments</key><array><string>$BIN_DIR/openpatch-agent</string></array>
 <key>EnvironmentVariables</key><dict><key>OPENPATCH_CONFIG_FILE</key><string>$CONFIG_DIR/agent.env</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>StandardOutPath</key><string>/var/log/openpatch-agent.log</string>
@@ -725,7 +794,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=$CONFIG_DIR/agent.env
-ExecStart=/usr/local/bin/openpatch-agent
+ExecStart=$BIN_DIR/openpatch-agent
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

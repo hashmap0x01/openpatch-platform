@@ -19,17 +19,7 @@ import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
 import { bytes, compact, humanAction, humanStatus, pct, relTime, ringLabel, severityTone, statusTone } from "@/lib/format";
 import { Badge, Card, EmptyState, KeyValue, ProgressBar, StatCard } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
-
-function trend(seed: number, length = 30, drift = 0): number[] {
-  const out: number[] = [];
-  let value = seed;
-  for (let i = 0; i < length; i += 1) {
-    value += Math.sin((i + seed) * 0.55) * 0.7 + Math.cos((i + seed) * 0.21) * 0.4 + drift;
-    out.push(Math.max(1, value));
-  }
-  return out;
-}
+import { PageHeader } from "@/components/Layout";
 
 export function Overview() {
   const fleet = useFleet();
@@ -57,16 +47,10 @@ export function Overview() {
         if (key in counts) counts[key] += 1;
       }),
     );
-    // A live fleet reports endpoint findings only. The global CVE feed is not
-    // an exposure count, so it must not make an empty fleet look compromised.
-    if (!fleet.isLive && !nodes.some((n) => (n.vulnerabilities ?? []).length)) {
-      vulnerabilities.forEach((v) => {
-        const key = (v.severity as keyof typeof counts) ?? "low";
-        if (key in counts) counts[key] += 1;
-      });
-    }
+    // The global CVE feed is reference data, not an exposure count. Only
+    // findings reported by an enrolled endpoint appear here.
     return counts;
-  }, [nodes, vulnerabilities, fleet.isLive]);
+  }, [nodes]);
 
   const attention = useMemo(() => {
     const enrolled = [...nodes]
@@ -87,43 +71,21 @@ export function Overview() {
   const cachePct = Math.min(100, (totals.cache_bytes / cacheCap) * 100);
 
   const liveTrend = fleet.snapshot.trend ?? [];
-  const hasTrend = fleet.isLive && liveTrend.length >= 2;
+  const hasTrend = liveTrend.length >= 2;
   const hasExposureData = hasTrend && liveTrend.some((point) => point.vulnerabilities > 0 || point.patches > 0);
-  const vulnerabilitySeries = hasTrend
-    ? liveTrend.map((point) => point.vulnerabilities)
-    : trend(Math.max(8, stats.critical * 3 + 6), 30, 0.3);
-  const patchSeries = hasTrend
-    ? liveTrend.map((point) => point.patches)
-    : trend(Math.max(13, nodes.reduce((s, n) => s + n.pending_patches_count, 0) * 0.35), 30, 0.12);
-
-  if (!fleet.isLive && fleet.sampleHidden) {
-    return (
-      <>
-        <PageHeader title="Fleet overview" subtitle="Patch posture and exposure across the managed fleet" />
-        <EmptyState
-          title="No fleet data yet"
-          body="Sample rows are hidden. Connect your self-hosted control plane, or restore the sample fleet to explore the console."
-          action={
-            <div className="flex gap-2">
-              <button className="btn-primary" onClick={shell.openConnect}>
-                <Zap className="h-3.5 w-3.5" /> Connect server
-              </button>
-              <button className="btn" onClick={fleet.restoreSample}>
-                Restore sample data
-              </button>
-            </div>
-          }
-        />
-      </>
-    );
-  }
+  const vulnerabilitySeries = hasTrend ? liveTrend.map((point) => point.vulnerabilities) : [];
+  const patchSeries = hasTrend ? liveTrend.map((point) => point.patches) : [];
 
   return (
     <>
       <PageHeader
         title="Fleet overview"
         subtitle="Patch posture and exposure across the managed fleet"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE DATA"}</Badge>}
+        badges={
+          <Badge tone={nodes.length ? "accent" : "blue"} dot>
+            {nodes.length ? "LIVE" : "NO CLIENTS YET"}
+          </Badge>
+        }
         actions={
           <>
             <button className="btn" onClick={() => shell.navigate("deploy")}>
@@ -135,16 +97,34 @@ export function Overview() {
           </>
         }
       />
-      <SampleBanner />
+
+      {nodes.length === 0 && (
+        <div className="mb-3 flex flex-col items-start gap-3 rounded-xl border border-line bg-raised/30 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <div className="text-[12.5px] font-semibold text-ink">No endpoints yet</div>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+              Nothing is invented or pre-filled. Install the agent on a workgroup computer, import
+              computers from a directory, or add a client by hand, and its real inventory appears here.
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button className="btn-primary h-8" onClick={() => shell.navigate("deploy")}>
+              <CloudDownload className="h-3.5 w-3.5" /> Deploy an agent
+            </button>
+            <button className="btn h-8" onClick={() => shell.navigate("endpoints")}>
+              Open endpoints
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <StatCard
           label="Known endpoints"
           value={nodes.length}
-          hint={<span>{stats.enrolled} of {nodes.length} enrolled · <span className="text-amber">{nodes.length - stats.enrolled} pending</span></span>}
+          hint={<span>{stats.enrolled} enrolled · <span className="text-amber">{nodes.length - stats.enrolled} pending</span></span>}
           icon={<Monitor className="h-4 w-4" />}
           tone="accent"
-          points={trend(10, 30, 0.05)}
         />
         <StatCard
           label="Online now"
@@ -152,23 +132,20 @@ export function Overview() {
           hint={<span>{stats.offline} offline</span>}
           icon={<Wifi className="h-4 w-4" />}
           tone="blue"
-          points={trend(7, 30, -0.02)}
         />
         <StatCard
           label="Missing patches"
-          value={stats.missing || nodes.reduce((s, n) => s + n.pending_patches_count, 0)}
+          value={stats.missing}
           hint={<span>Across {nodes.filter((n) => n.pending_patches_count > 0).length} endpoint{nodes.filter((n) => n.pending_patches_count > 0).length === 1 ? "" : "s"}</span>}
           icon={<ShieldCheck className="h-4 w-4" />}
           tone="amber"
-          points={trend(20, 30, 0.35)}
         />
         <StatCard
           label="Critical findings"
-          value={stats.critical || totals.open_vulnerabilities}
+          value={stats.critical}
           hint={<span className="text-danger">{stats.kev} in CISA KEV</span>}
           icon={<TriangleAlert className="h-4 w-4" />}
           tone="danger"
-          points={trend(6, 30, -0.1)}
         />
         <StatCard
           label="CIS compliance"
@@ -176,14 +153,13 @@ export function Overview() {
           hint={<span>{stats.checks} hardening checks scored</span>}
           icon={<CheckCircle2 className="h-4 w-4" />}
           tone="violet"
-          points={trend(12, 30, 0.2)}
         />
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Card
           title="Exposure over the last 30 days"
-          subtitle={hasTrend ? "Open findings and missing patches, derived from detection and install timestamps" : "Open vulnerabilities and missing patches · illustrative 30-day shape"}
+          subtitle="Open findings and missing patches, derived from real detection and install timestamps"
           className="xl:col-span-8"
           action={
             <div className="flex items-center gap-3 text-[10px] text-muted">
@@ -196,7 +172,7 @@ export function Overview() {
             </div>
           }
         >
-          {hasExposureData || !fleet.isLive ? (
+          {hasExposureData ? (
             <ExposureChart vulnerabilities={vulnerabilitySeries} patches={patchSeries} />
           ) : (
             <div className="flex h-[190px] flex-col items-center justify-center rounded-xl border border-dashed border-softline bg-raised/20 px-6 text-center">
@@ -209,7 +185,7 @@ export function Overview() {
           )}
         </Card>
 
-        <Card title="Severity mix" subtitle={fleet.isLive ? "Open findings reported by managed endpoints" : "Findings on sample endpoints, with feed fallback"} className="xl:col-span-4">
+        <Card title="Severity mix" subtitle="Open findings reported by managed endpoints" className="xl:col-span-4">
           <div className="flex items-center gap-5">
             <Donut counts={severity} />
             <div className="min-w-0 flex-1 space-y-2.5">

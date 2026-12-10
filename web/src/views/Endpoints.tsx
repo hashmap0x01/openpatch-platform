@@ -59,7 +59,7 @@ import {
   Toggle,
   toneBg,
 } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 const OS_FILTERS = ["all", "windows", "linux", "macos"] as const;
@@ -231,14 +231,6 @@ export function Endpoints() {
       toast.push("Nothing to do", `No matching patches on ${detail.hostname}.`, "info");
       return;
     }
-    if (!fleet.isLive) {
-      toast.push(
-        `${action === "push" ? "Push" : action === "approve" ? "Approve" : "Rollback"} queued (sample)`,
-        `${patches.length} patch(es) on ${detail.hostname}. Nothing was sent because this is sample data.`,
-        "info",
-      );
-      return;
-    }
     setBusyPatch(action);
     try {
       await patchAction(detail.id, action);
@@ -257,19 +249,18 @@ export function Endpoints() {
       <PageHeader
         title="Endpoints"
         subtitle="Every discovered computer, its software and its patch state"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={nodes.length ? "accent" : "blue"} dot>{nodes.length ? "LIVE" : "NO CLIENTS YET"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={() => shell.navigate("deploy")}>
               <Download className="h-3.5 w-3.5" /> Enroll endpoint
             </button>
-            <button className="btn" onClick={() => fleet.refresh()} disabled={!fleet.isLive}>
+            <button className="btn" onClick={() => fleet.refresh()}>
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
           </>
         }
       />
-      <SampleBanner />
 
       <div className="panel mb-3 p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -481,7 +472,7 @@ function EndpointDrawer({
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="text-[10.5px] text-muted">
-            {fleet.isLive ? "Actions are sent to the control plane and audited." : "Sample mode — buttons do not change anything."}
+            Actions are sent to the control plane and audited.
           </span>
           <div className="ml-auto flex flex-wrap gap-2">
             <button className="btn h-8" onClick={() => onBulk("approve")}>
@@ -730,10 +721,6 @@ function AiBrief({ node }: { node: Node }) {
   ].join("\n\n");
 
   const generate = async () => {
-    if (!fleet.isLive) {
-      setAnswer({ text: local, source: "local", note: "Sample mode: generated from sample fields; no model was called." });
-      return;
-    }
     setBusy(true);
     try {
       const result = await askCopilot({ prompt: `Risk brief for ${node.hostname}`, mode: "node", node_id: node.id });

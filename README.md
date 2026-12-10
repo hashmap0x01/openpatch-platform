@@ -58,26 +58,6 @@ it into the server binary, and publishes the dashboard and API together on
 `http://localhost:3000`. The browser is always same-origin, so there is no CORS
 setup and no reverse proxy to configure. Agents are binaries on the endpoints.
 
-## Screenshots
-
-All images use the built-in sample fleet and generic example values.
-
-| Fleet overview | Endpoints |
-| --- | --- |
-| ![Fleet overview](docs/screenshots/web-overview.png) | ![Endpoints](docs/screenshots/web-endpoints.png) |
-
-| Vulnerabilities | Patch rings |
-| --- | --- |
-| ![Vulnerabilities](docs/screenshots/web-vulnerabilities.png) | ![Patch rings](docs/screenshots/web-rings.png) |
-
-| Local patch cache | Deploy and directory |
-| --- | --- |
-| ![Patch cache](docs/screenshots/web-cache.png) | ![Deploy and directory](docs/screenshots/web-deploy.png) |
-
-| Security and access | Audit and reports |
-| --- | --- |
-| ![Security and access](docs/screenshots/web-security.png) | ![Audit and reports](docs/screenshots/web-audit.png) |
-
 ## Requirements
 
 - **Browser:** any current Chrome, Edge, Firefox or Safari. Nothing is
@@ -147,13 +127,15 @@ the one command needed to build it.
 ## Open the dashboard and connect
 
 Open **http://localhost:3000**. The page and API share an origin, so the
-**Connect server** URL can stay empty.
+dashboard signs in automatically when the browser is on the same machine as the
+server. There is no sample fleet and no invented row: an empty install shows an
+empty dashboard with a **Deploy an agent** prompt until a workgroup client, a
+directory computer or a manually added client appears.
 
-The dashboard starts in sample mode with invented but clearly labelled data.
-To read the live control plane, choose **Connect server**, leave the server URL
-empty when using port 3000, and paste the admin token from the server `.env`.
-The mode badge changes from **SAMPLE** to **LIVE**, and the dashboard reads the
-same API the agent uses.
+To open the dashboard from another computer, use **Connection** and enter the
+server address plus the admin token from the server `.env` (or an operator email
+and password). Automatic local sign-in is refused for a LAN or public host name,
+so the token is never handed to a remote browser.
 
 The admin token is not issued by OpenPatch. Whoever runs the server sets
 `OPENPATCH_ADMIN_TOKEN` in `.env`. Keep it in a secret manager, not in the
@@ -209,8 +191,18 @@ production checklist, see **[docs/deployment.md](docs/deployment.md)**.
    client certificate and starts reporting inventory.
 
 Linux and macOS use the generated `install.sh`; Windows uses `install.ps1` or
-the GPO package. Agents can also be pushed with WinRM, SSH or Ansible, or
-discovered from Active Directory first.
+the GPO package. A workgroup Linux client needs no directory at all:
+
+```bash
+curl -fsSL http://localhost:3000/api/v1/agents/install.sh | \
+  sudo OPENPATCH_TOKEN=op_enroll_your_token OPENPATCH_RING=pilot bash
+```
+
+The server image ships every agent binary and installs a systemd service on
+Linux. If the download says 404, the server has no binary for that platform:
+rebuild the Compose image, or run `make agents` for a source build. Agents can
+also be pushed with WinRM, SSH or Ansible, or discovered from Active Directory
+first.
 
 Step-by-step instructions for every platform, plus rollout and rollback
 behaviour, are in **[docs/endpoints.md](docs/endpoints.md)**.
@@ -232,7 +224,7 @@ The transfer workflow is described in
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
 | [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, patch rings, rollback, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
-| [Dashboard](docs/web-console.md) | Views, sample/live mode, connecting, building and hosting |
+| [Dashboard](docs/web-console.md) | Views, first-run and live mode, connecting, building and hosting |
 | [Security](SECURITY.md) | Internal CA, agent certificates, RBAC and audit |
 
 ## Build and test

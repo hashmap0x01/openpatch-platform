@@ -30,6 +30,7 @@ id_ed25519*
 # Build products and tool state. The dashboard is compiled into the server
 # image; it is not committed.
 /target/
+/dist/
 /server/internal/webui/dist/
 /server/openpatch-server
 /openpatch-server

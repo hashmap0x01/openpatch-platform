@@ -20,6 +20,7 @@ import type {
 
 const BASE_KEY = "openpatch.base";
 const TOKEN_KEY = "openpatch.token";
+let memoryToken = "";
 
 export class ApiError extends Error {
   status: number;
@@ -38,20 +39,69 @@ export function getBase(): string {
 }
 
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? "";
+  if (memoryToken) return memoryToken;
+  const session = sessionStorage.getItem(TOKEN_KEY);
+  if (session) {
+    memoryToken = session;
+    return session;
+  }
+  // Tokens saved by an older build lived in localStorage. Read once and move
+  // them to the shorter-lived session store.
+  const legacy = localStorage.getItem(TOKEN_KEY);
+  if (legacy) {
+    memoryToken = legacy;
+    sessionStorage.setItem(TOKEN_KEY, legacy);
+    localStorage.removeItem(TOKEN_KEY);
+    return legacy;
+  }
+  return "";
+}
+
+export function setSessionToken(token: string) {
+  memoryToken = token.trim();
+  if (memoryToken) sessionStorage.setItem(TOKEN_KEY, memoryToken);
+  else sessionStorage.removeItem(TOKEN_KEY);
 }
 
 export function saveConfig(base: string, token: string) {
   const clean = base.trim().replace(/\/+$/, "");
   if (clean) localStorage.setItem(BASE_KEY, clean);
   else localStorage.removeItem(BASE_KEY);
-  if (token.trim()) localStorage.setItem(TOKEN_KEY, token.trim());
-  else localStorage.removeItem(TOKEN_KEY);
+  setSessionToken(token);
 }
 
 export function clearConfig() {
   localStorage.removeItem(BASE_KEY);
   localStorage.removeItem(TOKEN_KEY);
+  setSessionToken("");
+}
+
+/**
+ * On the machine that runs the server, the dashboard can obtain a short-lived
+ * console token from /api/v1/auth/local without asking the operator to paste
+ * the admin token. The server only answers this route when the request host is
+ * localhost, so a browser on another machine still needs the normal sign-in.
+ */
+export async function bootstrapLocalSession(): Promise<string | null> {
+  if (getToken()) return getToken();
+  const base = getBase();
+  if (base && typeof window !== "undefined" && base !== window.location.origin) return null;
+  try {
+    const response = await fetch(`${base}/api/v1/auth/local`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { token?: string };
+    if (typeof data.token === "string" && data.token) {
+      setSessionToken(data.token);
+      return data.token;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function apiUrl(path: string): string {
@@ -392,15 +442,24 @@ export async function saveAISettings(input: {
   });
 }
 
-export async function testAI() {
+export interface AIOverride {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}
+
+export async function testAI(input: AIOverride = {}) {
   return request<{ ok: boolean; model: string; response: string; latency_ms: number; source: string }>(
     "/api/v1/integrations/ai/test",
-    { method: "POST", body: JSON.stringify({}) },
+    { method: "POST", body: JSON.stringify(input) },
   );
 }
 
-export async function listAIModels() {
-  return request<{ models: string[]; total: number }>("/api/v1/integrations/ai/models");
+export async function listAIModels(input: AIOverride = {}) {
+  return request<{ models: string[]; total: number }>("/api/v1/integrations/ai/models", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function askCopilot(input: {

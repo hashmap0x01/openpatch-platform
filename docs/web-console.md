@@ -24,21 +24,24 @@ deployment needs no CORS settings and no nginx tier.
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |
 | AI copilot | Saved OpenAI-compatible endpoint, model and sealed API key, live chat, fleet and endpoint briefs, root-cause analysis and recipe generation |
 
-## Sample mode and live mode
+## First run and live mode
 
-With no server configured, the dashboard opens in sample mode. The badge says
-**SAMPLE** and a banner explains that the rows are invented. **Clear sample
-data** leaves an honest empty state instead of fake charts; **Connect server**
-opens the connection dialog.
+The dashboard is always a live view. It never substitutes invented fleet rows.
+On an empty installation it shows zero counts and a **No endpoints yet** panel
+that points to Deploy, so the first real client appears the moment it enrolls.
+
+When the browser is on the same machine as the server and the page is opened at
+`localhost`, the server hands the dashboard a console token automatically and
+the page is connected immediately. A request through a LAN address or a public
+host name is refused; use **Connection** there and sign in with the admin token,
+or choose **Email and password** for a local or AD/LDAP account. The browser
+session token is stored in `sessionStorage`, not persisted to disk.
 
 Live mode reads nodes, patches, cache entries, CVEs, tokens, certificates,
 users, roles, directory settings, PKI status, rings, deployments and feeds from
 the API. Approve, cache, push, rollback, pause, resume, revoke, token issue,
 ring create/edit, user invite/role/disable, directory sync and bundle actions
 are sent back to the server and audited there.
-
-Sign in with the admin token, or choose **Email and password** for a local or
-AD/LDAP account. The session token is short-lived and stored in this browser.
 
 ## AI copilot
 
@@ -52,7 +55,8 @@ The copilot is optional. Open **AI copilot**, leave the toggle on, and save:
 
 The key is sent once, encrypted with AES-256-GCM under
 `OPENPATCH_MASTER_KEY`, and never returned by the read API. **Test connection**
-makes a real completion call. Every chat is written to the audit trail with
+uses the values currently in the form, so it works before Save; leave the key
+blank to reuse the sealed key. **List models** also queries the form values. Every chat is written to the audit trail with
 actor type `llm` when a model answered, and `system` when the deterministic
 local analysis answered. Fleet and endpoint briefs include the server's
 current totals, rings, patches, CVEs and hardening checks; the browser does not
@@ -62,8 +66,8 @@ If no model is saved or the endpoint is unreachable, the answer is clearly
 labelled local analysis and the failure is shown under the message. Patch,
 VAPT, report and deployment actions never depend on the model.
 
-The mode is remembered in this browser only. The admin token is stored in
-`localStorage` and sent as a bearer token; it is never written into a URL.
+The mode is remembered in this browser only. The session token is kept in
+`sessionStorage` and sent as a bearer token; it is never written into a URL.
 
 ## Connect
 

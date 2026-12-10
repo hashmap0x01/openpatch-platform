@@ -7,17 +7,17 @@ machine needs no inbound port and works behind NAT.
 
 ## Build the agent binaries
 
+The Compose image cross-builds all six binaries into `/data/agent`, so the
+installer works on a fresh deployment with no extra step. For a source build,
+run:
+
 ```bash
-cd agent
-GOOS=linux   GOARCH=amd64 go build -o /srv/openpatch/agent/openpatch-agent-linux-amd64 .
-GOOS=linux   GOARCH=arm64 go build -o /srv/openpatch/agent/openpatch-agent-linux-arm64 .
-GOOS=darwin  GOARCH=arm64 go build -o /srv/openpatch/agent/openpatch-agent-darwin-arm64 .
-GOOS=windows GOARCH=amd64 go build -o /srv/openpatch/agent/openpatch-agent-windows-amd64.exe .
+make agents
 ```
 
-Point the server at the directory with `OPENPATCH_AGENT_DIR`. In Compose, mount
-it under `/data/agent`; the service already sets
-`OPENPATCH_AGENT_DIR=/data/agent`.
+That writes `dist/agent/openpatch-agent-<os>-<arch>`; the server searches the
+configured `OPENPATCH_AGENT_DIR`, `dist/agent`, `data/agent` and its own
+directory, so a local run finds them without a copy.
 
 ## Issue an enrollment token
 
@@ -230,8 +230,8 @@ mirror when moving a multi-terabyte cache is more practical.
 ## Agent troubleshooting
 
 - **Agent never appears.** Check that the enrollment token is unused and
-  unexpired, and that `OPENPATCH_AGENT_DIR` contains the binary for that
-  OS/architecture.
+  unexpired, and that the server has a binary for that OS/architecture. A fresh
+  Compose image includes all six; a source build needs `make agents`.
 - **Certificate errors.** The agent renews automatically within 14 days of
   expiry. Check the server's CA volume and `OPENPATCH_CLIENT_CA_FILE`.
 - **Agent offline after a reboot.** Check the service:

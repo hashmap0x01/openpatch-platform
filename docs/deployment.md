@@ -28,8 +28,7 @@ The script:
 - fills `OPENPATCH_ADMIN_TOKEN`, `OPENPATCH_MASTER_KEY` and `POSTGRES_PASSWORD`
   with random values;
 - sets `OPENPATCH_UID` and `OPENPATCH_GID` to the current user;
-- creates `data/ca`, `data/patch-cache`, `data/bundles`, `data/deployments` and
-  `data/agent`.
+- creates `data/ca`, `data/patch-cache`, `data/bundles` and `data/deployments`.
 
 It never prints a secret and never overwrites values in an existing `.env`, so
 it is safe to run again. `make up` runs it automatically.
@@ -113,7 +112,7 @@ development calls.
 | `OPENPATCH_CACHE_DIR` | `/data/patch-cache` | Patch binaries |
 | `OPENPATCH_BUNDLE_DIR` | `/data/bundles` | Air-gap archives |
 | `OPENPATCH_DEPLOYMENT_DIR` | `/data/deployments` | Generated deployment jobs |
-| `OPENPATCH_AGENT_DIR` | `/data/agent` | Agent installers served to endpoints |
+| `OPENPATCH_AGENT_DIR` | `/data/agent` | Agent installers baked into the server image |
 | `OPENPATCH_DIRECTORY_HOST` | `192.0.2.10` | Default directory host |
 | `OPENPATCH_DIRECTORY_PORT` | `389` | Default directory port |
 | `OPENPATCH_DIRECTORY_BASE_DN` | empty | Default naming context |
@@ -158,7 +157,6 @@ Everything persistent lives in:
 - `./data/ca` (CA material);
 - `./data/patch-cache` (binaries, re-downloadable);
 - `./data/bundles` and `./data/deployments`;
-- `./data/agent` (installers);
 - `.env` (secrets).
 
 Back up the PostgreSQL volume and `.env` together. Saved directory bind

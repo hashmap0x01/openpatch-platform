@@ -8,15 +8,21 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { checkHealth, getBase, getToken, loadSnapshot, saveConfig, validateConnection } from "@/lib/api";
-import { EMPTY_SNAPSHOT, SAMPLE_SNAPSHOT } from "@/data/sample";
-import type { FleetSnapshot, Mode } from "@/lib/types";
-
-const MODE_KEY = "openpatch.mode";
-const HIDDEN_KEY = "openpatch.sampleHidden";
+import {
+  bootstrapLocalSession,
+  checkHealth,
+  clearConfig,
+  getBase,
+  getToken,
+  loadSnapshot,
+  saveConfig,
+  validateConnection,
+} from "@/lib/api";
+import { EMPTY_SNAPSHOT } from "@/lib/empty";
+import type { FleetSnapshot } from "@/lib/types";
 
 interface FleetApi {
-  mode: Mode;
+  /** The console is always a live view of the server. Kept for view branches. */
   isLive: boolean;
   snapshot: FleetSnapshot;
   loading: boolean;
@@ -24,12 +30,10 @@ interface FleetApi {
   lastUpdated: Date | null;
   base: string;
   hasToken: boolean;
-  sampleHidden: boolean;
+  sessionReady: boolean;
   connect: (base: string, token: string) => Promise<void>;
   disconnect: () => void;
   refresh: () => Promise<void>;
-  hideSample: () => void;
-  restoreSample: () => void;
   serverHealthy: boolean | null;
 }
 
@@ -43,19 +47,32 @@ export function useFleet(): FleetApi {
 
 export function FleetProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<Mode>(() => {
-    const stored = localStorage.getItem(MODE_KEY);
-    return stored === "live" && getBase() ? "live" : "sample";
-  });
-  const [sampleHidden, setSampleHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === "1");
+  const [token, setTokenState] = useState<string>(() => getToken());
+  const [sessionReady, setSessionReady] = useState(false);
   const [serverHealthy, setServerHealthy] = useState<boolean | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
+  // On the server's own machine the dashboard signs in silently. On another
+  // machine the request is refused and the connect dialog stays available.
+  useEffect(() => {
+    let cancelled = false;
+    bootstrapLocalSession()
+      .catch(() => null)
+      .finally(() => {
+        if (cancelled) return;
+        setTokenState(getToken());
+        setSessionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const liveQuery = useQuery({
-    queryKey: ["fleet", getBase(), getToken()],
+    queryKey: ["fleet", getBase(), token],
     queryFn: loadSnapshot,
-    enabled: mode === "live",
-    refetchInterval: mode === "live" ? 30_000 : false,
+    enabled: sessionReady && Boolean(token),
+    refetchInterval: 30_000,
     retry: false,
     staleTime: 15_000,
   });
@@ -65,10 +82,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   }, [liveQuery.dataUpdatedAt]);
 
   useEffect(() => {
-    if (mode !== "live") {
-      setServerHealthy(null);
-      return;
-    }
+    if (!sessionReady) return;
     let cancelled = false;
     checkHealth().then((ok) => {
       if (!cancelled) setServerHealthy(ok);
@@ -76,64 +90,52 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [mode, liveQuery.dataUpdatedAt]);
+  }, [sessionReady, liveQuery.dataUpdatedAt]);
 
   const connect = useCallback(
-    async (base: string, token: string) => {
-      await validateConnection(base, token);
-      localStorage.setItem(MODE_KEY, "live");
-      setMode("live");
+    async (base: string, nextToken: string) => {
+      await validateConnection(base, nextToken);
+      saveConfig(base, nextToken);
+      setTokenState(getToken());
+      setSessionReady(true);
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
     },
     [queryClient],
   );
 
   const disconnect = useCallback(() => {
-    localStorage.setItem(MODE_KEY, "sample");
-    setMode("sample");
-    setSampleHidden(false);
-    localStorage.removeItem(HIDDEN_KEY);
-  }, []);
+    clearConfig();
+    setTokenState("");
+    queryClient.clear();
+  }, [queryClient]);
 
   const refresh = useCallback(async () => {
-    if (mode === "live") await liveQuery.refetch();
-  }, [mode, liveQuery]);
+    await liveQuery.refetch();
+  }, [liveQuery]);
 
-  const hideSample = useCallback(() => {
-    localStorage.setItem(HIDDEN_KEY, "1");
-    setSampleHidden(true);
-  }, []);
+  const snapshot = useMemo(() => liveQuery.data ?? EMPTY_SNAPSHOT, [liveQuery.data]);
 
-  const restoreSample = useCallback(() => {
-    localStorage.removeItem(HIDDEN_KEY);
-    setSampleHidden(false);
-  }, []);
-
-  const snapshot = useMemo(() => {
-    if (mode === "live") return liveQuery.data ?? EMPTY_SNAPSHOT;
-    return sampleHidden ? EMPTY_SNAPSHOT : SAMPLE_SNAPSHOT;
-  }, [mode, liveQuery.data, sampleHidden]);
+  const error = useMemo(() => {
+    if (!sessionReady) return null;
+    if (!token) return "Sign in to the control plane to read this server's fleet.";
+    if (liveQuery.error) {
+      return liveQuery.error instanceof Error ? liveQuery.error.message : String(liveQuery.error);
+    }
+    return null;
+  }, [sessionReady, token, liveQuery.error]);
 
   const value: FleetApi = {
-    mode,
-    isLive: mode === "live",
+    isLive: true,
     snapshot,
-    loading: mode === "live" && liveQuery.isLoading,
-    error:
-      mode === "live" && liveQuery.error
-        ? liveQuery.error instanceof Error
-          ? liveQuery.error.message
-          : String(liveQuery.error)
-        : null,
+    loading: sessionReady && Boolean(token) && liveQuery.isLoading,
+    error,
     lastUpdated,
     base: getBase(),
-    hasToken: Boolean(getToken()),
-    sampleHidden,
+    hasToken: Boolean(token),
+    sessionReady,
     connect,
     disconnect,
     refresh,
-    hideSample,
-    restoreSample,
     serverHealthy,
   };
 

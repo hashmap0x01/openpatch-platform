@@ -46,7 +46,6 @@ import {
   ringLabel,
   statusTone,
 } from "@/lib/format";
-import { SAMPLE_DISCOVERED } from "@/data/sample";
 import type { EnrollmentToken } from "@/lib/types";
 import {
   Badge,
@@ -58,7 +57,7 @@ import {
   Tabs,
   Toggle,
 } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 const OS_TABS = [
@@ -94,12 +93,6 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
   };
 
   const newToken = async (note: string, uses: number, ttl: number) => {
-    if (!fleet.isLive) {
-      setIssued("op_enroll_sample_7f3c9a2e");
-      setTokenOpen(false);
-      toast.push("Sample token", "Sample mode cannot issue a real enrollment token. The string shown is a placeholder.", "info");
-      return;
-    }
     setBusy("token");
     try {
       const token = await createToken(note, uses, ttl);
@@ -115,10 +108,6 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
   };
 
   const revoke = async (token: EnrollmentToken) => {
-    if (!fleet.isLive) {
-      toast.push("Sample revoke", `${token.token_prefix} was not revoked.`, "info");
-      return;
-    }
     try {
       await revokeToken(token.id);
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
@@ -129,10 +118,6 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
   };
 
   const downloadGpo = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample GPO export", "Connect a server to download a real GPO package.", "info");
-      return;
-    }
     const { url, token } = gpoUrl();
     try {
       await downloadWithToken(url, "openpatch-gpo.zip", token);
@@ -149,7 +134,7 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
       <PageHeader
         title="Deploy & directory"
         subtitle="Enrollment tokens, installers, push jobs and AD discovery"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={nodes.length || tokens.length ? "accent" : "blue"} dot>{nodes.length || tokens.length ? "LIVE" : "READY TO ENROLL"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={downloadGpo}>
@@ -161,7 +146,6 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
           </>
         }
       />
-      <SampleBanner />
 
       <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <div className="panel p-4">
@@ -249,6 +233,14 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
               {issued ? "Uses the token you just issued." : "Replace the placeholder token with a real one."}
             </span>
           </div>
+          {(enrollBase.includes("localhost") || enrollBase.includes("127.0.0.1")) && (
+            <div className="mt-2 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[9.5px] leading-relaxed text-amber">
+              This command only reaches the server from this computer. For a remote Linux or Windows
+              machine, open the dashboard through the server's LAN address first, or set
+              <span className="font-mono"> OPENPATCH_PUBLIC_URL </span>
+              to that address.
+            </div>
+          )}
           <div className="mt-3 grid grid-cols-3 gap-2">
             {[
               ["curl", "Download the signed binary"],
@@ -364,17 +356,15 @@ function DirectoryCard({ className }: { className?: string }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const directory = fleet.snapshot.directory;
-  const [host, setHost] = useState(directory?.host ?? (fleet.isLive ? "" : "dc01.corp.example.com"));
-  const [port, setPort] = useState(String(directory?.port ?? (fleet.isLive ? 389 : 636)));
-  const [useTls, setUseTls] = useState(directory?.use_tls ?? !fleet.isLive);
-  const [bindDn, setBindDn] = useState(directory?.bind_dn ?? (fleet.isLive ? "" : "CN=svc-openpatch,OU=Service Accounts,DC=corp,DC=example,DC=com"));
-  const [baseDn, setBaseDn] = useState(directory?.base_dn ?? (fleet.isLive ? "" : "DC=corp,DC=example,DC=com"));
+  const [host, setHost] = useState(directory?.host ?? "");
+  const [port, setPort] = useState(String(directory?.port ?? 389));
+  const [useTls, setUseTls] = useState(directory?.use_tls ?? false);
+  const [bindDn, setBindDn] = useState(directory?.bind_dn ?? "");
+  const [baseDn, setBaseDn] = useState(directory?.base_dn ?? "");
   const [password, setPassword] = useState("");
   const [enabled, setEnabled] = useState(directory?.enabled ?? false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [computers, setComputers] = useState<Array<{ hostname: string; ou: string; os: string; ring?: string; enrolled?: boolean }>>(
-    fleet.isLive ? [] : SAMPLE_DISCOVERED,
-  );
+  const [computers, setComputers] = useState<Array<{ hostname: string; ou: string; os: string; ring?: string; enrolled?: boolean }>>([]);
 
   // The fleet snapshot usually arrives after this panel mounts, so hydrate the
   // editable form once the saved integration is known. It only reacts to the
@@ -401,16 +391,6 @@ function DirectoryCard({ className }: { className?: string }) {
   });
 
   const run = async (kind: "save" | "test" | "discover" | "sync") => {
-    if (!fleet.isLive) {
-      toast.push(
-        `Sample ${kind === "discover" ? "discovery" : kind}`,
-        kind === "discover"
-          ? `Found ${SAMPLE_DISCOVERED.length} example computers. No directory was contacted.`
-          : "Connect a server to talk to a real directory.",
-        "info",
-      );
-      return;
-    }
     setBusy(kind);
     try {
       if (kind === "save") {
@@ -631,11 +611,6 @@ function PushModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   }, [ring, fleet.snapshot.rings]);
 
   const submit = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample deployment", "No job was created. Connect a server to push the agent.", "info");
-      onClose();
-      return;
-    }
     const targets = fleet.snapshot.nodes
       .filter((node) => node.ring_id === ring)
       .map((node) => ({ hostname: node.hostname, fqdn: node.fqdn, os: node.os_type, ring }));

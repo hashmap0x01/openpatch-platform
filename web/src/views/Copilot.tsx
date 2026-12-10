@@ -23,7 +23,7 @@ import { askCopilot, getAISettings, listAIModels, saveAISettings, testAI } from 
 import { pct } from "@/lib/format";
 import type { AISettings } from "@/lib/types";
 import { Badge, Card, ProgressBar, Toggle } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 interface Message {
@@ -64,38 +64,6 @@ const INITIAL_MESSAGE: Message = {
   text: "I work from the fleet snapshot on your server. Ask for a risk brief, a silent-install recipe, or a root-cause read on a failed patch. With a saved model I use it; without one I return the built-in deterministic analysis, so the button always answers.",
 };
 
-function localAnswer(prompt: string, mode: Mode, fleetData: ReturnType<typeof useFleet>): string {
-  const lower = prompt.toLowerCase();
-  if (mode === "root_cause" || lower.includes("1603") || lower.includes("fail") || lower.includes("root cause")) {
-    return [
-      "Exit code 1603 is the Windows Installer's generic failure. Check, in order:",
-      "1. A reboot was already pending before the install. Clear the pending file-rename key, reboot, retry.",
-      "2. The installing service account lacks local admin or write access to the installer cache.",
-      "3. The .msu package does not match the OS build (x64 vs ARM, client vs server).",
-      "4. Antivirus or a file-lock from another MSI blocked the transaction.",
-      "Collect the CBS and WindowsUpdate logs, then re-run with verbose logging. Test on the canary ring first.",
-    ].join("\n");
-  }
-  if (mode === "recipe" || lower.includes("recipe") || lower.includes("silent") || lower.includes("install")) {
-    return [
-      "A safe shape for a custom app entry:",
-      "• Install: msiexec /i package.msi /qn /norestart ALLUSERS=1",
-      "• Uninstall: msiexec /x {PRODUCT-GUID} /qn /norestart",
-      "• Detect: read the Uninstall registry key and compare DisplayVersion to the target.",
-      "Store the SHA-256, test the recipe on one canary endpoint, and keep a rollback copy of the previous installer. The server will not run an unsigned command you have not reviewed.",
-    ].join("\n");
-  }
-  const { nodes, totals, rings, vulnerabilities } = fleetData.snapshot;
-  const kev = vulnerabilities.filter((vuln) => vuln.is_cisa_kev);
-  return [
-    `Across ${nodes.length} endpoints, ${totals.open_vulnerabilities} findings are open and ${totals.kev_vulnerabilities} are known-exploited.`,
-    kev.length
-      ? `Start with ${kev.slice(0, 3).map((vuln) => `${vuln.cve_id} (CVSS ${vuln.cvss_v3_score.toFixed(1)}, EPSS ${pct(vuln.epss_score * 100)})`).join(", ")}.`
-      : "No KEV findings are in the current local feed.",
-    `Ring order: ${rings.map((ring) => ring.name).join(" → ") || "no rings yet"}. Verify the canary failure budget before promoting production.`,
-    "Caveat: this is a rule-based preview, not a model call. Connect the server for the real server-side analysis.",
-  ].join("\n");
-}
 
 export function Copilot() {
   const fleet = useFleet();
@@ -108,9 +76,10 @@ export function Copilot() {
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [models, setModels] = useState<string[]>([]);
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const [endpoint, setEndpoint] = useState("http://localhost:11434/v1");
   const [model, setModel] = useState("llama3.2");
   const [apiKey, setApiKey] = useState("");
@@ -155,13 +124,6 @@ export function Copilot() {
   }, [fleet.isLive, fleet.lastUpdated]);
 
   const ask = async (prompt: string, mode: Mode) => {
-    if (!fleet.isLive) {
-      return {
-        text: localAnswer(prompt, mode, fleet),
-        source: "local",
-        note: "Sample mode: no server call was made.",
-      };
-    }
     const history = messages
       .filter((message) => message.role === "user" || message.role === "assistant")
       .slice(-8)
@@ -245,10 +207,6 @@ export function Copilot() {
   };
 
   const save = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample settings", "Connect a server to save model settings. Sample mode never writes.", "info");
-      return;
-    }
     setSaving(true);
     try {
       const result = await saveAISettings({
@@ -276,26 +234,34 @@ export function Copilot() {
   };
 
   const test = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample test", "No model endpoint was contacted. Connect a server to test the model.", "info");
-      return;
-    }
     setTesting(true);
+    setTestResult(null);
     try {
-      const result = await testAI();
-      toast.push("Model endpoint answered", `${result.model} · ${result.latency_ms} ms · ${result.response.slice(0, 80)}`, "success");
+      const result = await testAI({
+        base_url: endpoint || undefined,
+        model: model || undefined,
+        api_key: apiKey || undefined,
+      });
+      const detail = `${result.model} answered in ${result.latency_ms} ms: ${result.response.slice(0, 120)}`;
+      setTestResult({ ok: true, text: detail });
+      toast.push("Model endpoint answered", detail, "success");
     } catch (error) {
-      toast.push("Model endpoint failed", error instanceof Error ? error.message : String(error), "error");
+      const detail = error instanceof Error ? error.message : String(error);
+      setTestResult({ ok: false, text: detail });
+      toast.push("Model endpoint failed", detail, "error");
     } finally {
       setTesting(false);
     }
   };
 
   const discoverModels = async () => {
-    if (!fleet.isLive) return;
     setLoadingModels(true);
     try {
-      const result = await listAIModels();
+      const result = await listAIModels({
+        base_url: endpoint || undefined,
+        model: model || undefined,
+        api_key: apiKey || undefined,
+      });
       setModels(result.models);
       if (result.models.length && !result.models.includes(model)) setModel(result.models[0]);
       toast.push("Models listed", `${result.total} model(s) reported by the endpoint.`, "success");
@@ -317,7 +283,7 @@ export function Copilot() {
         subtitle="Optional local model assistance for triage and recipes"
         badges={
           <Badge tone={liveModel ? "accent" : "violet"} dot>
-            {liveModel ? "MODEL CONNECTED" : fleet.isLive ? "LOCAL ANALYSIS" : "OPTIONAL · LOCAL"}
+            {liveModel ? "MODEL CONNECTED" : "LOCAL ANALYSIS"}
           </Badge>
         }
         actions={
@@ -334,7 +300,6 @@ export function Copilot() {
           </button>
         }
       />
-      <SampleBanner />
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
         <div className="space-y-3 xl:col-span-4">
@@ -366,7 +331,6 @@ export function Copilot() {
                   value={endpoint}
                   onChange={(event) => setEndpoint(event.target.value)}
                   placeholder="http://localhost:11434/v1"
-                  disabled={!enabled}
                 />
                 <p className="mt-1 text-[9.5px] leading-relaxed text-muted">
                   The server appends <span className="font-mono">/v1/chat/completions</span>; a base ending in
@@ -381,7 +345,7 @@ export function Copilot() {
                   <button
                     className="btn-ghost h-5 px-1 text-[9.5px]"
                     onClick={discoverModels}
-                    disabled={!enabled || loadingModels || !fleet.isLive}
+                    disabled={loadingModels || !endpoint.trim() || !model.trim()}
                     type="button"
                   >
                     {loadingModels ? <Loader2 className="h-3 w-3 animate-spin" /> : <Settings2 className="h-3 w-3" />}
@@ -395,7 +359,6 @@ export function Copilot() {
                   value={model}
                   onChange={(event) => setModel(event.target.value)}
                   placeholder="llama3.2"
-                  disabled={!enabled}
                 />
                 <datalist id="ai-model-options">
                   {models.map((name) => (
@@ -424,7 +387,6 @@ export function Copilot() {
                         ? "Saved — leave blank to keep it"
                         : "sk-… for hosted, blank for Ollama"
                     }
-                    disabled={!enabled || clearKey}
                   />
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9.5px] text-muted">
@@ -448,16 +410,32 @@ export function Copilot() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button className="btn-primary h-8" onClick={save} disabled={saving || !fleet.isLive}>
+                <button className="btn-primary h-8" onClick={save} disabled={saving}>
                   {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
                   Save settings
                 </button>
-                <button className="btn h-8" onClick={test} disabled={!enabled || testing || !fleet.isLive}>
+                <button
+                  className="btn h-8"
+                  onClick={test}
+                  disabled={testing || (!endpoint.trim() && !settings?.base_url) || (!model.trim() && !settings?.model)}
+                >
                   {testing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
                   Test connection
                 </button>
                 {loadingSettings && <Loader2 className="h-3 w-3 animate-spin text-muted" />}
               </div>
+              {testResult && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[10px] leading-relaxed ${
+                    testResult.ok
+                      ? "border-accent/30 bg-accent/[0.06] text-accent"
+                      : "border-danger/30 bg-danger/[0.06] text-danger"
+                  }`}
+                >
+                  <span className="font-semibold">{testResult.ok ? "Connected. " : "Not connected. "}</span>
+                  {testResult.text}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-1.5 text-[9.5px] text-muted">
                 <span className="rounded bg-raised px-1.5 py-0.5 font-mono">{source}</span>
                 <span>settings source</span>
@@ -522,7 +500,7 @@ export function Copilot() {
               : "No model is configured, so answers come from the server's deterministic local analysis."
           }
           bodyClass="p-0"
-          action={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "live data" : "sample data"}</Badge>}
+          action={<Badge tone="accent" dot>live data</Badge>}
         >
           <div className="flex h-[520px] flex-col">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">

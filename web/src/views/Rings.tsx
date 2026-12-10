@@ -30,7 +30,7 @@ import {
 } from "@/lib/format";
 import type { Patch, Ring } from "@/lib/types";
 import { Badge, Card, EmptyState, Modal, ProgressBar, toneBg } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 export function Rings() {
@@ -76,10 +76,6 @@ export function Rings() {
   };
 
   const submit = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample ring", "Connect a server to create or edit a real ring.", "info");
-      return;
-    }
     if (!form.name.trim()) {
       toast.push("Name required", "Give the ring a short, unique display name.", "error");
       return;
@@ -99,14 +95,6 @@ export function Rings() {
   };
 
   const act = async (ring: Ring, action: "pause" | "resume" | "rollback") => {
-    if (!fleet.isLive) {
-      toast.push(
-        `Sample ${action}`,
-        `${ring.name} was not changed. Sample mode never sends rollout actions.`,
-        "info",
-      );
-      return;
-    }
     setBusy(`${ring.id}:${action}`);
     try {
       await ringAction(ring.id, action);
@@ -138,25 +126,24 @@ export function Rings() {
       <PageHeader
         title="Patch rings"
         subtitle="Staged rollout rings, maintenance windows and failure budgets"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={rings.length ? "accent" : "blue"} dot>{rings.length ? "LIVE" : "NO RINGS YET"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={() => shell.navigate("deploy")}>
               <ShieldCheck className="h-3.5 w-3.5" /> Rollout settings
             </button>
-            <button className="btn-primary" onClick={openNew} disabled={!fleet.isLive}>
+            <button className="btn-primary" onClick={openNew}>
               <Plus className="h-3.5 w-3.5" /> New ring
             </button>
           </>
         }
       />
-      <SampleBanner />
 
       {rings.length === 0 ? (
         <EmptyState
           title="No rollout rings"
-          body="The control plane seeds Canary, Pilot and Production rings on first start. Connect a server to manage them."
-          action={<button className="btn-primary" onClick={shell.openConnect}>Connect server</button>}
+          body="The control plane seeds Canary, Pilot and Production rings on first start. Refresh if they are missing."
+          action={<button className="btn-primary" onClick={() => fleet.refresh()}>Refresh rings</button>}
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -180,7 +167,7 @@ export function Rings() {
                   </div>
                   <div className="flex items-center gap-1">
                     <Badge tone={paused ? "amber" : "accent"} dot>{humanStatus(ring.state)}</Badge>
-                    <button className="btn-ghost h-6 w-6 p-0" onClick={() => openEdit(ring)} disabled={!fleet.isLive} title="Edit this ring" aria-label={`Edit ${ring.name}`}>
+                    <button className="btn-ghost h-6 w-6 p-0" onClick={() => openEdit(ring)} title="Edit this ring" aria-label={`Edit ${ring.name}`}>
                       <Pencil className="h-3 w-3" />
                     </button>
                   </div>

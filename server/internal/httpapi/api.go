@@ -131,6 +131,10 @@ func (a *API) Routes() http.Handler {
 	// unsigned data about serials only and is safe for agents to poll.
 	mux.HandleFunc("GET /api/v1/pki/crl.pem", a.crl)
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	// The dashboard served on this machine's loopback address asks for a
+	// console token so it opens already connected. A request that arrives
+	// through a LAN address or a public host name is refused.
+	mux.HandleFunc("GET /api/v1/auth/local", a.localConsoleToken)
 
 	// Console/admin endpoints. Every route names the permission it needs, so a
 	// patch operator cannot change access control and an auditor cannot deploy.
@@ -186,6 +190,7 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("PUT /api/v1/integrations/ai", a.requirePerm("ai:write", http.HandlerFunc(a.putAISettings)))
 	mux.Handle("POST /api/v1/integrations/ai/test", a.requirePerm("ai:read", http.HandlerFunc(a.testAISettings)))
 	mux.Handle("GET /api/v1/integrations/ai/models", a.requirePerm("ai:read", http.HandlerFunc(a.listAIModels)))
+	mux.Handle("POST /api/v1/integrations/ai/models", a.requirePerm("ai:read", http.HandlerFunc(a.listAIModels)))
 	mux.Handle("POST /api/v1/ai/chat", a.requirePerm("ai:read", http.HandlerFunc(a.aiChat)))
 	mux.Handle("GET /api/v1/dashboard/totals", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTotals)))
 	mux.Handle("GET /api/v1/dashboard/trend", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTrend)))

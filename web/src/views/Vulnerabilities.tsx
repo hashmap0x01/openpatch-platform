@@ -24,7 +24,7 @@ import { useShell } from "@/lib/shell";
 import { fmtDate, pct, severityTone } from "@/lib/format";
 import type { Vulnerability } from "@/lib/types";
 import { Badge, Card, Drawer, EmptyState, ProgressBar, SearchBox, StatCard, Toggle } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 const SEVERITIES = ["all", "critical", "high", "medium", "low"] as const;
@@ -192,7 +192,7 @@ export function Vulnerabilities() {
       <PageHeader
         title="Vulnerabilities"
         subtitle="CVE exposure ranked by severity, KEV status and exploit likelihood"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={vulnerabilities.length ? "accent" : "blue"} dot>{vulnerabilities.length ? "LIVE" : "NO FINDINGS YET"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={() => shell.navigate("cache")}>
@@ -204,7 +204,6 @@ export function Vulnerabilities() {
           </>
         }
       />
-      <SampleBanner />
 
       <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard label="Open findings" value={findings || totals.open_vulnerabilities} hint="Across all managed endpoints" icon={<ShieldAlert className="h-4 w-4" />} tone="danger" />
@@ -317,16 +316,14 @@ export function Vulnerabilities() {
         footer={
           <div className="flex w-full items-center gap-2">
             <span className="text-[10.5px] text-muted">
-              {fleet.isLive ? "Approval is sent to the control plane." : "Sample mode — nothing is sent."}
+              Approval is sent to the control plane.
             </span>
             <button
               className="btn-primary ml-auto h-8"
               onClick={() =>
                 toast.push(
                   "Patch approval queued",
-                  fleet.isLive
-                    ? "Open the affected endpoint and approve the matching patch."
-                    : "Sample mode: no patch was approved.",
+                  "Open the affected endpoint and approve the matching patch.",
                   "info",
                 )
               }

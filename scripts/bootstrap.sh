@@ -79,7 +79,7 @@ fi
 
 # Docker would create these as root on first use; the non-root server could then
 # not write its cache or read its CA key.
-mkdir -p data/ca data/patch-cache data/bundles data/deployments data/agent certs
+mkdir -p data/ca data/patch-cache data/bundles data/deployments certs
 chmod 700 data/ca
 chmod 600 .env
 

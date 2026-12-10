@@ -185,17 +185,60 @@ func (a *API) putAISettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *API) testAISettings(w http.ResponseWriter, r *http.Request) {
+type aiOverride struct {
+	BaseURL string `json:"base_url"`
+	Model   string `json:"model"`
+	APIKey  string `json:"api_key"`
+}
+
+// aiSettingsForTest overlays values typed in the form over the saved settings.
+// This lets Test connection work before Save, and lets an operator try a key
+// without storing it. A blank key reuses the sealed key when one exists.
+func (a *API) aiSettingsForTest(w http.ResponseWriter, r *http.Request) (ai.Settings, bool, bool) {
 	resolved, err := a.resolveAI(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "ai_settings_unreadable", err.Error())
+		return ai.Settings{}, false, false
+	}
+	var req aiOverride
+	if r.Method == http.MethodPost && r.Body != nil {
+		_ = decodeJSON(w, r, &req)
+	}
+	settings := resolved.settings
+	overridden := false
+	if strings.TrimSpace(req.BaseURL) != "" {
+		normalized, err := ai.NormalizeBaseURL(req.BaseURL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_endpoint", err.Error())
+			return ai.Settings{}, false, false
+		}
+		settings.BaseURL = normalized
+		overridden = true
+	}
+	if strings.TrimSpace(req.Model) != "" {
+		settings.Model = strings.TrimSpace(req.Model)
+		overridden = true
+	}
+	if strings.TrimSpace(req.APIKey) != "" {
+		settings.APIKey = strings.TrimSpace(req.APIKey)
+		overridden = true
+	}
+	// A test is an explicit request to contact the endpoint, even if the saved
+	// configuration was left disabled.
+	settings.Enabled = true
+	if strings.TrimSpace(settings.BaseURL) == "" || strings.TrimSpace(settings.Model) == "" {
+		writeError(w, http.StatusConflict, "ai_not_configured", "enter a base URL and model, or save them first")
+		return ai.Settings{}, false, false
+	}
+	return settings, overridden, true
+}
+
+func (a *API) testAISettings(w http.ResponseWriter, r *http.Request) {
+	settings, overridden, ok := a.aiSettingsForTest(w, r)
+	if !ok {
 		return
 	}
-	client := ai.New(resolved.settings)
-	if !client.Configured() {
-		writeError(w, http.StatusConflict, "ai_not_configured", "save a base URL, model and optional API key first")
-		return
-	}
+	client := ai.New(settings)
 	started := time.Now()
 	body, err := client.Ping(r.Context())
 	latency := time.Since(started).Milliseconds()
@@ -208,26 +251,25 @@ func (a *API) testAISettings(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "integrations.ai_tested", "ai_settings", "default",
 		clientIP(r), map[string]any{"model": client.Model(), "latency_ms": latency})
+	source := "saved"
+	if overridden {
+		source = "form"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"model":      client.Model(),
 		"response":   truncate(body, 300),
 		"latency_ms": latency,
-		"source":     resolved.source,
+		"source":     source,
 	})
 }
 
 func (a *API) listAIModels(w http.ResponseWriter, r *http.Request) {
-	resolved, err := a.resolveAI(r.Context())
-	if err != nil {
-		writeError(w, http.StatusConflict, "ai_settings_unreadable", err.Error())
+	settings, _, ok := a.aiSettingsForTest(w, r)
+	if !ok {
 		return
 	}
-	client := ai.New(resolved.settings)
-	if !client.Configured() {
-		writeError(w, http.StatusConflict, "ai_not_configured", "save a base URL and model first")
-		return
-	}
+	client := ai.New(settings)
 	models, err := client.Models(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "ai_models_unavailable", err.Error())

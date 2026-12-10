@@ -40,7 +40,7 @@ import {
   SearchBox,
   toneBg,
 } from "@/components/ui";
-import { PageHeader, SampleBanner } from "@/components/Layout";
+import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 const CAPACITY = 536_870_912_000;
@@ -79,10 +79,6 @@ export function Cache() {
   }, [cache, search, status]);
 
   const sync = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample sync", "The sample cache did not change. Connect a server to sync upstream.", "info");
-      return;
-    }
     setBusy("sync");
     try {
       await syncFeeds();
@@ -96,10 +92,6 @@ export function Cache() {
   };
 
   const exportNow = async () => {
-    if (!fleet.isLive) {
-      toast.push("Sample export", "No bundle was written. Connect a server to create a signed air-gap bundle.", "info");
-      return;
-    }
     setBusy("export");
     try {
       const bundle = await exportBundle();
@@ -113,10 +105,6 @@ export function Cache() {
   };
 
   const doImport = async (file: File) => {
-    if (!fleet.isLive) {
-      toast.push("Sample import", `${file.name} was not read. Connect a server to verify and import a bundle.`, "info");
-      return;
-    }
     setImporting(true);
     try {
       await importBundle(file);
@@ -131,10 +119,6 @@ export function Cache() {
   };
 
   const download = async (item: PatchCacheItem) => {
-    if (!fleet.isLive) {
-      toast.push("Sample download", "No binary is stored for sample rows.", "info");
-      return;
-    }
     try {
       await downloadWithToken(
         `${fleet.base}/api/v1/patch-cache/${encodeURIComponent(item.id)}/download`,
@@ -150,7 +134,7 @@ export function Cache() {
       <PageHeader
         title="Patch cache"
         subtitle="Checksum-verified binaries held locally and air-gap transfers"
-        badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
+        badges={<Badge tone={cache.length ? "accent" : "blue"} dot>{cache.length ? "LIVE" : "CACHE EMPTY"}</Badge>}
         actions={
           <>
             <button className="btn" onClick={sync} disabled={busy === "sync"}>
@@ -163,7 +147,6 @@ export function Cache() {
           </>
         }
       />
-      <SampleBanner />
 
       <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Card className="xl:col-span-5" title="Local storage" subtitle="Binaries are served from this server, never a vendor cloud">
@@ -420,11 +403,6 @@ function UploadModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
   const submit = async () => {
     if (!file || !packageName || !version) {
       toast.push("Missing fields", "Choose a file, then fill in package name and version.", "error");
-      return;
-    }
-    if (!fleet.isLive) {
-      toast.push("Sample upload", "The file was not uploaded. Sample mode never writes to a server.", "info");
-      onClose();
       return;
     }
     setBusy(true);
