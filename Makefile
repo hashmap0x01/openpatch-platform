@@ -20,7 +20,8 @@ all: build
 build: web bundle
 	cd server && go build -tags webui -trimpath -o ../openpatch-server ./cmd/server
 	cd agent && go build -o ../openpatch-agent .
-	@echo "Built ./openpatch-server (dashboard and API on :3000) and ./openpatch-agent"
+	cargo build --quiet
+	@echo "Built ./openpatch-server (dashboard and API on :3000), ./openpatch-agent and the screenshot check helper"
 
 bundle:
 	rm -rf server/internal/webui/dist

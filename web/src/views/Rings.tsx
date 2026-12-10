@@ -6,7 +6,9 @@ import {
   History,
   Layers3,
   Loader2,
+  Pencil,
   Play,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Timer,
@@ -16,7 +18,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { ringAction } from "@/lib/api";
+import { createRing, ringAction, updateRing } from "@/lib/api";
 import {
   cronDescription,
   humanStatus,
@@ -27,7 +29,7 @@ import {
   statusTone,
 } from "@/lib/format";
 import type { Patch, Ring } from "@/lib/types";
-import { Badge, Card, EmptyState, ProgressBar, toneBg } from "@/components/ui";
+import { Badge, Card, EmptyState, Modal, ProgressBar, toneBg } from "@/components/ui";
 import { PageHeader, SampleBanner } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
@@ -38,6 +40,63 @@ export function Rings() {
   const queryClient = useQueryClient();
   const { rings, nodes } = fleet.snapshot;
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Ring | "new" | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    priority_order: 1,
+    auto_approve_severity: "critical",
+    maintenance_window_cron: "0 2 * * 6",
+    max_failure_percent_threshold: 8,
+    reboot_policy: "prompt_user_deferrable",
+  });
+
+  const openNew = () => {
+    setForm({
+      name: "",
+      priority_order: rings.length + 1,
+      auto_approve_severity: "critical",
+      maintenance_window_cron: "0 2 * * 6",
+      max_failure_percent_threshold: 8,
+      reboot_policy: "prompt_user_deferrable",
+    });
+    setEditing("new");
+  };
+
+  const openEdit = (ring: Ring) => {
+    setForm({
+      name: ring.name,
+      priority_order: ring.priority_order,
+      auto_approve_severity: ring.auto_approve_severity,
+      maintenance_window_cron: ring.maintenance_window_cron,
+      max_failure_percent_threshold: ring.max_failure_percent_threshold,
+      reboot_policy: ring.reboot_policy,
+    });
+    setEditing(ring);
+  };
+
+  const submit = async () => {
+    if (!fleet.isLive) {
+      toast.push("Sample ring", "Connect a server to create or edit a real ring.", "info");
+      return;
+    }
+    if (!form.name.trim()) {
+      toast.push("Name required", "Give the ring a short, unique display name.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editing === "new") await createRing(form);
+      else if (editing) await updateRing(editing.id, form);
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push(editing === "new" ? "Ring created" : "Ring updated", `${form.name} now uses the ${form.maintenance_window_cron} window with a ${form.max_failure_percent_threshold}% failure budget.`, "success");
+      setEditing(null);
+    } catch (error) {
+      toast.push("Could not save ring", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const act = async (ring: Ring, action: "pause" | "resume" | "rollback") => {
     if (!fleet.isLive) {
@@ -71,6 +130,7 @@ export function Rings() {
       .slice(0, 10);
   }, [nodes]);
 
+  const windows = useMemo(() => ringWindows(rings), [rings]);
   const totalFailures = rings.reduce((sum, ring) => sum + ring.failures, 0);
 
   return (
@@ -80,9 +140,14 @@ export function Rings() {
         subtitle="Staged rollout rings, maintenance windows and failure budgets"
         badges={<Badge tone={fleet.isLive ? "accent" : "amber"} dot>{fleet.isLive ? "LIVE" : "SAMPLE"}</Badge>}
         actions={
-          <button className="btn" onClick={() => shell.navigate("deploy")}>
-            <ShieldCheck className="h-3.5 w-3.5" /> Rollout settings
-          </button>
+          <>
+            <button className="btn" onClick={() => shell.navigate("deploy")}>
+              <ShieldCheck className="h-3.5 w-3.5" /> Rollout settings
+            </button>
+            <button className="btn-primary" onClick={openNew} disabled={!fleet.isLive}>
+              <Plus className="h-3.5 w-3.5" /> New ring
+            </button>
+          </>
         }
       />
       <SampleBanner />
@@ -113,7 +178,12 @@ export function Rings() {
                       </div>
                     </div>
                   </div>
-                  <Badge tone={paused ? "amber" : "accent"} dot>{humanStatus(ring.state)}</Badge>
+                  <div className="flex items-center gap-1">
+                    <Badge tone={paused ? "amber" : "accent"} dot>{humanStatus(ring.state)}</Badge>
+                    <button className="btn-ghost h-6 w-6 p-0" onClick={() => openEdit(ring)} disabled={!fleet.isLive} title="Edit this ring" aria-label={`Edit ${ring.name}`}>
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-4 flex items-end justify-between">
@@ -259,18 +329,20 @@ export function Rings() {
           <Card title="Maintenance windows" subtitle="Local time on the server">
             <div className="grid grid-cols-7 gap-1">
               {["M", "T", "W", "T", "F", "S", "S"].map((day, index) => {
-                const active = [1, 3, 5].includes(index);
+                const slots = windows[index] ?? [];
                 return (
                   <div key={index} className="text-center">
                     <div className="text-[9px] text-muted">{day}</div>
                     <div
-                      className={`mt-1 rounded-md border py-2 text-[9px] ${
-                        active
+                      className={`mt-1 rounded-md border px-0.5 py-2 text-[8px] leading-tight ${
+                        slots.length
                           ? "border-accent/30 bg-accent/10 text-accent"
                           : "border-softline bg-raised/30 text-faint"
                       }`}
+                      title={slots.join(", ")}
                     >
-                      {active ? "02:00" : "—"}
+                      {slots.length ? slots.slice(0, 2).join(" ") : "—"}
+                      {slots.length > 2 && <div>+{slots.length - 2}</div>}
                     </div>
                   </div>
                 );
@@ -283,6 +355,99 @@ export function Rings() {
           </Card>
         </div>
       </div>
+
+      <Modal
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={editing === "new" ? "Create a rollout ring" : `Edit ${editing ? editing.name : "ring"}`}
+        subtitle="Rings gate patch installs to a maintenance window and pause automatically when failures exceed the budget."
+        footer={
+          <>
+            <button className="btn" onClick={() => setEditing(null)} disabled={saving}>Cancel</button>
+            <button className="btn-primary" onClick={submit} disabled={saving || !form.name.trim()}>
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+              {editing === "new" ? "Create ring" : "Save changes"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="ring-name">Name</label>
+              <input id="ring-name" className="input mt-1" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Branch office" />
+            </div>
+            <div>
+              <label className="label" htmlFor="ring-priority">Priority order</label>
+              <input id="ring-priority" className="input mt-1" type="number" min={0} value={form.priority_order} onChange={(event) => setForm({ ...form, priority_order: Number(event.target.value) })} />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="ring-cron">Maintenance window (five-field cron)</label>
+            <input id="ring-cron" className="input mt-1 font-mono text-[11px]" value={form.maintenance_window_cron} onChange={(event) => setForm({ ...form, maintenance_window_cron: event.target.value })} placeholder="0 2 * * 6" />
+            <p className="mt-1 text-[9.5px] text-muted">Example: <span className="font-mono">0 2 * * 6</span> means 02:00 on Saturday, server local time.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="ring-severity">Auto-approve at or above</label>
+              <select id="ring-severity" className="input mt-1" value={form.auto_approve_severity} onChange={(event) => setForm({ ...form, auto_approve_severity: event.target.value })}>
+                {["critical", "high", "medium", "low", "none"].map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="ring-failure">Failure budget (%)</label>
+              <input id="ring-failure" className="input mt-1" type="number" min={0} max={100} step={0.5} value={form.max_failure_percent_threshold} onChange={(event) => setForm({ ...form, max_failure_percent_threshold: Number(event.target.value) })} />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="ring-reboot">Reboot policy</label>
+            <select id="ring-reboot" className="input mt-1" value={form.reboot_policy} onChange={(event) => setForm({ ...form, reboot_policy: event.target.value })}>
+              <option value="prompt_user_deferrable">Prompt the user, allow deferral</option>
+              <option value="auto_if_required">Reboot automatically when required</option>
+              <option value="never">Never reboot automatically</option>
+            </select>
+          </div>
+          <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
+            A new ring starts with no endpoints. Map endpoints from the deploy/directory view or assign a ring to a node.
+          </div>
+        </div>
+      </Modal>
     </>
   );
+}
+
+// ringWindows turns each ring's five-field cron expression into a weekday grid.
+// Unsupported syntax simply falls back to no slot rather than inventing a time.
+function ringWindows(rings: Ring[]): string[][] {
+  const days: Array<Set<string>> = Array.from({ length: 7 }, () => new Set<string>());
+  for (const ring of rings) {
+    const parts = ring.maintenance_window_cron.trim().split(/\s+/);
+    if (parts.length !== 5) continue;
+    const [minute, hour, , , dow] = parts;
+    const minutes = minute === "*" ? ["00"] : minute.split(",").filter((v) => /^\d+$/.test(v)).map((v) => v.padStart(2, "0"));
+    const hours = hour === "*" ? [] : hour.split(",").filter((v) => /^\d+$/.test(v)).map((v) => v.padStart(2, "0"));
+    if (!hours.length || !minutes.length) continue;
+    const labels = hours.flatMap((h) => minutes.map((m) => `${h}:${m}`));
+    let weekdays: number[] = [];
+    if (dow === "*") weekdays = [0, 1, 2, 3, 4, 5, 6];
+    else {
+      for (const item of dow.split(",")) {
+        if (/^\d+$/.test(item)) {
+          const value = Number(item) % 7;
+          weekdays.push(value === 0 ? 6 : value - 1);
+        } else if (/^\d+-\d+$/.test(item)) {
+          const [start, end] = item.split("-").map(Number);
+          for (let value = start; value <= end; value += 1) {
+            const normalized = value % 7;
+            weekdays.push(normalized === 0 ? 6 : normalized - 1);
+          }
+        }
+      }
+    }
+    weekdays = [...new Set(weekdays)];
+    for (const day of weekdays) {
+      for (const label of labels) days[day]?.add(label);
+    }
+  }
+  return days.map((set) => [...set].sort());
 }

@@ -35,7 +35,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { loadNode, patchAction } from "@/lib/api";
+import { askCopilot, loadNode, patchAction } from "@/lib/api";
 import {
   humanStatus,
   osLabel,
@@ -711,52 +711,73 @@ function CheckRow({ check }: { check: ComplianceCheck }) {
 
 function AiBrief({ node }: { node: Node }) {
   const fleet = useFleet();
-  const [generated, setGenerated] = useState(0);
+  const toast = useToast();
+  const [answer, setAnswer] = useState<{ text: string; source: string; note?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
   const vulns = node.vulnerabilities ?? [];
   const patches = (node.patches ?? []).filter((patch) => patch.status !== "installed");
   const kev = vulns.filter((vuln) => vuln.is_cisa_kev);
   const top = [...vulns].sort((a, b) => b.cvss_v3_score - a.cvss_v3_score)[0];
-  const lines = useMemo(
-    () => [
-      `Prioritise ${node.hostname} in the ${node.ring_id || "unassigned"} ring: ${vulns.length} open findings, ${patches.length} missing patches, ${node.pending_reboot ? "and a pending reboot" : "no pending reboot"}.`,
-      kev.length
-        ? `Known-exploited findings (${kev.map((v) => v.cve_id).join(", ")}) should be approved and pushed first; CISA KEV membership outweighs raw CVSS.`
-        : "No known-exploited findings on this endpoint; rank the rest by EPSS and business ring.",
-      top
-        ? `The highest CVSS item is ${top.cve_id} at ${top.cvss_v3_score.toFixed(1)}. Confirm the fixed version is cached before the next maintenance window.`
-        : "No CVE data has arrived yet; run a feed sync and rescan the agent inventory.",
-      "Validate the two failing hardening checks before closing the risk: they are cheap to fix and often gate the same attack paths.",
-    ],
-    [node, vulns.length, patches.length, kev, top],
-  );
+  const local = [
+    `Prioritise ${node.hostname} in the ${node.ring_id || "unassigned"} ring: ${vulns.length} open findings, ${patches.length} missing patches, ${node.pending_reboot ? "and a pending reboot" : "no pending reboot"}.`,
+    kev.length
+      ? `Known-exploited findings (${kev.map((v) => v.cve_id).join(", ")}) should be approved and pushed first; CISA KEV membership outweighs raw CVSS.`
+      : "No known-exploited findings on this endpoint; rank the rest by EPSS and business ring.",
+    top
+      ? `The highest CVSS item is ${top.cve_id} at ${top.cvss_v3_score.toFixed(1)}. Confirm the fixed version is cached before the next maintenance window.`
+      : "No CVE data has arrived yet; run a feed sync and rescan the agent inventory.",
+    "Validate the failing hardening checks before closing the risk: they are cheap to fix and often gate the same attack paths.",
+  ].join("\n\n");
+
+  const generate = async () => {
+    if (!fleet.isLive) {
+      setAnswer({ text: local, source: "local", note: "Sample mode: generated from sample fields; no model was called." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await askCopilot({ prompt: `Risk brief for ${node.hostname}`, mode: "node", node_id: node.id });
+      setAnswer({ text: result.answer, source: result.source, note: result.context_note });
+    } catch (error) {
+      toast.push("Risk brief failed", error instanceof Error ? error.message : String(error), "error");
+      setAnswer({ text: local, source: "local", note: "The server call failed, so this is the local fallback." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    setAnswer(null);
+  }, [node.id]);
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet/25 bg-violet/[0.05] px-3 py-2.5">
         <Sparkles className="h-4 w-4 text-violet" />
         <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-soft">
-          <span className="font-semibold text-violet">Local risk brief. </span>
-          {fleet.isLive
-            ? "Generated from the same CVE, KEV, EPSS and hardening fields the agent reported. A configured Ollama endpoint can narrate it further."
-            : "Generated from sample fields. No model was called."}
+          <span className="font-semibold text-violet">
+            {answer?.source === "model" ? "Model risk brief. " : "Risk brief. "}
+          </span>
+          {answer?.source === "model"
+            ? "The configured model used the server's endpoint, patch, CVE and hardening context for this host. The answer is recorded in the audit trail."
+            : "Generated from the same CVE, KEV, EPSS and hardening fields the agent reported. A configured model can narrate it further."}
         </div>
-        <button className="btn h-7 shrink-0" onClick={() => setGenerated((n) => n + 1)}>
-          <RefreshCw className="h-3 w-3" /> Regenerate
+        <button className="btn h-7 shrink-0" onClick={generate} disabled={busy}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} Generate
         </button>
       </div>
-      <div key={generated} className="animate-fade-in space-y-2">
-        <div className="rounded-xl border border-softline p-4">
-          <div className="label">Recommended order</div>
-          <ol className="mt-2 space-y-2">
-            {lines.map((line, index) => (
-              <li key={index} className="flex gap-2.5 text-[11.5px] leading-relaxed text-soft">
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-raised text-[9px] font-semibold text-accent">
-                  {index + 1}
-                </span>
-                {line}
-              </li>
-            ))}
-          </ol>
+      <div className="animate-fade-in space-y-2">
+        <div className="rounded-xl border border-softline p-4 text-[11.5px] leading-relaxed whitespace-pre-wrap text-soft">
+          {answer?.text ?? local}
         </div>
+        {answer && (
+          <div className="flex flex-wrap items-center gap-2 text-[9px] uppercase tracking-wider text-faint">
+            <Badge tone={answer.source === "model" ? "accent" : "violet"}>
+              {answer.source === "model" ? "model" : "local analysis"}
+            </Badge>
+            {answer.note && <span className="normal-case tracking-normal text-amber">{answer.note}</span>}
+          </div>
+        )}
         <div className="rounded-xl border border-amber/20 bg-amber/[0.04] p-3 text-[10.5px] leading-relaxed text-muted">
           <span className="font-semibold text-amber">Check before acting: </span>
           a model can misread an inventory. Confirm the CVE-to-package match and test the patch on the

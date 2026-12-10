@@ -14,40 +14,34 @@ import {
   Users,
   Wifi,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { downloadWithToken, revokeCertificate } from "@/lib/api";
+import { createUser, downloadWithToken, loadUsers, revokeCertificate, updateUser } from "@/lib/api";
 import { fmtDate, fmtDateTime, humanStatus, relTime, statusTone } from "@/lib/format";
-import type { CertificateRecord } from "@/lib/types";
+import type { CertificateRecord, RoleRecord, UserRecord } from "@/lib/types";
 import { Badge, Card, EmptyState, KeyValue, Modal, ProgressBar } from "@/components/ui";
 import { PageHeader, SampleBanner } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
-const ROLES = [
+const SAMPLE_ROLES: RoleRecord[] = [
   {
     name: "super_admin",
-    label: "Super admin",
     description: "Full control, including users, tokens, certificates and settings.",
-    tone: "violet" as const,
     permissions: ["users:write", "tokens:write", "certificates:write", "directory:write", "audit:read", "*"],
-    users: 1,
+    user_count: 1,
   },
   {
     name: "patch_operator",
-    label: "Patch operator",
     description: "Runs the fleet: approves and pushes patches, manages rings and the cache.",
-    tone: "accent" as const,
     permissions: ["nodes:read", "patches:write", "cache:write", "rings:write", "deployment:write"],
-    users: 3,
+    user_count: 3,
   },
   {
     name: "security_auditor",
-    label: "Security auditor",
     description: "Read-only access to exposure, hardening evidence, audit and reports.",
-    tone: "blue" as const,
     permissions: ["nodes:read", "vulnerabilities:read", "audit:read", "reports:read"],
-    users: 2,
+    user_count: 2,
   },
 ];
 
@@ -60,6 +54,63 @@ export function Security() {
   const [revokeTarget, setRevokeTarget] = useState<CertificateRecord | null>(null);
   const [reason, setReason] = useState("key compromise");
   const [busy, setBusy] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [userBusy, setUserBusy] = useState<string | null>(null);
+  const [invite, setInvite] = useState({ email: "", display_name: "", role: "security_auditor", password: "" });
+
+  const usersQuery = useQuery({
+    queryKey: ["users", fleet.base],
+    queryFn: loadUsers,
+    enabled: fleet.isLive,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const users = usersQuery.data?.users ?? [];
+  const roles = usersQuery.data?.roles ?? SAMPLE_ROLES;
+  const userError = usersQuery.error instanceof Error ? usersQuery.error.message : null;
+
+  const changeRole = async (user: UserRecord, role: string) => {
+    if (!fleet.isLive) return;
+    setUserBusy(user.id);
+    try {
+      await updateUser(user.id, { role });
+      await usersQuery.refetch();
+      toast.push("Role updated", `${user.email} is now ${role}.`, "success");
+    } catch (error) {
+      toast.push("Could not change role", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setUserBusy(null);
+    }
+  };
+
+  const toggleUser = async (user: UserRecord) => {
+    if (!fleet.isLive) return;
+    setUserBusy(user.id);
+    try {
+      await updateUser(user.id, { disabled: !user.disabled });
+      await usersQuery.refetch();
+      toast.push(user.disabled ? "Account enabled" : "Account disabled", user.email, "success");
+    } catch (error) {
+      toast.push("Could not update account", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setUserBusy(null);
+    }
+  };
+
+  const submitInvite = async () => {
+    setUserBusy("invite");
+    try {
+      await createUser(invite);
+      setInvite({ email: "", display_name: "", role: "security_auditor", password: "" });
+      setInviteOpen(false);
+      await usersQuery.refetch();
+      toast.push("User created", "Share the temporary password over a secure channel; ask them to rotate it after sign-in.", "success");
+    } catch (error) {
+      toast.push("Could not create user", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setUserBusy(null);
+    }
+  };
 
   const issued = pki?.issued_serials ?? certificates.filter((c) => c.state !== "revoked").length;
   const revoked = pki?.revoked_serials ?? certificates.filter((c) => c.state === "revoked").length;
@@ -227,15 +278,93 @@ export function Security() {
         </div>
       </div>
 
+      <Card
+        className="mt-3"
+        title={<span className="flex items-center gap-2"><Users className="h-4 w-4 text-muted" /> Users and roles</span>}
+        subtitle="Local accounts and directory-mapped operators. Every change is audited."
+        action={
+          <button className="btn-primary h-8" onClick={() => setInviteOpen(true)} disabled={!fleet.isLive}>
+            <UserCog className="h-3.5 w-3.5" /> Invite user
+          </button>
+        }
+        bodyClass="p-0"
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px]">
+            <thead className="border-b border-softline bg-raised/30">
+              <tr>
+                <th className="table-head px-4 py-2.5">User</th>
+                <th className="table-head px-4 py-2.5">Role</th>
+                <th className="table-head px-4 py-2.5">Source</th>
+                <th className="table-head px-4 py-2.5">Last sign-in</th>
+                <th className="table-head px-4 py-2.5">State</th>
+                <th className="table-head px-4 py-2.5"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => (
+                <tr key={user.id} className="border-b border-softline last:border-0">
+                  <td className="px-4 py-2.5">
+                    <div className="text-[11.5px] font-medium text-ink">{user.display_name || user.email}</div>
+                    <div className="text-[9.5px] text-muted">{user.email}</div>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <select
+                      className="input h-7 py-0 text-[10.5px]"
+                      value={user.role}
+                      onChange={(event) => void changeRole(user, event.target.value)}
+                      disabled={!fleet.isLive || userBusy === user.id}
+                      aria-label={`Role for ${user.email}`}
+                    >
+                      {roles.map((role) => (
+                        <option key={role.name} value={role.name}>{role.name}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2.5"><Badge tone={user.source === "ldap" ? "blue" : "neutral"}>{user.source}</Badge></td>
+                  <td className="px-4 py-2.5 text-[10px] text-muted">{user.last_login_at ? relTime(user.last_login_at) : "never"}</td>
+                  <td className="px-4 py-2.5">
+                    <Badge tone={user.disabled ? "danger" : "accent"} dot>{user.disabled ? "disabled" : "active"}</Badge>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      className={`btn-ghost h-7 text-[10px] ${user.disabled ? "text-accent" : "text-danger"}`}
+                      onClick={() => void toggleUser(user)}
+                      disabled={!fleet.isLive || userBusy === user.id}
+                    >
+                      {userBusy === user.id ? <Loader2 className="h-3 w-3 animate-spin" /> : user.disabled ? "Enable" : "Disable"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!fleet.isLive && (
+          <div className="px-4 py-5 text-center text-[11px] text-muted">Connect the server to read and manage real accounts.</div>
+        )}
+        {fleet.isLive && users.length === 0 && !userError && <div className="px-4 py-5 text-center text-[11px] text-muted">No local users yet; the admin token or a bootstrap account still works.</div>}
+        {userError && (
+          <div className="border-t border-softline px-4 py-3 text-[10.5px] leading-relaxed text-amber">
+            {userError} — your role may be read-only. A super admin can grant users:read and users:write.
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3 border-t border-softline px-4 py-2.5 text-[10px] text-muted">
+          <KeyRound className="h-3 w-3" />
+          <span>Passwords are bcrypt hashes. Disabling an account revokes its sessions on the next request.</span>
+          <span className="ml-auto">{users.length} account{users.length === 1 ? "" : "s"}</span>
+        </div>
+      </Card>
+
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
-        {ROLES.map((role) => (
-          <Card key={role.name} title={<span className="flex items-center gap-2"><UserCog className="h-4 w-4 text-muted" /> {role.label}</span>} subtitle={role.description}>
+        {roles.map((role) => (
+          <Card key={role.name} title={<span className="flex items-center gap-2"><UserCog className="h-4 w-4 text-muted" /> {role.name.replaceAll("_", " ")}</span>} subtitle={role.description}>
             <div className="flex items-center justify-between">
-              <Badge tone={role.tone}>{role.name}</Badge>
-              <span className="text-[10px] text-muted">{role.users} user{role.users === 1 ? "" : "s"}</span>
+              <Badge tone={role.name === "super_admin" ? "violet" : role.name === "patch_operator" ? "accent" : "blue"}>{role.name}</Badge>
+              <span className="text-[10px] text-muted">{role.user_count} user{role.user_count === 1 ? "" : "s"}</span>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {role.permissions.map((permission) => (
+              {(Array.isArray(role.permissions) ? role.permissions : []).map((permission) => (
                 <span key={permission} className="chip font-mono text-[9px]">{permission}</span>
               ))}
             </div>
@@ -280,6 +409,55 @@ export function Security() {
           <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-danger">
             The serial is added to the signed certificate revocation list. This cannot be undone.
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title="Invite a local user"
+        subtitle="They receive a role immediately; give them the temporary password over a secure channel."
+        footer={
+          <>
+            <button className="btn" onClick={() => setInviteOpen(false)} disabled={userBusy === "invite"}>
+              Cancel
+            </button>
+            <button
+              className="btn-primary"
+              onClick={submitInvite}
+              disabled={userBusy === "invite" || !invite.email.trim() || invite.password.length < 10}
+            >
+              {userBusy === "invite" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserCog className="h-3.5 w-3.5" />}
+              Create user
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="invite-name">Display name</label>
+              <input id="invite-name" className="input mt-1" value={invite.display_name} onChange={(event) => setInvite({ ...invite, display_name: event.target.value })} placeholder="Alex Operator" />
+            </div>
+            <div>
+              <label className="label" htmlFor="invite-email">Email</label>
+              <input id="invite-email" className="input mt-1" type="email" value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} placeholder="alex@example.internal" />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="invite-role">Role</label>
+            <select id="invite-role" className="input mt-1" value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value })}>
+              {roles.map((role) => (
+                <option key={role.name} value={role.name}>{role.name} — {role.description}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="invite-password">Temporary password</label>
+            <input id="invite-password" className="input mt-1 font-mono text-[11px]" type="password" value={invite.password} onChange={(event) => setInvite({ ...invite, password: event.target.value })} placeholder="At least 10 characters" />
+            <p className="mt-1 text-[9.5px] leading-relaxed text-muted">The password is hashed with bcrypt and never shown again. Minimum 10 characters.</p>
+          </div>
+          {userError && <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">{userError}</div>}
         </div>
       </Modal>
     </>

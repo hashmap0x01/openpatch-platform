@@ -1,4 +1,6 @@
 import type {
+  AIChatResponse,
+  AISettings,
   BundleTransfer,
   CertificateRecord,
   DeploymentJob,
@@ -9,7 +11,10 @@ import type {
   Node,
   PkiStatus,
   Ring,
+  RoleRecord,
   SessionInfo,
+  TrendPoint,
+  UserRecord,
   Vulnerability,
 } from "@/lib/types";
 
@@ -153,8 +158,35 @@ export async function validateConnection(base: string, token: string): Promise<v
   }
 }
 
+export async function login(base: string, email: string, password: string): Promise<{ token: string }> {
+  const clean = base.trim().replace(/\/+$/, "");
+  let response: Response;
+  try {
+    response = await fetch(`${clean}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+  } catch {
+    throw new ApiError("The control plane could not be reached. Check the server URL and that the API is running.", 0, "unreachable");
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new ApiError(
+      response.status === 401
+        ? "That email and password were not accepted."
+        : `Sign-in failed (${response.status}). ${body.slice(0, 160)}`,
+      response.status,
+      "unauthorized",
+    );
+  }
+  const data = (await response.json()) as { token?: string };
+  if (!data.token) throw new ApiError("The server did not return a session token.", 500, "invalid_response");
+  return { token: data.token };
+}
+
 export async function loadSnapshot(): Promise<FleetSnapshot> {
-  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, pkiPayload, sessionsPayload] =
+  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, pkiPayload, sessionsPayload, trendPayload] =
     await Promise.all([
       safeGet("/api/v1/dashboard/totals", {
         nodes: 0,
@@ -177,6 +209,7 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
       safeGet<unknown>("/api/v1/integrations/directory", null),
       safeGet<unknown>("/api/v1/pki/status", null),
       safeGet<unknown>("/api/v1/auth/sessions", null),
+      safeGet<unknown>("/api/v1/dashboard/trend?days=30", null),
     ]);
 
   const directory =
@@ -199,6 +232,7 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
     directory,
     pki: mapPki(pkiPayload),
     sessions: asList<SessionInfo>(sessionsPayload, "sessions"),
+    trend: asList<TrendPoint>(trendPayload, "points"),
   };
 }
 
@@ -210,6 +244,26 @@ export async function patchAction(nodeId: string, action: "approve" | "cache" | 
   return request<unknown>(`/api/v1/patches/${encodeURIComponent(nodeId)}/actions`, {
     method: "POST",
     body: JSON.stringify({ action, node_id: nodeId }),
+  });
+}
+
+export interface RingInput {
+  name: string;
+  priority_order: number;
+  auto_approve_severity: string;
+  maintenance_window_cron: string;
+  max_failure_percent_threshold: number;
+  reboot_policy: string;
+}
+
+export async function createRing(input: RingInput) {
+  return request<{ ring: Ring }>("/api/v1/rings", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updateRing(id: string, input: RingInput) {
+  return request<{ ring: Ring }>(`/api/v1/rings/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
   });
 }
 
@@ -319,6 +373,73 @@ export async function syncDirectory() {
 
 export async function syncFeeds() {
   return request<unknown>("/api/v1/feeds/sync", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getAISettings() {
+  return request<{ settings: AISettings; configured: boolean }>("/api/v1/integrations/ai");
+}
+
+export async function saveAISettings(input: {
+  enabled: boolean;
+  base_url: string;
+  model: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+}) {
+  return request<{ settings: AISettings; configured: boolean }>("/api/v1/integrations/ai", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function testAI() {
+  return request<{ ok: boolean; model: string; response: string; latency_ms: number; source: string }>(
+    "/api/v1/integrations/ai/test",
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export async function listAIModels() {
+  return request<{ models: string[]; total: number }>("/api/v1/integrations/ai/models");
+}
+
+export async function askCopilot(input: {
+  prompt: string;
+  mode?: "chat" | "fleet" | "node" | "root_cause" | "recipe";
+  node_id?: string;
+  stderr?: string;
+  app_name?: string;
+  app_os?: string;
+  installer?: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
+}) {
+  return request<AIChatResponse>("/api/v1/ai/chat", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function loadUsers() {
+  return request<{ users: UserRecord[]; roles: RoleRecord[]; total: number }>("/api/v1/users");
+}
+
+export async function createUser(input: {
+  email: string;
+  display_name: string;
+  role: string;
+  password: string;
+}) {
+  return request<UserRecord>("/api/v1/users", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updateUser(
+  id: string,
+  input: { role?: string; disabled?: boolean; password?: string; display_name?: string },
+) {
+  return request<UserRecord>(`/api/v1/users/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function testOllama() {

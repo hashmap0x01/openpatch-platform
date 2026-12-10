@@ -33,7 +33,13 @@ service or external object store.
   cached binaries between a connected staging server and an isolated site.
 - **Browser dashboard.** Fleet overview, endpoints, vulnerabilities, rings,
   cache, deploy, security, audit and AI views in any modern browser, on any
-  operating system. No native client to install or update.
+  operating system. No native client to install or update. Operators sign in
+  with the admin token or with a local/AD account, and a super admin manages
+  users and roles from the security view.
+- **AI copilot that actually runs.** Save a base URL, model and optional API
+  key in the browser; the key is sealed with AES-256-GCM on the server and is
+  never returned. Without a model, the same buttons return a deterministic
+  server-side analysis instead of a dead preview.
 - **Server and agent only.** The dashboard is compiled into the server binary.
   There is no nginx tier, no Electron shell and no separate front-end service.
 
@@ -45,7 +51,7 @@ service or external object store.
 | Endpoint agent | Go daemon that inventories a host and runs patch tasks (`agent/`) | Binary on each managed device |
 | PostgreSQL 18 | Fleet, patch, certificate and audit records | Docker service `postgres`, private to the stack |
 | Redis 7 | Task queues and rate limiting | Docker service `redis`, private to the stack |
-| AI copilot | Optional Ollama/OpenAI-compatible model | Disabled unless configured |
+| AI copilot | Optional Ollama/vLLM/OpenAI-compatible model, configured in the browser | Local analysis when unset; live model when saved |
 
 Compose builds one `openpatch-server` image. It compiles the dashboard, packages
 it into the server binary, and publishes the dashboard and API together on
@@ -153,7 +159,9 @@ The admin token is not issued by OpenPatch. Whoever runs the server sets
 `OPENPATCH_ADMIN_TOKEN` in `.env`. Keep it in a secret manager, not in the
 repository. An operator email and password (created with
 `OPENPATCH_BOOTSTRAP_EMAIL` / `OPENPATCH_BOOTSTRAP_PASSWORD`) is the
-no-token alternative.
+no-token alternative: choose **Email and password** in the connect dialog. A
+super admin can then invite users and change roles on the **Security & access**
+page.
 
 To change the dashboard during development:
 
@@ -172,7 +180,8 @@ The settings below are the ones most deployments change:
 
 | Setting | Purpose |
 | --- | --- |
-| `OPENPATCH_ADMIN_TOKEN` | Bearer token for the dashboard and admin API |
+| `OPENPATCH_ADMIN_TOKEN` | Bearer token for automation and the dashboard |
+| `OPENPATCH_OLLAMA_URL`, `_MODEL`, `_API_KEY` | Defaults for the AI copilot; settings saved in the dashboard take precedence |
 | `OPENPATCH_MASTER_KEY` | Seals saved AD/LDAP bind passwords with AES-256-GCM |
 | `POSTGRES_PASSWORD` | Password for the private PostgreSQL service |
 | `OPENPATCH_PUBLIC_URL` | Stable public URL used in agent download links |
@@ -238,7 +247,9 @@ docker compose config
 `make` builds a single `./openpatch-server` with the dashboard inside and the
 agent binary beside it. The server can also save its own dashboard picture with
 `./openpatch-server --screenshot docs/dashboard.png` (it launches the installed
-Chrome/Chromium headlessly; set `OPENPATCH_CHROME` if it is not on `PATH`).
+Chrome/Chromium headlessly; set `OPENPATCH_CHROME` if it is not on `PATH`). The
+build also produces a tiny `openpatch-check` helper used by automated screenshot
+checks; it is not a desktop client and is not part of the operator install.
 
 To prove the dashboard can be packaged into a single server binary:
 

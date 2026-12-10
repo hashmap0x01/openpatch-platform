@@ -129,6 +129,12 @@ development calls.
 `OPENPATCH_NETWORK_MODE=offline_lan` (default) or `online` controls the mode an
 agent reports when it enrolls.
 
+The `OPENPATCH_OLLAMA_*` values seed the AI copilot on a fresh install. Once an
+operator saves an endpoint or key on the **AI copilot** page, that saved row
+takes precedence. A saved key is sealed under `OPENPATCH_MASTER_KEY`, so keep
+the master key backed up; losing it means re-entering the model key. Removing a
+saved row from `ai_settings` returns the copilot to the environment defaults.
+
 ## TLS and reverse proxy
 
 TLS is optional but recommended for anything beyond localhost. Mount

@@ -190,9 +190,10 @@ curl -s -X PUT http://localhost:3000/api/v1/integrations/directory \
 
 The copilot is advisory and does not receive a write tool.
 
-- Prefer the control-plane route (`OPENPATCH_OLLAMA_URL`, `OPENPATCH_OLLAMA_MODEL`)
-  where the key and prompts stay on the server. The dashboard has no direct
-  provider connection and never holds a model key.
+- Prefer a model endpoint on the management network, configured from the
+  dashboard or with `OPENPATCH_OLLAMA_URL` / `_MODEL`. A saved API key is
+  sealed with AES-256-GCM under `OPENPATCH_MASTER_KEY`, is never returned by
+  the read API, and is not stored in the browser.
 - The prompt contains fleet counts, CVE ids, ring names and failure text. It does
   not contain agent secrets, bind passwords, API keys or personal data.
 - Model output never approves, caches, pushes or rolls back. Those remain
@@ -201,7 +202,8 @@ The copilot is advisory and does not receive a write tool.
   no-tool / no-secret rules and run a prompt-injection corpus before enabling a
   provider.
 - If the model is unavailable, patch, VAPT and reporting continue normally. The
-  console shows a sample only when the operator explicitly asks for one.
+  console returns a clearly labelled deterministic local analysis and shows the
+  model error under the answer.
 
 ## 6. AI copilot guardrails
 
@@ -211,12 +213,13 @@ The copilot is optional and advisory. Keep it that way:
   the control plane's configured model. A hosted API is opt-in.
 - The prompt carries fleet counts, CVE ids, ring names and failure text. Never
   include agent secrets, bind passwords, API keys or personal data.
-- Keep keys on the control plane. The dashboard only calls the server's model
-  route; it has no direct-provider mode and never stores a provider key.
+- Keep keys on the control plane. The dashboard sends a new key once to the
+  server, which seals it; it has no direct-provider mode and never stores a
+  provider key in the browser.
 - Treat package names, log lines and vendor text as untrusted data. The system
   prompt says so, and the model has no tool that can approve, cache, push or
   roll back.
 - Review any generated install recipe, command or maintenance note before use.
   A model answer is not a change record.
-- If the model is unavailable, the console falls back to a sample and patching
-  continues. Never make rollout depend on the model.
+- If the model is unavailable, the console falls back to deterministic local
+  analysis and patching continues. Never make rollout depend on the model.

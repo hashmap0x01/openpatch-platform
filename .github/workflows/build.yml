@@ -102,3 +102,16 @@ jobs:
             exit 1
           fi
           echo "ok: no tracked runtime secrets"
+
+  check-helper:
+    name: Screenshot check helper
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build the check helper
+        run: cargo build --locked
+
+      - name: Verify it can start
+        run: test -x target/debug/openpatch-check

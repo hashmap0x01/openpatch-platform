@@ -335,6 +335,17 @@ type RingActionOutcome struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// RingUpdate creates or edits a staged rollout ring. Empty optional fields keep
+// the existing value on PATCH and take the database default on create.
+type RingUpdate struct {
+	Name                  string  `json:"name"`
+	PriorityOrder         int     `json:"priority_order"`
+	AutoApproveSeverity   string  `json:"auto_approve_severity"`
+	MaintenanceWindowCron string  `json:"maintenance_window_cron"`
+	MaxFailurePercent     float64 `json:"max_failure_percent_threshold"`
+	RebootPolicy          string  `json:"reboot_policy"`
+}
+
 type DirectoryIntegration struct {
 	ID                string          `json:"id"`
 	Host              string          `json:"host"`
@@ -603,4 +614,64 @@ type DistributionTotals struct {
 	OpenVulns   int   `json:"open_vulnerabilities"`
 	KEVVulns    int   `json:"kev_vulnerabilities"`
 	Enrolled24h int   `json:"enrolled_last_24h"`
+}
+
+// AISettings is the non-secret view of the optional model endpoint. The API
+// key is never serialised; api_key_set only says whether one is stored.
+type AISettings struct {
+	Enabled   bool       `json:"enabled"`
+	BaseURL   string     `json:"base_url"`
+	Model     string     `json:"model"`
+	APIKeySet bool       `json:"api_key_set"`
+	Source    string     `json:"source"` // database, environment or disabled
+	UpdatedBy string     `json:"updated_by,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// AIUpdate is the operator-supplied settings payload. An empty APIKey keeps
+// the stored key; ClearAPIKey removes it.
+type AIUpdate struct {
+	Enabled     bool   `json:"enabled"`
+	BaseURL     string `json:"base_url"`
+	Model       string `json:"model"`
+	APIKey      string `json:"api_key"`
+	ClearAPIKey bool   `json:"clear_api_key"`
+}
+
+// AIHistoryMessage is one prior turn supplied by the browser. The server never
+// persists the text; only a length is written to the audit trail.
+type AIHistoryMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// AIChatRequest is the single copilot entry point used by the dashboard.
+type AIChatRequest struct {
+	Prompt    string             `json:"prompt"`
+	Mode      string             `json:"mode"`
+	NodeID    string             `json:"node_id"`
+	Stderr    string             `json:"stderr"`
+	AppName   string             `json:"app_name"`
+	AppOS     string             `json:"app_os"`
+	Installer string             `json:"installer"`
+	History   []AIHistoryMessage `json:"history"`
+}
+
+// AIChatResponse distinguishes a real model completion from the built-in
+// deterministic analysis so the console can label the answer honestly.
+type AIChatResponse struct {
+	Answer      string `json:"answer"`
+	Model       string `json:"model"`
+	Source      string `json:"source"` // model or local
+	Configured  bool   `json:"configured"`
+	Mode        string `json:"mode"`
+	LatencyMS   int64  `json:"latency_ms"`
+	ContextNote string `json:"context_note,omitempty"`
+}
+
+// TrendPoint is one day of exposure history for the overview chart.
+type TrendPoint struct {
+	Date            string `json:"date"`
+	Vulnerabilities int    `json:"vulnerabilities"`
+	Patches         int    `json:"patches"`
 }

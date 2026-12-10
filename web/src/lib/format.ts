@@ -165,12 +165,46 @@ export function downloadCsv(filename: string, rows: Array<Record<string, unknown
 
 export function cronDescription(cron?: string | null): string {
   if (!cron) return "No window";
-  const map: Record<string, string> = {
-    "0 2 * * 2": "Tuesdays at 02:00",
-    "0 2 * * 4": "Thursdays at 02:00",
-    "0 1 * * 6": "Saturdays at 01:00",
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return cron;
+  const [minute, hour, , , dow] = parts;
+  const dayNames = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+  const timeLabel = () => {
+    if (minute === "*" && hour === "*") return "every minute";
+    if (minute.startsWith("*/") && hour === "*") return `every ${minute.slice(2)} minutes`;
+    if (hour === "*") return `every hour at :${minute.padStart(2, "0")}`;
+    if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour)) return null;
+    return `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
   };
-  return map[cron] ?? cron;
+
+  const dayLabel = () => {
+    if (dow === "*") return "Daily";
+    if (dow === "1-5") return "Weekdays";
+    if (dow === "0,6" || dow === "6,0" || dow === "0,6,7") return "Weekends";
+    const days: string[] = [];
+    for (const item of dow.split(",")) {
+      if (/^\d+$/.test(item)) {
+        const index = Number(item) % 7;
+        days.push(dayNames[index]);
+      } else if (/^\d+-\d+$/.test(item)) {
+        const [start, end] = item.split("-").map(Number);
+        for (let value = start; value <= end; value += 1) days.push(dayNames[value % 7]);
+      } else {
+        return null;
+      }
+    }
+    const unique = [...new Set(days)];
+    if (!unique.length) return null;
+    if (unique.length === 1) return unique[0];
+    return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`;
+  };
+
+  const time = timeLabel();
+  const day = dayLabel();
+  if (!time || !day) return cron;
+  if (day === "Daily") return `Daily at ${time}`;
+  return `${day} at ${time}`;
 }
 
 export function rebootPolicyLabel(policy?: string | null): string {

@@ -36,6 +36,7 @@ type API struct {
 	bundleDir     string
 	bundleTrust   []string
 	deploymentDir string
+	loginLimiter  *loginLimiter
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
@@ -94,6 +95,7 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		bundleDir:     bundleDir,
 		bundleTrust:   trust,
 		deploymentDir: deploymentDir,
+		loginLimiter:  newLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginWindow),
 	}
 	api.syncer = va.New(cfg, st, logger)
 	return api, nil
@@ -164,6 +166,8 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("GET /api/v1/patch-cache/{id}/download", a.requirePerm("cache:read", http.HandlerFunc(a.adminDownloadPatchCache)))
 	mux.Handle("GET /api/v1/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.listVulnerabilities)))
 	mux.Handle("GET /api/v1/rings", a.requirePerm("rings:read", http.HandlerFunc(a.listRings)))
+	mux.Handle("POST /api/v1/rings", a.requirePerm("rings:write", http.HandlerFunc(a.createRing)))
+	mux.Handle("PATCH /api/v1/rings/{id}", a.requirePerm("rings:write", http.HandlerFunc(a.updateRing)))
 	mux.Handle("POST /api/v1/rings/{id}/actions", a.requirePerm("rings:write", http.HandlerFunc(a.ringAction)))
 	mux.Handle("GET /api/v1/feeds", a.requirePerm("feeds:read", http.HandlerFunc(a.listFeeds)))
 	mux.Handle("POST /api/v1/feeds/sync", a.requirePerm("feeds:write", http.HandlerFunc(a.syncFeeds)))
@@ -178,7 +182,13 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("GET /api/v1/deployments/{id}/artifact", a.requirePerm("deployment:read", http.HandlerFunc(a.downloadDeploymentArtifact)))
 	mux.Handle("POST /api/v1/deployments/{id}/status", a.requirePerm("deployment:write", http.HandlerFunc(a.updateDeploymentStatus)))
 	mux.Handle("POST /api/v1/integrations/ollama", a.requirePerm("patches:read", http.HandlerFunc(a.testOllama)))
+	mux.Handle("GET /api/v1/integrations/ai", a.requirePerm("ai:read", http.HandlerFunc(a.getAISettings)))
+	mux.Handle("PUT /api/v1/integrations/ai", a.requirePerm("ai:write", http.HandlerFunc(a.putAISettings)))
+	mux.Handle("POST /api/v1/integrations/ai/test", a.requirePerm("ai:read", http.HandlerFunc(a.testAISettings)))
+	mux.Handle("GET /api/v1/integrations/ai/models", a.requirePerm("ai:read", http.HandlerFunc(a.listAIModels)))
+	mux.Handle("POST /api/v1/ai/chat", a.requirePerm("ai:read", http.HandlerFunc(a.aiChat)))
 	mux.Handle("GET /api/v1/dashboard/totals", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTotals)))
+	mux.Handle("GET /api/v1/dashboard/trend", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTrend)))
 	mux.Handle("GET /api/v1/audit-logs", a.requirePerm("audit:read", http.HandlerFunc(a.listAuditLogs)))
 
 	// Air-gap transfer and operator downloads. Exporting and importing touch
@@ -221,6 +231,21 @@ func (a *API) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
+		csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+			"img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'"
+		if configured := strings.TrimSpace(a.cfg.AllowedOrigin); configured != "" && configured != "*" {
+			csp += " " + configured
+		}
+		csp += "; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		w.Header().Set("Content-Security-Policy", csp)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		origin := a.cfg.AllowedOrigin
 		if origin == "" {
 			origin = "*"

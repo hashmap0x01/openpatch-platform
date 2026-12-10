@@ -1,0 +1,10 @@
+[package]
+name = "openpatch-check"
+version = "0.1.0"
+edition = "2021"
+description = "Headless screenshot/check entry point for the OpenPatch web console; not a desktop client"
+publish = false
+
+[[bin]]
+name = "openpatch-check"
+path = "src/main.rs"

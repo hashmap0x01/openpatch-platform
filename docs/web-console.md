@@ -17,12 +17,12 @@ deployment needs no CORS settings and no nginx tier.
 | Fleet overview | Health, online/offline counts, exposure trend, severity mix, cache usage, rollout progress and recent activity |
 | Endpoints | Sortable inventory with OS/ring/status filters and a slide-over for system info, software, missing patches, CVEs, hardening checks and an AI risk brief |
 | Vulnerabilities | CVE, CISA KEV and EPSS prioritisation, affected endpoints and remediation detail |
-| Patch rings | Ring definitions, maintenance windows, failure budgets, live job progress and pause/resume/rollback actions |
+| Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs and AD/LDAP discovery |
-| Security & access | Internal CA, agent certificates, revocation, roles, sessions and CRL download |
+| Security & access | Internal CA, agent certificates, revocation, users, roles, active sessions and CRL download |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |
-| AI copilot | Optional local model endpoint, prompt library and a rule-based risk preview |
+| AI copilot | Saved OpenAI-compatible endpoint, model and sealed API key, live chat, fleet and endpoint briefs, root-cause analysis and recipe generation |
 
 ## Sample mode and live mode
 
@@ -32,10 +32,35 @@ data** leaves an honest empty state instead of fake charts; **Connect server**
 opens the connection dialog.
 
 Live mode reads nodes, patches, cache entries, CVEs, tokens, certificates,
-roles, directory settings, PKI status, rings, deployments and feeds from the
-API. Approve, cache, push, rollback, pause, resume, revoke, token issue,
-directory sync and bundle actions are sent back to the server and audited
-there.
+users, roles, directory settings, PKI status, rings, deployments and feeds from
+the API. Approve, cache, push, rollback, pause, resume, revoke, token issue,
+ring create/edit, user invite/role/disable, directory sync and bundle actions
+are sent back to the server and audited there.
+
+Sign in with the admin token, or choose **Email and password** for a local or
+AD/LDAP account. The session token is short-lived and stored in this browser.
+
+## AI copilot
+
+The copilot is optional. Open **AI copilot**, leave the toggle on, and save:
+
+1. a base URL such as `http://ollama:11434/v1` or a hosted
+   OpenAI-compatible gateway,
+2. the model name (`List models` asks the endpoint when it supports
+   `/v1/models`),
+3. an API key only when the endpoint needs one.
+
+The key is sent once, encrypted with AES-256-GCM under
+`OPENPATCH_MASTER_KEY`, and never returned by the read API. **Test connection**
+makes a real completion call. Every chat is written to the audit trail with
+actor type `llm` when a model answered, and `system` when the deterministic
+local analysis answered. Fleet and endpoint briefs include the server's
+current totals, rings, patches, CVEs and hardening checks; the browser does not
+upload the fleet.
+
+If no model is saved or the endpoint is unreachable, the answer is clearly
+labelled local analysis and the failure is shown under the message. Patch,
+VAPT, report and deployment actions never depend on the model.
 
 The mode is remembered in this browser only. The admin token is stored in
 `localStorage` and sent as a bearer token; it is never written into a URL.
@@ -84,6 +109,10 @@ it is not on `PATH`) and needs no database. If no bundle is available, the
 server still starts and `/` explains the one command that builds it; the API and
 agents keep working.
 
+The build also produces a small `openpatch-check` helper for automated
+screenshot checks in this repository. It is not a desktop client and is not
+shipped to operators; it only starts the server and forwards `--screenshot`.
+
 ## Exports
 
 The server generates CSV reports for endpoints, patches, vulnerabilities,
@@ -93,9 +122,8 @@ copy of the current view with the dark chrome removed; use the browser's
 
 ## Limits
 
-- The AI view is a local rule-based preview. The model call itself runs in the
-  server worker through the configured Ollama/OpenAI-compatible endpoint; this
-  page never holds a provider key.
+- The AI view calls the model from the server. Without a saved model it returns
+  a deterministic local analysis; it is not a substitute for change approval.
 - Keyboard navigation covers the main controls, but full screen-reader and
   keyboard-only traversal has not been verified end to end.
 - Very large fleets render the first page returned by the API; the server caps

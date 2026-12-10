@@ -290,6 +290,53 @@ export interface SessionInfo {
   current: boolean;
 }
 
+export interface AISettings {
+  enabled: boolean;
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  source: "database" | "environment" | "disabled" | string;
+  updated_by?: string;
+  updated_at?: string | null;
+}
+
+export interface AIChatResponse {
+  answer: string;
+  model: string;
+  source: "model" | "local" | string;
+  configured: boolean;
+  mode: string;
+  latency_ms: number;
+  context_note?: string;
+}
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  source: string;
+  ldap_dn: string;
+  ldap_groups?: unknown;
+  disabled: boolean;
+  password_set: boolean;
+  last_login_at?: string | null;
+  created_at: string;
+}
+
+export interface RoleRecord {
+  name: string;
+  description: string;
+  permissions: string[];
+  user_count: number;
+}
+
+export interface TrendPoint {
+  date: string;
+  vulnerabilities: number;
+  patches: number;
+}
+
 export interface FleetSnapshot {
   totals: DistributionTotals;
   nodes: Node[];
@@ -305,6 +352,7 @@ export interface FleetSnapshot {
   directory: DirectoryIntegration | null;
   pki: PkiStatus | null;
   sessions: SessionInfo[];
+  trend?: TrendPoint[];
 }
 
 export type Mode = "sample" | "live";

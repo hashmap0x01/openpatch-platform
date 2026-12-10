@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openpatch/server/internal/ai"
 	"github.com/openpatch/server/internal/model"
 	"github.com/openpatch/server/internal/store"
 )
@@ -590,6 +591,8 @@ func (a *API) putDirectory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"integration": item})
 }
 
+// testOllama is kept for older clients. It now honours the saved AI settings
+// (including a sealed API key) and falls back to the environment configuration.
 func (a *API) testOllama(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Prompt string `json:"prompt"`
@@ -598,20 +601,29 @@ func (a *API) testOllama(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if a.cfg.OllamaEndpoint == "" {
-		writeError(w, http.StatusConflict, "ollama_disabled", "set OPENPATCH_OLLAMA_URL to enable AI analysis")
+	resolved, err := a.resolveAI(r.Context())
+	if err != nil {
+		writeError(w, http.StatusConflict, "ai_settings_unreadable", err.Error())
+		return
+	}
+	client := ai.New(resolved.settings)
+	if !client.Configured() {
+		writeError(w, http.StatusConflict, "ai_not_configured", "save a base URL and model in the AI copilot settings")
 		return
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
 		req.Prompt = "Summarise the OpenPatch fleet risk in one sentence."
 	}
-	body, err := ollamaCompletion(r.Context(), a.cfg, req.Prompt)
+	body, err := client.Complete(r.Context(), []ai.Message{
+		{Role: "system", Content: "You are a concise security operations analyst. Do not invent facts."},
+		{Role: "user", Content: req.Prompt},
+	}, 400)
 	if err != nil {
-		a.log.Warn("ollama request failed", "error", err)
-		writeError(w, http.StatusBadGateway, "ollama_error", err.Error())
+		a.log.Warn("AI request failed", "error", err)
+		writeError(w, http.StatusBadGateway, "ai_unreachable", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"response": body, "model": a.cfg.OllamaModel})
+	writeJSON(w, http.StatusOK, map[string]any{"response": body, "model": client.Model(), "source": resolved.source})
 }
 
 func (a *API) dashboardTotals(w http.ResponseWriter, r *http.Request) {

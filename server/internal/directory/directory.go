@@ -586,6 +586,11 @@ func computerFromEntry(entry *ldap.Entry, mappings []model.DirectoryMapping) Com
 	if hostname == "" {
 		hostname = strings.TrimSpace(entry.GetAttributeValue("name"))
 	}
+	if hostname == "" {
+		// OpenLDAP and several other directories expose the object name as cn
+		// rather than the AD-only name/sAMAccountName attributes.
+		hostname = strings.TrimSpace(entry.GetAttributeValue("cn"))
+	}
 	if hostname == "" && fqdn != "" {
 		hostname = strings.Split(fqdn, ".")[0]
 	}

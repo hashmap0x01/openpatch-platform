@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import type { ViewId } from "@/lib/types";
 import { useFleet } from "@/lib/fleet";
+import { login } from "@/lib/api";
 import { useShell } from "@/lib/shell";
 import { fmtDateTime, relTime } from "@/lib/format";
 import { Badge, Modal } from "@/components/ui";
@@ -479,6 +480,9 @@ function ConnectModal({
       : "http://localhost:3000");
   const [base, setBase] = useState(defaultBase);
   const [token, setToken] = useState("");
+  const [mode, setMode] = useState<"token" | "password">("token");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [healthy, setHealthy] = useState<boolean | null>(null);
@@ -515,8 +519,10 @@ function ConnectModal({
     setBusy(true);
     setError("");
     try {
-      await fleet.connect(base, token);
+      const sessionToken = mode === "password" ? (await login(base, email, password)).token : token;
+      await fleet.connect(base, sessionToken);
       setToken("");
+      setPassword("");
       onConnected();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -524,6 +530,7 @@ function ConnectModal({
       setBusy(false);
     }
   };
+  const canConnect = mode === "password" ? Boolean(email.trim() && password) : Boolean(token.trim());
 
   return (
     <Modal
@@ -536,7 +543,7 @@ function ConnectModal({
           <button className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn-primary" onClick={connect} disabled={busy || !token.trim()}>
+          <button className="btn-primary" onClick={connect} disabled={busy || !canConnect}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
             Connect
           </button>
@@ -567,24 +574,73 @@ function ConnectModal({
             <div className="mt-1.5 text-[10.5px] text-danger">No healthy API at that address.</div>
           )}
         </div>
-        <div>
-          <label className="label" htmlFor="connect-token">
+        <div className="flex gap-1 rounded-lg border border-line bg-raised/40 p-1">
+          <button
+            className={`flex-1 rounded-md px-2 py-1.5 text-[10.5px] transition ${mode === "token" ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-soft"}`}
+            onClick={() => { setMode("token"); setError(""); }}
+            type="button"
+          >
             Admin token
-          </label>
-          <input
-            id="connect-token"
-            className="input mt-1 font-mono text-[11.5px]"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            placeholder="OPENPATCH_ADMIN_TOKEN from the server .env"
-            type="password"
-            autoComplete="off"
-          />
-          <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
-            The token is chosen by whoever runs the server, not issued by this page. It is kept in this
-            browser only and sent as a bearer token.
-          </p>
+          </button>
+          <button
+            className={`flex-1 rounded-md px-2 py-1.5 text-[10.5px] transition ${mode === "password" ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-soft"}`}
+            onClick={() => { setMode("password"); setError(""); }}
+            type="button"
+          >
+            Email and password
+          </button>
         </div>
+        {mode === "token" ? (
+          <div>
+            <label className="label" htmlFor="connect-token">
+              Admin token
+            </label>
+            <input
+              id="connect-token"
+              className="input mt-1 font-mono text-[11.5px]"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              placeholder="OPENPATCH_ADMIN_TOKEN from the server .env"
+              type="password"
+              autoComplete="off"
+            />
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+              The token is chosen by whoever runs the server, not issued by this page. It is kept in this
+              browser only and sent as a bearer token.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div>
+              <label className="label" htmlFor="connect-email">Email</label>
+              <input
+                id="connect-email"
+                className="input mt-1"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="operator@example.internal"
+                type="email"
+                autoComplete="username"
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="connect-password">Password</label>
+              <input
+                id="connect-password"
+                className="input mt-1"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Your OpenPatch password"
+                type="password"
+                autoComplete="current-password"
+              />
+            </div>
+            <p className="text-[10.5px] leading-relaxed text-muted">
+              Sign in with a local account, or an AD/LDAP account when directory sign-in is enabled. The
+              session token stays in this browser and expires automatically.
+            </p>
+          </div>
+        )}
         {error && (
           <div className="rounded-lg border border-danger/30 bg-danger/[0.06] px-3 py-2 text-[11px] leading-relaxed text-danger">
             {error}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,22 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_fields", "email and password are required")
 		return
 	}
+	key := loginKey(clientIP(r), req.Email)
+	if wait, limited := a.loginLimiter.blocked(key); limited {
+		seconds := int(wait.Seconds()) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeError(w, http.StatusTooManyRequests, "login_rate_limited",
+			"too many failed sign-in attempts; try again in "+strconv.Itoa(seconds)+" seconds")
+		return
+	}
+	succeeded := false
+	defer func() {
+		if succeeded {
+			a.loginLimiter.reset(key)
+		} else {
+			a.loginLimiter.fail(key)
+		}
+	}()
 
 	user, err := a.store.AuthenticateLocal(r.Context(), req.Email, req.Password)
 	via := "local"
@@ -72,6 +89,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = a.store.RecordAudit(r.Context(), user.Email, "user", "auth.login", "user", user.ID,
 		clientIP(r), map[string]any{"via": via, "role": user.Role})
+	succeeded = true
 
 	writeJSON(w, http.StatusOK, model.LoginResult{
 		Token:     token,

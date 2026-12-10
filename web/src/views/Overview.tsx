@@ -83,6 +83,15 @@ export function Overview() {
   const cacheCap = 536_870_912_000;
   const cachePct = Math.min(100, (totals.cache_bytes / cacheCap) * 100);
 
+  const liveTrend = fleet.snapshot.trend ?? [];
+  const hasTrend = fleet.isLive && liveTrend.length >= 2 && liveTrend.some((point) => point.vulnerabilities > 0 || point.patches > 0);
+  const vulnerabilitySeries = hasTrend
+    ? liveTrend.map((point) => point.vulnerabilities)
+    : trend(Math.max(8, stats.critical * 3 + 6), 30, 0.3);
+  const patchSeries = hasTrend
+    ? liveTrend.map((point) => point.patches)
+    : trend(Math.max(13, nodes.reduce((s, n) => s + n.pending_patches_count, 0) * 0.35), 30, 0.12);
+
   if (!fleet.isLive && fleet.sampleHidden) {
     return (
       <>
@@ -170,7 +179,7 @@ export function Overview() {
       <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Card
           title="Exposure over the last 30 days"
-          subtitle="Open vulnerabilities and missing patches · illustrative 30-day shape"
+          subtitle={hasTrend ? "Open findings and missing patches, derived from detection and install timestamps" : "Open vulnerabilities and missing patches · illustrative 30-day shape"}
           className="xl:col-span-8"
           action={
             <div className="flex items-center gap-3 text-[10px] text-muted">
@@ -183,10 +192,7 @@ export function Overview() {
             </div>
           }
         >
-          <ExposureChart
-            vulnerabilities={trend(Math.max(8, stats.critical * 3 + 6), 30, 0.3)}
-            patches={trend(Math.max(13, nodes.reduce((s, n) => s + n.pending_patches_count, 0) * 0.35), 30, 0.12)}
-          />
+          <ExposureChart vulnerabilities={vulnerabilitySeries} patches={patchSeries} />
         </Card>
 
         <Card title="Severity mix" subtitle="Findings on managed endpoints, with feed fallback" className="xl:col-span-4">

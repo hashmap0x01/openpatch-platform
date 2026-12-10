@@ -47,6 +47,8 @@ type Config struct {
 	BootstrapEmail    string
 	BootstrapPassword string
 	SessionTTL        time.Duration
+	LoginMaxAttempts  int
+	LoginWindow       time.Duration
 
 	FeedSync         bool
 	FeedSyncInterval time.Duration
@@ -95,6 +97,8 @@ func Load() Config {
 		BootstrapEmail:    strings.ToLower(env("OPENPATCH_BOOTSTRAP_EMAIL", "")),
 		BootstrapPassword: env("OPENPATCH_BOOTSTRAP_PASSWORD", ""),
 		SessionTTL:        envDuration("OPENPATCH_SESSION_TTL", 12*time.Hour),
+		LoginMaxAttempts:  envInt("OPENPATCH_LOGIN_MAX_ATTEMPTS", 8),
+		LoginWindow:       envDuration("OPENPATCH_LOGIN_WINDOW", 10*time.Minute),
 
 		FeedSync:         envBool("OPENPATCH_FEED_SYNC", true),
 		FeedSyncInterval: envDuration("OPENPATCH_FEED_SYNC_INTERVAL", 6*time.Hour),
