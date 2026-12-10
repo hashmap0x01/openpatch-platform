@@ -123,7 +123,13 @@ func screenshotHandler(dir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes", jsonResponse(`{"nodes":[]}`))
 	mux.HandleFunc("GET /api/v1/vulnerabilities", jsonResponse(`{"vulnerabilities":[]}`))
 	mux.HandleFunc("GET /api/v1/patch-cache", jsonResponse(`{"patch_cache":[]}`))
-	mux.HandleFunc("GET /api/v1/rings", jsonResponse(`{"rings":[]}`))
+	// A real first start seeds these three rings; they are structure, not
+	// invented fleet rows, so the empty screenshot matches that state.
+	mux.HandleFunc("GET /api/v1/rings", jsonResponse(`{"rings":[
+		{"id":"canary","name":"Canary","priority_order":1,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 2","max_failure_percent_threshold":2,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"complete","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false},
+		{"id":"pilot","name":"Pilot","priority_order":2,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 4","max_failure_percent_threshold":5,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"in_progress","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false},
+		{"id":"production","name":"Production","priority_order":3,"auto_approve_severity":"high","maintenance_window_cron":"0 2 * * 6","max_failure_percent_threshold":8,"reboot_policy":"auto_if_required","node_count":0,"state":"scheduled","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false}
+	]}`))
 	mux.HandleFunc("GET /api/v1/tokens", jsonResponse(`{"tokens":[]}`))
 	mux.HandleFunc("GET /api/v1/audit-logs", jsonResponse(`{"audit_logs":[]}`))
 	mux.HandleFunc("GET /api/v1/certificates", jsonResponse(`{"certificates":[]}`))
