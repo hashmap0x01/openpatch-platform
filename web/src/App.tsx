@@ -6,6 +6,7 @@ import { ShellContext, type ShellApi } from "@/lib/shell";
 import type { ViewId } from "@/lib/types";
 import { Layout } from "@/components/Layout";
 import { Overview } from "@/views/Overview";
+import { Guide } from "@/views/Guide";
 import { Endpoints } from "@/views/Endpoints";
 import { Vulnerabilities } from "@/views/Vulnerabilities";
 import { Rings } from "@/views/Rings";
@@ -23,6 +24,7 @@ const queryClient = new QueryClient({
 
 const VIEWS: ViewId[] = [
   "overview",
+  "guide",
   "endpoints",
   "vulnerabilities",
   "rings",
@@ -98,6 +100,7 @@ export default function App() {
           <ShellContext.Provider value={shell}>
             <Layout>
               {view === "overview" && <Overview />}
+              {view === "guide" && <Guide />}
               {view === "endpoints" && <Endpoints />}
               {view === "vulnerabilities" && <Vulnerabilities />}
               {view === "rings" && <Rings />}

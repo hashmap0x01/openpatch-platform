@@ -13,6 +13,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// Embed the IANA database so a ring timezone such as Asia/Kolkata resolves
+	// even on a minimal container image.
+	_ "time/tzdata"
 
 	"github.com/openpatch/server/internal/config"
 	"github.com/openpatch/server/internal/httpapi"

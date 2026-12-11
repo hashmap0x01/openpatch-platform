@@ -112,7 +112,13 @@ func (a *API) createDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	ring := strings.TrimSpace(req.Ring)
 	if ring == "" {
-		ring = "production"
+		// A remote push is an enrollment, so it follows the same rule as a
+		// manual install: begin at the first rollout stage, not in the widest
+		// ring.
+		ring = a.store.DefaultRingID(r.Context())
+	}
+	if ring == "" {
+		ring = "canary"
 	}
 	serverURL := a.publicBaseURL(r)
 	note := fmt.Sprintf("Remote agent deployment · %s · %d host(s) · ring %s", method.Label(), len(targets), ring)

@@ -48,7 +48,7 @@ func (a *API) submitInventory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	apps, checks, err := a.store.SaveInventory(r.Context(), secret, req)
+	apps, checks, updates, err := a.store.SaveInventory(r.Context(), secret, req)
 	if err != nil {
 		if errors.Is(err, store.ErrUnauthorized) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
@@ -59,7 +59,7 @@ func (a *API) submitInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"accepted": true, "apps": apps, "checks": checks,
+		"accepted": true, "apps": apps, "checks": checks, "updates": updates,
 		"next_inventory_seconds": 3600,
 	})
 }
@@ -356,8 +356,10 @@ func (a *API) issueRotatedCertificate(r *http.Request, nodeID, hostname string) 
 
 func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Action string `json:"action"`
-		NodeID string `json:"node_id"`
+		Action  string `json:"action"`
+		NodeID  string `json:"node_id"`
+		PatchID string `json:"patch_id"`
+		RunNow  bool   `json:"run_now"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -374,7 +376,8 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := a.actor(r)
-	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, action, actor, clientIP(r))
+	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, action,
+		strings.TrimSpace(req.PatchID), req.RunNow, actor, clientIP(r))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "node not found")
@@ -394,13 +397,189 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, outcome)
 }
 
+// pipelineTest creates and dispatches a harmless self-test artifact through the
+// real cache, task and agent path. Nothing on the endpoint's system is changed:
+// the artifact writes one marker file and can remove it again on rollback.
+func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
+	nodeID := r.PathValue("id")
+	node, err := a.store.GetNode(r.Context(), nodeID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "node not found")
+			return
+		}
+		a.log.Error("pipeline test node", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not read the node")
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if r.ContentLength > 0 {
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+			return
+		}
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		action = "install"
+	}
+	actor, _ := a.actor(r)
+	ip := clientIP(r)
+
+	if action == "rollback" {
+		patchID, err := a.store.LatestInstalledPipelineTest(r.Context(), nodeID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusConflict, "nothing_to_roll_back",
+					"no installed pipeline self-test was found on this endpoint; run the install test first")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "database_error", "could not find the self-test patch")
+			return
+		}
+		outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, store.ActionRollback,
+			patchID, true, actor, ip)
+		if err != nil {
+			a.log.Error("pipeline rollback", "error", err)
+			writeError(w, http.StatusInternalServerError, "database_error", "could not queue the rollback")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"action": "rollback", "patch_id": patchID, "outcome": outcome,
+			"message": "Rollback task queued. The agent downloads the same verified artifact and removes its marker.",
+		})
+		return
+	}
+	if action != "install" {
+		writeError(w, http.StatusBadRequest, "invalid_action", "action must be install or rollback")
+		return
+	}
+
+	osType := strings.ToLower(strings.TrimSpace(node.OSType))
+	version := time.Now().UTC().Format("20060102T150405Z")
+	ext, script := pipelineTestScript(osType, node.ID, version)
+	if script == "" {
+		writeError(w, http.StatusBadRequest, "unsupported_os",
+			"the pipeline self-test supports Windows, Linux and macOS endpoints")
+		return
+	}
+	objectKey := fmt.Sprintf("%s/%s/%s-%s%s", osType, store.PipelineTestPackage, version, node.ID, ext)
+	storedKey, size, err := a.cache.Save(objectKey, strings.NewReader(script), 64<<10)
+	if err != nil {
+		a.log.Error("pipeline test cache", "error", err)
+		writeError(w, http.StatusInternalServerError, "cache_error", "could not store the self-test artifact")
+		return
+	}
+	checksum := ""
+	if path, pathErr := a.cache.Path(storedKey); pathErr == nil {
+		checksum, _ = cacheChecksum(path)
+	}
+	now := time.Now().UTC()
+	cacheID, err := a.store.UpsertCachedPatch(r.Context(), model.PatchCache{
+		OSType: osType, PackageName: store.PipelineTestPackage, Version: version,
+		AdvisoryOrKBID: store.PipelineTestAdvisory, MinioObjectKey: storedKey,
+		SHA256Hash: checksum, FileSizeBytes: size, DownloadStatus: "cached",
+		LastAccessedAt: &now, CachedAt: &now, CreatedAt: now,
+	})
+	if err != nil {
+		a.log.Error("pipeline test cache record", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not record the self-test artifact")
+		return
+	}
+	patchID, err := a.store.CreatePipelineTestPatch(r.Context(), nodeID, version, cacheID, checksum, size)
+	if err != nil {
+		a.log.Error("pipeline test patch", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not create the self-test patch")
+		return
+	}
+	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, store.ActionPush,
+		patchID, true, actor, ip)
+	if err != nil {
+		a.log.Error("pipeline test push", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not dispatch the self-test patch")
+		return
+	}
+	if outcome.Blocked {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":   map[string]any{"code": "rollout_blocked", "message": outcome.Reason},
+			"outcome": outcome,
+		})
+		return
+	}
+	_ = a.store.RecordAudit(r.Context(), actor, "user", "patches.pipeline_test", "node", nodeID, ip,
+		map[string]any{"patch_id": patchID, "version": version, "checksum": checksum})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"action": "install", "patch_id": patchID, "cache_id": cacheID,
+		"package_name": store.PipelineTestPackage, "version": version,
+		"advisory_id": store.PipelineTestAdvisory, "sha256": checksum,
+		"file_size_bytes": size, "outcome": outcome,
+		"message": "Self-test patch approved and dispatched immediately. The agent downloads the checksum-verified artifact, runs it and reports the real exit code.",
+	})
+}
+
+// pipelineTestScript builds a platform-appropriate, side-effect-free artifact.
+// It writes a single marker under the agent data directory (or the user's temp
+// directory) and removes it when invoked with the rollback argument.
+func pipelineTestScript(osType, nodeID, version string) (string, string) {
+	replace := func(body string) string {
+		return strings.NewReplacer("__NODE__", nodeID, "__VERSION__", version).Replace(body)
+	}
+	switch osType {
+	case "windows":
+		return ".ps1", replace(`param([string]$Mode = "install")
+$ErrorActionPreference = "Stop"
+$target = Join-Path $env:TEMP "openpatch-pipeline-__NODE__.marker"
+if ($Mode -eq "rollback") {
+  Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+  Write-Output "OpenPatch pipeline self-test rollback complete on $env:COMPUTERNAME"
+  exit 0
+}
+@(
+  "OpenPatch patch pipeline self-test",
+  "node=__NODE__",
+  "version=__VERSION__",
+  "host=$env:COMPUTERNAME",
+  "installed_at=$((Get-Date).ToUniversalTime().ToString('o'))"
+) | Set-Content -LiteralPath $target -Encoding UTF8
+Write-Output "OpenPatch pipeline self-test installed on $env:COMPUTERNAME"
+Write-Output "marker=$target"
+`)
+	case "linux", "macos":
+		return ".sh", replace(`#!/bin/sh
+# OpenPatch patch-pipeline self-test. It only writes and removes one marker file.
+set -eu
+mode="${1:-install}"
+state_dir="${OPENPATCH_DATA_DIR:-${TMPDIR:-/tmp}}"
+target="$state_dir/openpatch-pipeline-__NODE__.marker"
+if [ "$mode" = "rollback" ]; then
+  rm -f "$target"
+  echo "OpenPatch pipeline self-test rollback complete on $(hostname) at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  exit 0
+fi
+{
+  echo "OpenPatch patch pipeline self-test"
+  echo "node=__NODE__"
+  echo "version=__VERSION__"
+  echo "host=$(hostname)"
+  echo "installed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+} > "$target"
+echo "OpenPatch pipeline self-test installed on $(hostname) at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+echo "marker=$target"
+`)
+	default:
+		return "", ""
+	}
+}
+
 func (a *API) uploadPatchCache(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(maxCacheObjectBytes); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_upload", err.Error())
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	file, _, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "missing_file", "multipart field 'file' is required")
 		return
@@ -416,7 +595,9 @@ func (a *API) uploadPatchCache(w http.ResponseWriter, r *http.Request) {
 	}
 	advisory := value("advisory_or_kb_id")
 	expected := strings.ToLower(strings.TrimSpace(value("sha256")))
-	objectKey := fmt.Sprintf("%s/%s/%s-%s-%s", osType, packageName, version, advisory, fmt.Sprintf("%d", time.Now().UnixNano()))
+	extension := cacheArtifactExtension(header.Filename)
+	objectKey := fmt.Sprintf("%s/%s/%s-%s-%s%s", osType, packageName, version, advisory,
+		fmt.Sprintf("%d", time.Now().UnixNano()), extension)
 	objectKey = strings.NewReplacer(" ", "_", "/", "_", "\\", "_", "..", "").Replace(strings.ToLower(objectKey))
 	storedKey, size, err := a.cache.Save(objectKey, file, maxCacheObjectBytes)
 	if err != nil {
@@ -459,6 +640,18 @@ func (a *API) uploadPatchCache(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"cache": item, "id": id, "patches_attached": attached,
 	})
+}
+
+// cacheArtifactExtension keeps the installer type visible to the agent. The
+// cache stores an opaque object key, but the agent chooses wusa, msiexec, dpkg,
+// rpm, pacman, installer or /bin/sh from the downloaded file's extension.
+func cacheArtifactExtension(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".msu", ".cab", ".msi", ".msp", ".exe", ".ps1", ".bat", ".cmd",
+		".deb", ".rpm", ".apk", ".pkg", ".mpkg", ".dmg", ".sh", ".zst", ".tar":
+		return strings.ToLower(filepath.Ext(name))
+	}
+	return ""
 }
 
 func cacheChecksum(path string) (string, error) {
@@ -704,35 +897,158 @@ func (a *API) generateKey(w http.ResponseWriter, r *http.Request) {
 
 func shellInstaller(serverURL string) string {
 	return fmt.Sprintf(`#!/usr/bin/env bash
-# OpenPatch outbound-only agent installer. Generated by %s.
+# OpenPatch outbound-only agent installer. Generated by %[1]s.
+#
+# The agent is a system service because applying operating-system and
+# application patches needs administrator rights. On Linux and macOS that
+# means root; on Windows it is installed as LocalSystem. It never opens an
+# inbound port and only makes outbound connections to the server.
+#
+# Recommended one-line install:
+#
+#   curl -fsSL %[1]s/api/v1/agents/install.sh | \
+#     sudo OPENPATCH_TOKEN=<enrollment-token> OPENPATCH_RING=canary bash
+#
+# If the script is started without sudo it re-runs itself once under sudo, so
+# the operator sees a single command. No token is ever written to a world-
+# readable location.
 set -euo pipefail
 umask 022
-SERVER_URL=%q
+
+SERVER_URL=%[1]q
 TOKEN="${OPENPATCH_TOKEN:-${1:-}}"
 RING="${OPENPATCH_RING:-${2:-}}"
+INSTALL_ROOT="${OPENPATCH_INSTALL_ROOT:-}"
+SKIP_SERVICE="${OPENPATCH_SKIP_SERVICE:-0}"
+CHECK_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      cat <<'USAGE'
+OpenPatch agent installer
+
+The installer runs as root and starts a system service, because a patch agent
+must be able to install OS and application updates.
+
+  curl -fsSL <server>/api/v1/agents/install.sh | \
+    sudo OPENPATCH_TOKEN=<enrollment-token> OPENPATCH_RING=canary bash
+
+Options:
+  --check                 report OS, architecture, curl, systemd and root
+  OPENPATCH_INSTALL_ROOT  test install into a temporary root (no service)
+  OPENPATCH_SKIP_SERVICE  write the unit but do not start systemd/launchd
+  OPENPATCH_TOKEN         one-use enrollment token (required)
+  OPENPATCH_RING          initial patch ring (optional)
+USAGE
+      exit 0
+      ;;
+    --check) CHECK_ONLY=1 ;;
+  esac
+done
+
+case "$(uname -s)" in
+  Linux)
+    OS=linux
+    ARCH="$(uname -m)"
+    case "$ARCH" in
+      aarch64|arm64) ARCH=arm64 ;;
+      x86_64|amd64) ARCH=amd64 ;;
+      *) echo "Unsupported Linux architecture: $ARCH" >&2; exit 1 ;;
+    esac
+    ;;
+  Darwin)
+    OS=darwin
+    ARCH="$(uname -m)"
+    case "$ARCH" in
+      arm64) ARCH=arm64 ;;
+      x86_64) ARCH=amd64 ;;
+      *) echo "Unsupported macOS architecture: $ARCH" >&2; exit 1 ;;
+    esac
+    ;;
+  *) echo "Unsupported operating system: $(uname -s). Use install.ps1 on Windows." >&2; exit 1 ;;
+esac
+
+if ! command -v curl >/dev/null 2>&1; then
+  echo "curl is required to download the OpenPatch agent. Install it and retry." >&2
+  exit 1
+fi
+if [[ "$CHECK_ONLY" != "1" && "$OS" == "linux" && -z "$INSTALL_ROOT" && "$SKIP_SERVICE" != "1" ]] && ! command -v systemctl >/dev/null 2>&1; then
+  echo "systemctl is required to install the root OpenPatch service on this host." >&2
+  exit 1
+fi
+
+if [[ "$CHECK_ONLY" == "1" ]]; then
+  echo "OpenPatch agent installer check"
+  echo "  os:             $OS ($ARCH)"
+  echo "  server:         $SERVER_URL"
+  echo "  current user:   $(id -un 2>/dev/null || whoami) (uid $(id -u))"
+  echo "  root:           $([[ "$(id -u)" -eq 0 ]] && echo yes || echo no)"
+  echo "  curl:           $(command -v curl || echo missing)"
+  if [[ "$OS" == "linux" ]]; then
+    echo "  systemctl:      $(command -v systemctl || echo missing)"
+    echo "  systemd active: $([[ -d /run/systemd/system ]] && echo yes || echo no)"
+  fi
+  echo "  install root:   ${INSTALL_ROOT:-/}"
+  echo "  service action: $([[ "$SKIP_SERVICE" == "1" || -n "$INSTALL_ROOT" ]] && echo skipped || echo install)"
+  exit 0
+fi
+
 if [[ -z "$TOKEN" ]]; then
   echo "usage: OPENPATCH_TOKEN=<enrollment-token> [OPENPATCH_RING=<ring>] bash install.sh" >&2
+  echo "   or: curl -fsSL $SERVER_URL/api/v1/agents/install.sh | sudo OPENPATCH_TOKEN=... bash" >&2
+  echo "The installer runs as root and starts a system service." >&2
   exit 2
 fi
-case "$(uname -s)" in
-  Linux) OS=linux; ARCH="$(uname -m)"; case "$ARCH" in aarch64|arm64) ARCH=arm64;; *) ARCH=amd64;; esac ;;
-  Darwin) OS=darwin; ARCH=arm64 ;;
-  *) echo "Unsupported operating system" >&2; exit 1 ;;
-esac
+
+# A test install into a temporary root (OPENPATCH_INSTALL_ROOT) is the only
+# non-root mode. A real install always needs root for /usr/local/bin,
+# /etc/openpatch and the system service.
+if [[ -z "$INSTALL_ROOT" && "$(id -u)" -ne 0 ]]; then
+  if [[ "${OPENPATCH_ELEVATED:-0}" == "1" ]]; then
+    echo "OpenPatch needs root rights; sudo did not grant them." >&2
+    exit 3
+  fi
+  if ! command -v sudo >/dev/null 2>&1; then
+    echo "OpenPatch needs root rights. Re-run this command with sudo or as root." >&2
+    exit 3
+  fi
+  echo "OpenPatch installs a root system service; asking sudo for privileges."
+  SELF="$(mktemp "${TMPDIR:-/tmp}/openpatch-install.XXXXXX.sh")"
+  trap 'rm -f "$SELF"' EXIT
+  curl -fsSL "$SERVER_URL/api/v1/agents/install.sh" -o "$SELF"
+  chmod 0700 "$SELF"
+  exec sudo env \
+    OPENPATCH_ELEVATED=1 \
+    OPENPATCH_TOKEN="$TOKEN" \
+    OPENPATCH_RING="$RING" \
+    OPENPATCH_SERVER_URL="$SERVER_URL" \
+    OPENPATCH_CONFIG_DIR="${OPENPATCH_CONFIG_DIR:-}" \
+    OPENPATCH_DATA_DIR="${OPENPATCH_DATA_DIR:-}" \
+    OPENPATCH_SKIP_SERVICE="$SKIP_SERVICE" \
+    OPENPATCH_INSECURE="${OPENPATCH_INSECURE:-0}" \
+    bash "$SELF" "$@"
+fi
+
 BASE="$SERVER_URL/api/v1/agents"
 BIN="openpatch-agent-${OS}-${ARCH}"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-umask 077
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
 json_escape() { printf '%%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 HOST_VALUE="$(hostname -f 2>/dev/null || hostname)"
-echo "Downloading $BASE/$BIN"
+
+echo "Checking $BASE/$BIN"
 if ! curl -fsSL "$BASE/$BIN" -o "$TMP/openpatch-agent"; then
   echo "Could not download the agent binary from $BASE/$BIN." >&2
   echo "Build it on the server with 'make build' or 'docker compose build', then retry." >&2
   exit 1
 fi
 chmod 0755 "$TMP/openpatch-agent"
+if ! "$TMP/openpatch-agent" version >/dev/null 2>&1; then
+  echo "The downloaded agent binary did not run on this host ($OS/$ARCH)." >&2
+  exit 1
+fi
+
 REGISTER="$TMP/register.json"
 BODY="$(printf '{"token":"%%s","hostname":"%%s","os_type":"%%s","ring_id":"%%s"}' \
   "$(json_escape "$TOKEN")" "$(json_escape "$HOST_VALUE")" "$OS" "$(json_escape "$RING")")"
@@ -750,11 +1066,15 @@ if [[ -z "$SECRET" || -z "$NODE_ID" ]]; then
   cat "$REGISTER" >&2
   exit 1
 fi
-INSTALL_ROOT="${OPENPATCH_INSTALL_ROOT:-}"
-BIN_DIR="${INSTALL_ROOT}/usr/local/bin"
-CONFIG_DIR="${OPENPATCH_CONFIG_DIR:-${INSTALL_ROOT}/etc/openpatch}"
-DATA_DIR="${OPENPATCH_DATA_DIR:-${INSTALL_ROOT}/var/lib/openpatch}"
-mkdir -p "$BIN_DIR" "$CONFIG_DIR" "$DATA_DIR"
+
+PREFIX="${INSTALL_ROOT%%/}"
+BIN_DIR="${PREFIX}/usr/local/bin"
+CONFIG_DIR="${OPENPATCH_CONFIG_DIR:-${PREFIX}/etc/openpatch}"
+DATA_DIR="${OPENPATCH_DATA_DIR:-${PREFIX}/var/lib/openpatch}"
+UNIT_DIR="${PREFIX}/etc/systemd/system"
+install -d -m 0755 "$BIN_DIR"
+install -d -m 0750 "$CONFIG_DIR"
+install -d -m 0750 "$DATA_DIR"
 cat > "$CONFIG_DIR/agent.env" <<EOF
 OPENPATCH_SERVER_URL=$SERVER_URL
 OPENPATCH_NODE_ID=$NODE_ID
@@ -763,15 +1083,14 @@ OPENPATCH_DATA_DIR=$DATA_DIR
 EOF
 chmod 0600 "$CONFIG_DIR/agent.env"
 install -m 0755 "$TMP/openpatch-agent" "$BIN_DIR/openpatch-agent"
-if [[ "${OPENPATCH_SKIP_SERVICE:-0}" == "1" ]]; then
-  echo "OpenPatch agent enrolled as $NODE_ID"
-  echo "Service installation skipped. Run it with:"
-  echo "  OPENPATCH_CONFIG_FILE=$CONFIG_DIR/agent.env sudo -E $BIN_DIR/openpatch-agent"
-  exit 0
+if command -v chown >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+  chown root:root "$BIN_DIR/openpatch-agent" "$CONFIG_DIR/agent.env" 2>/dev/null || true
 fi
-if [[ "$(uname -s)" == "Darwin" ]]; then
-  PLIST="${INSTALL_ROOT}/Library/LaunchDaemons/com.openpatch.agent.plist"
-  mkdir -p "$(dirname "$PLIST")"
+
+if [[ "$OS" == "Darwin" ]]; then
+  PLIST_DIR="${PREFIX}/Library/LaunchDaemons"
+  PLIST="$PLIST_DIR/com.openpatch.agent.plist"
+  install -d -m 0755 "$PLIST_DIR"
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -784,42 +1103,106 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 <key>StandardErrorPath</key><string>/var/log/openpatch-agent.log</string>
 </dict></plist>
 EOF
-  launchctl bootstrap system "$PLIST" 2>/dev/null || launchctl load "$PLIST"
-else
-  cat > /etc/systemd/system/openpatch-agent.service <<EOF
+  chmod 0644 "$PLIST"
+  if [[ -n "$INSTALL_ROOT" || "$SKIP_SERVICE" == "1" ]]; then
+    echo "OpenPatch agent enrolled as $NODE_ID"
+    echo "Service definition written to $PLIST (launchctl skipped in test mode)."
+    exit 0
+  fi
+  launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
+  launchctl bootstrap system "$PLIST"
+  echo "OpenPatch agent enrolled as $NODE_ID and running as a root LaunchDaemon."
+  exit 0
+fi
+
+UNIT="$UNIT_DIR/openpatch-agent.service"
+install -d -m 0755 "$UNIT_DIR"
+cat > "$UNIT" <<EOF
 [Unit]
-Description=OpenPatch outbound patch agent
+Description=OpenPatch outbound patch agent (root service)
 After=network-online.target
 Wants=network-online.target
+
 [Service]
 Type=simple
+User=root
+Group=root
 EnvironmentFile=$CONFIG_DIR/agent.env
+Environment=OPENPATCH_CONFIG_FILE=$CONFIG_DIR/agent.env
 ExecStart=$BIN_DIR/openpatch-agent
 Restart=always
 RestartSec=5
+UMask=0022
+# A patch agent must be able to write the package database, /usr, /etc and
+# /boot. ProtectSystem=strict would make those read-only and block apt, dnf,
+# pacman, rpm and dpkg. The agent still has no inbound listener.
 NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=$DATA_DIR
+
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable --now openpatch-agent
+chmod 0644 "$UNIT"
+
+if [[ -n "$INSTALL_ROOT" || "$SKIP_SERVICE" == "1" ]]; then
+  echo "OpenPatch agent enrolled as $NODE_ID"
+  echo "Service definition written to $UNIT"
+  echo "systemctl skipped because this is a test install or OPENPATCH_SKIP_SERVICE=1."
+  echo "To run it manually: OPENPATCH_CONFIG_FILE=$CONFIG_DIR/agent.env $BIN_DIR/openpatch-agent"
+  exit 0
 fi
+
+systemctl daemon-reload
+systemctl enable --now openpatch-agent
+if ! systemctl is-active --quiet openpatch-agent; then
+  echo "OpenPatch agent service did not start. Recent log:" >&2
+  journalctl -u openpatch-agent -n 30 --no-pager >&2 2>/dev/null || true
+  exit 1
+fi
+
+# A previous user-mode install may still be enabled for the sudo caller. Stop
+# it so two agents do not heartbeat the same hostname and race on tasks.
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+  user_uid="$(id -u "$SUDO_USER" 2>/dev/null || true)"
+  if [[ -n "$user_uid" && -d "/run/user/$user_uid" ]]; then
+    sudo -u "$SUDO_USER" env \
+      XDG_RUNTIME_DIR="/run/user/$user_uid" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_uid/bus" \
+      systemctl --user disable --now openpatch-agent.service >/dev/null 2>&1 || true
+    echo "Stopped a previous user-mode OpenPatch agent for $SUDO_USER."
+  fi
+fi
+
 echo "OpenPatch agent enrolled as $NODE_ID"
-`, serverURL, serverURL)
+echo "Service: openpatch-agent (systemd, User=root, enabled at boot)"
+echo "Verify with: systemctl status openpatch-agent --no-pager"
+`, serverURL)
 }
 
 func powershellInstaller(serverURL string) string {
-	return fmt.Sprintf(`# OpenPatch outbound-only Windows agent installer. Generated by %s.
+	return fmt.Sprintf(`# OpenPatch outbound-only Windows agent installer. Generated by %[1]s.
+#
+# The agent is installed as the OpenPatchAgent Windows service running as
+# LocalSystem, because applying Windows and third-party patches needs
+# administrator rights. Run this in an elevated PowerShell window:
+#
+#   $env:OPENPATCH_TOKEN="<enrollment-token>"
+#   $env:OPENPATCH_RING="canary"
+#   iwr %[1]s/api/v1/agents/install.ps1 -UseBasicParsing | iex
+#
 param(
   [Parameter(Mandatory=$true)][string]$Token,
-  [string]$ServerUrl = %q,
+  [string]$ServerUrl = %[1]q,
   [string]$Ring = "",
   [string]$AgentPath = "C:\Program Files\OpenPatch"
 )
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw "OpenPatch installs a LocalSystem service. Re-run this in PowerShell as Administrator (right-click > Run as administrator), or deploy it through GPO/WinRM."
+}
+
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "windows-arm64" } else { "windows-amd64" }
 $binary = "openpatch-agent-$arch.exe"
 $tmp = Join-Path $env:TEMP ("openpatch-" + [guid]::NewGuid())
@@ -829,19 +1212,33 @@ try {
   $hostName = [System.Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName
   $body = @{ token = $Token; hostname = $hostName; os_type = "windows"; ring_id = $Ring } | ConvertTo-Json -Compress
   $result = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/v1/agents/register" -ContentType "application/json" -Body $body
-  [Environment]::SetEnvironmentVariable("OPENPATCH_AGENT_SECRET", $result.agent_secret, "Machine")
-  [Environment]::SetEnvironmentVariable("OPENPATCH_SERVER_URL", $ServerUrl, "Machine")
-  [Environment]::SetEnvironmentVariable("OPENPATCH_NODE_ID", $result.node_id, "Machine")
-  [Environment]::SetEnvironmentVariable("OPENPATCH_DATA_DIR", "$AgentPath\data", "Machine")
+  $configDir = Join-Path $env:ProgramData "OpenPatch"
+  New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+  $configFile = Join-Path $configDir "agent.env"
+  @(
+    "OPENPATCH_SERVER_URL=$ServerUrl",
+    "OPENPATCH_NODE_ID=$($result.node_id)",
+    "OPENPATCH_AGENT_SECRET=$($result.agent_secret)",
+    "OPENPATCH_DATA_DIR=$AgentPath\data"
+  ) | Set-Content -LiteralPath $configFile -Encoding ASCII
+  # The secret is a bearer credential. Only SYSTEM and Administrators may read
+  # it; do not put it in a machine-wide environment variable.
+  icacls $configFile /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
+  [Environment]::SetEnvironmentVariable("OPENPATCH_CONFIG_FILE", $configFile, "Machine")
   Copy-Item (Join-Path $tmp "openpatch-agent.exe") (Join-Path $AgentPath "openpatch-agent.exe") -Force
   $svc = Get-Service -Name "OpenPatchAgent" -ErrorAction SilentlyContinue
   if ($null -eq $svc) {
     New-Service -Name "OpenPatchAgent" -DisplayName "OpenPatch Agent" -BinaryPathName "$AgentPath\openpatch-agent.exe" -StartupType Automatic | Out-Null
+  } else {
+    sc.exe config OpenPatchAgent binPath= "$AgentPath\openpatch-agent.exe" start= auto | Out-Null
   }
   Start-Service -Name "OpenPatchAgent"
+  $running = Get-Service -Name "OpenPatchAgent"
+  if ($running.Status -ne "Running") { throw "The OpenPatchAgent service did not start." }
   Write-Host "OpenPatch agent enrolled as $($result.node_id)"
+  Write-Host "Service OpenPatchAgent is running as LocalSystem and starts automatically."
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
-`, serverURL, serverURL)
+`, serverURL)
 }

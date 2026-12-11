@@ -104,6 +104,29 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 // StartBackgroundWorkers launches best-effort feed synchronisation. The
 // server remains healthy even when all upstreams are unreachable.
 func (a *API) StartBackgroundWorkers(ctx context.Context) {
+	go func() {
+		inserted, err := a.store.BackfillSystemUpdates(ctx)
+		if err != nil {
+			a.log.Warn("backfill system updates", "error", err)
+			return
+		}
+		if inserted > 0 {
+			a.log.Info("backfilled system updates from existing inventory", "patches", inserted)
+		}
+	}()
+	// Repair queued tasks left on an old window (for example after the operator
+	// changed the pilot schedule). This runs before the first agent poll, so a
+	// corrected window takes effect immediately instead of at the old opening.
+	go func() {
+		updated, err := a.store.RescheduleAllPendingRingTasks(ctx, time.Now())
+		if err != nil {
+			a.log.Warn("reschedule queued rollout tasks", "error", err)
+			return
+		}
+		if updated > 0 {
+			a.log.Info("re-timed queued rollout tasks for the current maintenance windows", "tasks", updated)
+		}
+	}()
 	go a.syncer.Run(ctx)
 }
 
@@ -152,9 +175,11 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("DELETE /api/v1/tokens/{id}", a.requirePerm("tokens:write", http.HandlerFunc(a.revokeToken)))
 
 	mux.Handle("GET /api/v1/nodes", a.requirePerm("nodes:read", http.HandlerFunc(a.listNodes)))
+	mux.Handle("POST /api/v1/nodes/ring", a.requirePerm("patches:write", http.HandlerFunc(a.moveNodesToRing)))
 	mux.Handle("GET /api/v1/nodes/{id}", a.requirePerm("nodes:read", http.HandlerFunc(a.getNode)))
 	mux.Handle("GET /api/v1/nodes/{id}/apps", a.requirePerm("nodes:read", http.HandlerFunc(a.nodeApps)))
 	mux.Handle("GET /api/v1/nodes/{id}/patches", a.requirePerm("patches:read", http.HandlerFunc(a.nodePatches)))
+	mux.Handle("POST /api/v1/nodes/{id}/pipeline-test", a.requirePerm("patches:write", http.HandlerFunc(a.pipelineTest)))
 	mux.Handle("GET /api/v1/nodes/{id}/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.nodeVulnerabilities)))
 	mux.Handle("POST /api/v1/nodes/{id}/certificate", a.requirePerm("certificates:write", http.HandlerFunc(a.rotateCertificate)))
 	mux.Handle("POST /api/v1/nodes/{id}/certificates/revoke", a.requirePerm("certificates:write", http.HandlerFunc(a.revokeNodeCertificates)))
@@ -170,6 +195,7 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("GET /api/v1/patch-cache/{id}/download", a.requirePerm("cache:read", http.HandlerFunc(a.adminDownloadPatchCache)))
 	mux.Handle("GET /api/v1/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.listVulnerabilities)))
 	mux.Handle("GET /api/v1/rings", a.requirePerm("rings:read", http.HandlerFunc(a.listRings)))
+	mux.Handle("GET /api/v1/rings/activity", a.requirePerm("rings:read", http.HandlerFunc(a.listRingActivity)))
 	mux.Handle("POST /api/v1/rings", a.requirePerm("rings:write", http.HandlerFunc(a.createRing)))
 	mux.Handle("PATCH /api/v1/rings/{id}", a.requirePerm("rings:write", http.HandlerFunc(a.updateRing)))
 	mux.Handle("POST /api/v1/rings/{id}/actions", a.requirePerm("rings:write", http.HandlerFunc(a.ringAction)))
@@ -556,6 +582,46 @@ func (a *API) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, node)
+}
+
+// moveNodesToRing is the promotion step between rollout stages. Patch
+// approvals do not cascade, so an operator moves endpoints deliberately from
+// Canary to Pilot to Production and then pushes the approved work again.
+func (a *API) moveNodesToRing(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NodeIDs []string `json:"node_ids"`
+		Ring    string   `json:"ring"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if len(req.NodeIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "no_nodes", "select at least one endpoint")
+		return
+	}
+	if len(req.NodeIDs) > 500 {
+		writeError(w, http.StatusBadRequest, "too_many_nodes", "move at most 500 endpoints at a time")
+		return
+	}
+	if strings.TrimSpace(req.Ring) == "" {
+		writeError(w, http.StatusBadRequest, "ring_required", "choose a target ring")
+		return
+	}
+	actor, _ := a.actor(r)
+	updated, hosts, err := a.store.MoveNodesToRing(r.Context(), req.NodeIDs, req.Ring, actor, clientIP(r))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, "ring_not_found", "that rollout ring does not exist")
+			return
+		}
+		a.log.Error("move endpoints to ring", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not move endpoints")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated": updated, "hosts": hosts, "ring": req.Ring,
+	})
 }
 
 func (a *API) nodeApps(w http.ResponseWriter, r *http.Request) {

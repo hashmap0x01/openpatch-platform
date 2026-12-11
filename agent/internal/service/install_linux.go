@@ -13,6 +13,9 @@ import (
 const unitPath = "/etc/systemd/system/openpatch-agent.service"
 
 func install() error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("installing the system service needs root; run: sudo openpatch-agent install-service")
+	}
 	exe, err := executable()
 	if err != nil {
 		return err
@@ -22,20 +25,23 @@ func install() error {
 		configFile = "/etc/openpatch/agent.env"
 	}
 	unit := fmt.Sprintf(`[Unit]
-Description=OpenPatch outbound patch agent
+Description=OpenPatch outbound patch agent (root service)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
+User=root
+Group=root
 EnvironmentFile=%s
 Environment=OPENPATCH_CONFIG_FILE=%s
 ExecStart=%s
 Restart=always
 RestartSec=5
+UMask=0022
+# Package installs must be able to write /usr, /etc, /var and /boot, so this
+# unit intentionally does not use ProtectSystem=strict.
 NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=/var/lib/openpatch /var/log
 
 [Install]
 WantedBy=multi-user.target

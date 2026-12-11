@@ -72,9 +72,9 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     queryKey: ["fleet", getBase(), token],
     queryFn: loadSnapshot,
     enabled: sessionReady && Boolean(token),
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
     retry: false,
-    staleTime: 15_000,
+    staleTime: 5_000,
   });
 
   useEffect(() => {

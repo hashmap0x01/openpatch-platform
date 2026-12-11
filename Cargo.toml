@@ -1,10 +1,13 @@
 [package]
-name = "openpatch-check"
+name = "openpatch-console"
 version = "0.1.0"
 edition = "2021"
-description = "Headless screenshot/check entry point for the OpenPatch web console; not a desktop client"
+description = "OpenPatch launcher: starts the dashboard server and captures the --screenshot check"
 publish = false
 
 [[bin]]
-name = "openpatch-check"
+name = "openpatch-console"
 path = "src/main.rs"
+
+[profile.release]
+opt-level = 2

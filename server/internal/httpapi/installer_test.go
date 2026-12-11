@@ -20,6 +20,44 @@ func TestInstallerKeepsServerURL(t *testing.T) {
 	}
 }
 
+func TestShellInstallerRequiresRootService(t *testing.T) {
+	shell := shellInstaller("https://patch.example.internal")
+	for _, want := range []string{
+		`id -u`,
+		`sudo env`,
+		`--check`,
+		`User=root`,
+		`OPENPATCH_INSTALL_ROOT`,
+		`systemctl enable --now openpatch-agent`,
+		`running as a root LaunchDaemon`,
+	} {
+		if !strings.Contains(shell, want) {
+			t.Fatalf("shell installer is missing %q", want)
+		}
+	}
+	if strings.Contains(shell, "\nProtectSystem=strict\n") {
+		t.Fatal("the root service must not make /usr and /etc read-only; package installs would fail")
+	}
+}
+
+func TestPowerShellInstallerChecksAdministrator(t *testing.T) {
+	powershell := powershellInstaller("https://patch.example.internal")
+	for _, want := range []string{
+		`WindowsBuiltInRole]::Administrator`,
+		`LocalSystem`,
+		`Get-Service -Name "OpenPatchAgent"`,
+		`icacls $configFile`,
+		`OPENPATCH_CONFIG_FILE`,
+	} {
+		if !strings.Contains(powershell, want) {
+			t.Fatalf("PowerShell installer is missing %q", want)
+		}
+	}
+	if strings.Contains(powershell, `SetEnvironmentVariable("OPENPATCH_AGENT_SECRET"`) {
+		t.Fatal("the agent secret must not be written to a machine-wide environment variable")
+	}
+}
+
 func firstLines(value string, count int) string {
 	lines := strings.Split(value, "\n")
 	if len(lines) > count {

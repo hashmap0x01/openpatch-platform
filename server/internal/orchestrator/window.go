@@ -143,11 +143,11 @@ func parseInt(raw string, names map[string]int) (int, error) {
 	return value, nil
 }
 
-// Matches reports whether the schedule fires at the given minute. Cron's
-// day-of-month/day-of-week rule applies: when both are restricted, either one
-// matching is enough.
+// Matches reports whether the schedule fires at the given minute. The time's
+// location is significant: 15:00 means 15:00 in that location, not UTC.
+// Cron's day-of-month/day-of-week rule applies: when both are restricted,
+// either one matching is enough.
 func (s Schedule) Matches(at time.Time) bool {
-	at = at.UTC()
 	if !s.Minute.matches(at.Minute()) || !s.Hour.matches(at.Hour()) || !s.Month.matches(int(at.Month())) {
 		return false
 	}
@@ -188,7 +188,9 @@ func InWindow(spec string, at time.Time) bool {
 	if err != nil {
 		return false
 	}
-	at = at.UTC().Truncate(time.Minute)
+	// The zone of `at` is the zone the cron fields are read in. Callers that
+	// want UTC pass a UTC time; a ring's timezone passes a time in that zone.
+	at = at.Truncate(time.Minute)
 	for back := time.Duration(0); back <= WindowDuration; back += time.Minute {
 		if schedule.Matches(at.Add(-back)) {
 			return true
@@ -205,7 +207,7 @@ func NextOpening(spec string, from time.Time) (time.Time, bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	cursor := from.UTC().Truncate(time.Minute).Add(time.Minute)
+	cursor := from.Truncate(time.Minute).Add(time.Minute)
 	limit := cursor.AddDate(1, 0, 0)
 	for cursor.Before(limit) {
 		if schedule.Matches(cursor) {
@@ -229,14 +231,25 @@ type Gate struct {
 // the next opening. A paused, completed or rolled-back ring rejects dispatch
 // until it is resumed.
 func EvaluatePush(state, cron string, now time.Time) Gate {
+	return EvaluatePushIn(state, cron, now, time.UTC)
+}
+
+// EvaluatePushIn is EvaluatePush for a ring with its own timezone. The cron
+// expression is read on the wall clock of loc, which is what the operator sees
+// in the edit dialog. A nil location means UTC.
+func EvaluatePushIn(state, cron string, now time.Time, loc *time.Location) Gate {
+	if loc == nil {
+		loc = time.UTC
+	}
+	now = now.In(loc)
 	switch state {
 	case "paused":
 		return Gate{Reason: "ring rollout is paused"}
 	case "rolled_back":
 		return Gate{Reason: "ring was rolled back; resume the rollout first"}
-	case "complete":
-		return Gate{Reason: "ring rollout is already complete"}
 	}
+	// A complete ring is idle, not locked. Pushing a new approved patch starts
+	// a new rollout; startRingRollout moves the state back to in_progress.
 	if strings.TrimSpace(cron) == "" {
 		return Gate{Allowed: true, WithinWindow: true}
 	}
@@ -249,6 +262,25 @@ func EvaluatePush(state, cron string, now time.Time) Gate {
 	}
 	return Gate{Allowed: true, WithinWindow: false, NextOpening: next,
 		Reason: "outside the maintenance window; queued for " + next.Format(time.RFC3339)}
+}
+
+// ResolveLocation turns the stored ring timezone into a location and the IANA
+// name the dashboard should display. An empty value or "local" means the
+// server's own zone, which keeps existing rings behaviour-compatible.
+func ResolveLocation(name string) (*time.Location, string) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.EqualFold(name, "local") {
+		loc := time.Local
+		if loc == nil {
+			return time.UTC, "UTC"
+		}
+		return loc, loc.String()
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC, "UTC"
+	}
+	return loc, name
 }
 
 // Transition applies a rollout action to a state. It returns the next state

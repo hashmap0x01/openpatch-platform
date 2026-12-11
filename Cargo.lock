@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "openpatch-check"
+name = "openpatch-console"
 version = "0.1.0"

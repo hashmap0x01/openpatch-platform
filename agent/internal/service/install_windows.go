@@ -20,6 +20,9 @@ func run(name string, args ...string) (string, error) {
 }
 
 func install() error {
+	if _, err := run("net", "session"); err != nil {
+		return fmt.Errorf("installing the Windows service needs an elevated PowerShell (Run as Administrator)")
+	}
 	exe, err := executable()
 	if err != nil {
 		return err

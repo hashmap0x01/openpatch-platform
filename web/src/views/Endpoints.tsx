@@ -30,12 +30,13 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type RowSelectionState,
   type SortingState,
 } from "@tanstack/react-table";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { askCopilot, loadNode, patchAction } from "@/lib/api";
+import { askCopilot, loadNode, moveNodesToRing, patchAction, runPipelineTest } from "@/lib/api";
 import {
   humanStatus,
   osLabel,
@@ -79,8 +80,15 @@ export function Endpoints() {
   ]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyPatch, setBusyPatch] = useState<string | null>(null);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [moveRing, setMoveRing] = useState("");
+  const [moving, setMoving] = useState(false);
 
   const { nodes, rings } = fleet.snapshot;
+
+  useEffect(() => {
+    if (!moveRing && rings.length) setMoveRing(rings[0].id);
+  }, [moveRing, rings]);
 
   useEffect(() => {
     if (!shell.pendingNode) return;
@@ -106,6 +114,30 @@ export function Endpoints() {
   const columns = useMemo<ColumnDef<Node>[]>(
     () => [
       {
+        id: "select",
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 cursor-pointer accent-accent"
+            checked={table.getIsAllPageRowsSelected()}
+            onChange={table.getToggleAllPageRowsSelectedHandler()}
+            aria-label="Select all endpoints shown"
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 cursor-pointer accent-accent"
+            checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
+            onChange={row.getToggleSelectedHandler()}
+            onClick={(event) => event.stopPropagation()}
+            aria-label={`Select ${row.original.hostname}`}
+          />
+        ),
+        enableSorting: false,
+      },
+      {
         id: "hostname",
         accessorKey: "hostname",
         header: "Endpoint",
@@ -120,6 +152,10 @@ export function Endpoints() {
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[12px] font-medium text-ink">{node.hostname}</span>
                   {!node.enrolled && <Badge tone="amber">pending</Badge>}
+                  {node.enrolled && node.agent_privilege === "user" && <Badge tone="amber">no root</Badge>}
+                  {node.enrolled && (node.agent_privilege === "root" || node.agent_privilege === "admin") && (
+                    <Badge tone="accent">privileged</Badge>
+                  )}
                 </div>
                 <div className="truncate text-[10px] text-muted">{node.fqdn}</div>
               </div>
@@ -207,25 +243,93 @@ export function Endpoints() {
   const table = useReactTable({
     data: filtered,
     columns,
-    state: { sorting },
+    state: { sorting, rowSelection },
+    enableRowSelection: true,
+    getRowId: (row) => row.id,
+    onRowSelectionChange: setRowSelection,
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+
+  const selectedIds = useMemo(
+    () => nodes.filter((node) => rowSelection[node.id]).map((node) => node.id),
+    [nodes, rowSelection],
+  );
+
+  const moveSelected = async () => {
+    if (!selectedIds.length || !moveRing) return;
+    setMoving(true);
+    try {
+      const result = await moveNodesToRing(selectedIds, moveRing);
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push(
+        "Ring updated",
+        `${result.updated} endpoint${result.updated === 1 ? "" : "s"} moved to ${ringLabel(rings, moveRing)}. Queued work follows each endpoint.`,
+        "success",
+      );
+      setRowSelection({});
+    } catch (error) {
+      toast.push("Could not move endpoints", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setMoving(false);
+    }
+  };
 
   const selected = nodes.find((node) => node.id === openId) ?? null;
   const detailQuery = useQuery({
     queryKey: ["node", selected?.id],
     queryFn: () => loadNode(selected!.id),
     enabled: Boolean(fleet.isLive && selected && !(selected.installed_apps ?? []).length),
+    refetchInterval: selected && fleet.isLive ? 8_000 : false,
     retry: false,
   });
   const detail = detailQuery.data ?? selected;
 
-  const bulk = async (action: "approve" | "push" | "rollback") => {
+  const selectedPatches = async (
+    patchIds: string[],
+    action: "approve" | "push",
+    runNow = false,
+  ) => {
+    if (!detail || patchIds.length === 0) return;
+    setBusyPatch(action);
+    try {
+      let updated = 0;
+      let reason = "";
+      for (const patchId of patchIds) {
+        const result = (await patchAction(detail.id, action, { patchId, runNow })) as {
+          updated?: number;
+          reason?: string;
+        };
+        updated += result?.updated ?? 0;
+        reason = result?.reason || reason;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      await detailQuery.refetch();
+      toast.push(
+        `Patch ${action} requested`,
+        reason || `${updated} selected update(s) on ${detail.hostname}.`,
+        updated === 0 ? "info" : "success",
+      );
+    } catch (error) {
+      toast.push(`Could not ${action}`, error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusyPatch(null);
+    }
+  };
+
+  const bulk = async (
+    action: "approve" | "cache" | "push" | "rollback",
+    runNow = false,
+  ) => {
     if (!detail) return;
     const patches = (detail.patches ?? []).filter((patch) =>
-      action === "rollback" ? patch.status === "installed" : patch.status !== "installed",
+      // The self-test card owns its own install and rollback buttons. Keep its
+      // history out of the bulk actions so a routine rollout cannot pick it up.
+      patch.advisory_id !== "OPENPATCH-SELFTEST" &&
+      (action === "rollback"
+        ? patch.status === "installed"
+        : patch.status !== "installed" && patch.status !== "rolled_back"),
     );
     if (!patches.length) {
       toast.push("Nothing to do", `No matching patches on ${detail.hostname}.`, "info");
@@ -233,10 +337,16 @@ export function Endpoints() {
     }
     setBusyPatch(action);
     try {
-      await patchAction(detail.id, action);
+      const result = (await patchAction(detail.id, action, { runNow })) as {
+        updated?: number;
+        reason?: string;
+      };
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
       await detailQuery.refetch();
-      toast.push(`Patch ${action} requested`, `${patches.length} eligible patch(es) on ${detail.hostname}.`, "success");
+      const message =
+        result?.reason ||
+        `${result?.updated ?? patches.length} eligible patch(es) on ${detail.hostname}.`;
+      toast.push(`Patch ${action} requested`, message, result?.updated === 0 ? "info" : "success");
     } catch (error) {
       toast.push(`Could not ${action}`, error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -329,6 +439,31 @@ export function Endpoints() {
         </div>
       </div>
 
+      {selectedIds.length > 0 && (
+        <div className="panel mb-3 flex flex-wrap items-center gap-3 border-accent/25 bg-accent/[0.04] px-3 py-2.5">
+          <span className="text-[11.5px] font-semibold text-ink">
+            {selectedIds.length} endpoint{selectedIds.length === 1 ? "" : "s"} selected
+          </span>
+          <span className="text-[10.5px] text-muted">Move them to the next stage when this ring has passed its checks.</span>
+          <div className="ml-auto flex items-center gap-2">
+            <select
+              className="input h-8 w-auto text-[11px]"
+              value={moveRing}
+              onChange={(event) => setMoveRing(event.target.value)}
+              aria-label="Target patch ring"
+            >
+              {rings.map((ring) => (
+                <option key={ring.id} value={ring.id}>{ring.name} · {ring.node_count} endpoints</option>
+              ))}
+            </select>
+            <button className="btn-primary h-8" onClick={moveSelected} disabled={moving || !moveRing}>
+              {moving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />} Move
+            </button>
+            <button className="btn-ghost h-8" onClick={() => setRowSelection({})}>Clear</button>
+          </div>
+        </div>
+      )}
+
       <div className="panel overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[940px] border-collapse">
@@ -412,6 +547,8 @@ export function Endpoints() {
         rings={rings}
         onClose={() => setOpenId(null)}
         onBulk={bulk}
+        onSelected={selectedPatches}
+        busy={busyPatch}
       />
     </>
   );
@@ -424,18 +561,31 @@ function EndpointDrawer({
   rings,
   onClose,
   onBulk,
+  onSelected,
+  busy,
 }: {
   node: Node | null;
   open: boolean;
   loading: boolean;
   rings: { id: string; name: string }[];
   onClose: () => void;
-  onBulk: (action: "approve" | "push" | "rollback") => void;
+  onBulk: (action: "approve" | "cache" | "push" | "rollback", runNow?: boolean) => void;
+  onSelected: (patchIds: string[], action: "approve" | "push", runNow?: boolean) => Promise<void>;
+  busy: string | null;
 }) {
   const [tab, setTab] = useState("overview");
+  const [forceNow, setForceNow] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busyTest, setBusyTest] = useState<string | null>(null);
   const fleet = useFleet();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (open) setTab("overview");
+    if (open) {
+      setTab("overview");
+      setForceNow(false);
+      setSelected([]);
+    }
   }, [open, node?.id]);
 
   if (!node) return null;
@@ -445,6 +595,66 @@ function EndpointDrawer({
   const patches = node.patches ?? [];
   const vulns = node.vulnerabilities ?? [];
   const apps = node.installed_apps ?? [];
+  const openPatches = patches.filter(
+    (patch) =>
+      patch.advisory_id !== "OPENPATCH-SELFTEST" &&
+      patch.status !== "installed" &&
+      patch.status !== "rolled_back",
+  );
+  const regularPatches = patches.filter((patch) => patch.advisory_id !== "OPENPATCH-SELFTEST");
+  const pushablePatches = regularPatches.filter((patch) =>
+    ["pending", "approved", "cached_ready", "failed"].includes(patch.status),
+  );
+  const allSelected = pushablePatches.length > 0 && selected.length === pushablePatches.length;
+  const testPatches = patches.filter((patch) => patch.advisory_id === "OPENPATCH-SELFTEST");
+  const latestTest = [...testPatches].sort((a, b) =>
+    String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+  )[0];
+  const installedTest = testPatches.find((patch) => patch.status === "installed");
+  const activeTest = testPatches.find((patch) =>
+    ["scheduled", "installing"].includes(patch.status),
+  );
+
+  const toggleSelected = (patchID: string) => {
+    setSelected((current) =>
+      current.includes(patchID) ? current.filter((id) => id !== patchID) : [...current, patchID],
+    );
+  };
+  const toggleAll = () => {
+    setSelected(allSelected ? [] : pushablePatches.map((patch) => patch.id));
+  };
+  const pushSelected = async () => {
+    await onSelected(selected, "push", forceNow);
+    setSelected([]);
+  };
+
+  const runTest = async (action: "install" | "rollback") => {
+    setBusyTest(action);
+    try {
+      const result = await runPipelineTest(node.id, action);
+      toast.push(
+        action === "install" ? "Pipeline self-test dispatched" : "Rollback dispatched",
+        result.message || "The agent will pick this up on its next check-in.",
+        "success",
+      );
+      // The agent checks in on its heartbeat, so poll the fleet for a couple of
+      // minutes to show the real task moving from scheduled to installed or
+      // rolled back without making the operator refresh the page.
+      for (const delay of [5_000, 12_000, 20_000, 30_000, 40_000, 50_000, 65_000, 80_000]) {
+        window.setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        }, delay);
+      }
+    } catch (error) {
+      toast.push(
+        action === "install" ? "Could not start self-test" : "Could not roll back self-test",
+        error instanceof Error ? error.message : String(error),
+        "error",
+      );
+    } finally {
+      setBusyTest(null);
+    }
+  };
 
   return (
     <Drawer
@@ -474,11 +684,23 @@ function EndpointDrawer({
           <span className="text-[10.5px] text-muted">
             Actions are sent to the control plane and audited.
           </span>
-          <div className="ml-auto flex flex-wrap gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[10px] text-muted" title="Dispatch immediately even when the ring's maintenance window is closed">
+              <input
+                type="checkbox"
+                className="h-3 w-3 accent-[var(--accent)]"
+                checked={forceNow}
+                onChange={(event) => setForceNow(event.target.checked)}
+              />
+              Push now
+            </label>
             <button className="btn h-8" onClick={() => onBulk("approve")}>
               <CheckCircle2 className="h-3.5 w-3.5" /> Approve all
             </button>
-            <button className="btn-primary h-8" onClick={() => onBulk("push")}>
+            <button className="btn h-8" onClick={() => onBulk("cache")}>
+              <Package className="h-3.5 w-3.5" /> Attach cached
+            </button>
+            <button className="btn-primary h-8" onClick={() => onBulk("push", forceNow)}>
               <Zap className="h-3.5 w-3.5" /> Push approved
             </button>
             <button className="btn h-8" onClick={() => onBulk("rollback")}>
@@ -495,7 +717,7 @@ function EndpointDrawer({
           tabs={[
             { id: "overview", label: "Overview" },
             { id: "software", label: "Software", count: apps.length },
-            { id: "patches", label: "Missing patches", count: patches.filter((p) => p.status !== "installed").length },
+            { id: "patches", label: "Missing patches", count: openPatches.length },
             { id: "cves", label: "CVEs", count: vulns.length },
             { id: "hardening", label: "Hardening", count: checks.length },
             { id: "ai", label: "AI risk" },
@@ -516,8 +738,20 @@ function EndpointDrawer({
                 </div>
               </div>
             )}
+            {node.enrolled && node.agent_privilege === "user" && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2.5">
+                <ShieldAlert className="mt-0.5 h-4 w-4 text-amber" />
+                <div className="text-[11.5px] leading-relaxed text-soft">
+                  <span className="font-semibold text-amber">The agent is running without administrator rights.</span>{" "}
+                  It can inventory this host and run the safe self-test, but real OS package updates will fail.
+                  Reinstall it from <span className="text-soft">Deploy &amp; directory</span> with the root
+                  installer; the console will show <span className="font-medium text-soft">privileged</span> after
+                  the next heartbeat.
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2">
-              <MiniMetric label="Missing patches" value={patches.filter((p) => p.status !== "installed").length} tone="amber" />
+              <MiniMetric label="Missing patches" value={openPatches.length} tone="amber" />
               <MiniMetric label="Open CVEs" value={vulns.length} tone="danger" />
               <MiniMetric label="Hardening score" value={checks.length ? `${Math.round(score)}%` : "—"} tone="violet" />
             </div>
@@ -531,6 +765,17 @@ function EndpointDrawer({
                   { label: "IP address", value: node.ip_address, mono: true },
                   { label: "MAC address", value: node.mac_address, mono: true },
                   { label: "Agent version", value: node.agent_version || "Not enrolled", mono: true },
+                  {
+                    label: "Agent privilege",
+                    value: !node.enrolled
+                      ? "Not installed"
+                      : node.agent_privilege === "root" || node.agent_privilege === "admin"
+                        ? "Administrator (can install system patches)"
+                        : node.agent_privilege === "user"
+                          ? "User only (system patches will fail)"
+                          : "Unknown (older agent)",
+                    mono: false,
+                  },
                   { label: "Network mode", value: node.network_mode === "offline_lan" ? "Offline LAN (outbound only)" : node.network_mode },
                   { label: "Directory OU", value: <span className="font-mono text-[10px]">{node.ad_ou}</span> },
                   { label: "Last seen", value: relTime(node.last_seen, node.last_seen_seconds_ago) },
@@ -590,32 +835,188 @@ function EndpointDrawer({
         {tab === "patches" && (
           <div className="space-y-2">
             <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
-              The buttons in the footer act on this endpoint: approve, push or roll back every eligible
-              patch at once. The server enforces the ring's maintenance window before it dispatches.
+              These are real upgrades reported by this endpoint's package manager. Tick the ones you want,
+              then choose <span className="text-soft">Push selected</span>. A system update is installed by
+              the host's own package manager, so no installer has to be uploaded first. The ring's
+              maintenance window applies unless you tick <span className="text-soft">Push now</span>.
             </div>
-            {patches.map((patch) => (
-              <div key={patch.id} className="rounded-xl border border-softline p-3">
-                <div className="flex flex-wrap items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[12px] font-medium text-ink">{patch.package_name}</span>
-                      <Badge tone={severityTone(patch.severity)}>{patch.severity}</Badge>
-                      <Badge tone={statusTone(patch.status)}>{humanStatus(patch.status)}</Badge>
-                    </div>
-                    <div className="mt-1 text-[10px] text-muted">
-                      {patch.current_version} → <span className="text-soft">{patch.target_version}</span>
-                      {patch.advisory_id && <span> · {patch.advisory_id}</span>}
-                    </div>
-                    {patch.error_log && (
-                      <div className="mt-1.5 rounded-md border border-danger/20 bg-danger/[0.05] px-2 py-1 font-mono text-[9.5px] text-danger">
-                        {patch.error_log}
+
+            {pushablePatches.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-raised/40 px-3 py-2">
+                <label className="flex items-center gap-1.5 text-[10.5px] text-soft">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-[var(--accent)]"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                  />
+                  Select all
+                </label>
+                <span className="text-[10px] text-muted">
+                  <span className="font-medium text-ink tabular">{selected.length}</span> selected
+                </span>
+                <button
+                  className="btn h-8"
+                  onClick={async () => {
+                    await onSelected(selected, "approve", forceNow);
+                    setSelected([]);
+                  }}
+                  disabled={selected.length === 0 || busy !== null}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve selected
+                </button>
+                <button
+                  className="btn-primary h-8"
+                  onClick={pushSelected}
+                  disabled={selected.length === 0 || busy !== null}
+                >
+                  {busy === "push" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
+                  Push selected
+                </button>
+                <span className="ml-auto text-[9.5px] text-faint">
+                  {forceNow ? "Immediate dispatch" : "Follows the ring window"}
+                </span>
+              </div>
+            )}
+
+            {regularPatches.map((patch) => {
+              const pushable = ["pending", "approved", "cached_ready", "failed"].includes(patch.status);
+              const systemUpdate = (patch.advisory_id || "").toUpperCase().startsWith("OS-UPDATE");
+              return (
+                <div
+                  key={patch.id}
+                  className={`rounded-xl border p-3 ${
+                    selected.includes(patch.id) ? "border-violet/40 bg-violet/[0.04]" : "border-softline"
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {pushable ? (
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
+                        checked={selected.includes(patch.id)}
+                        onChange={() => toggleSelected(patch.id)}
+                        aria-label={`Select ${patch.package_name}`}
+                      />
+                    ) : (
+                      <span className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[12px] font-medium text-ink">{patch.package_name}</span>
+                        {systemUpdate && <Badge tone="violet">system update</Badge>}
+                        <Badge tone={severityTone(patch.severity)}>{patch.severity}</Badge>
+                        <Badge tone={statusTone(patch.status)}>{humanStatus(patch.status)}</Badge>
                       </div>
+                      <div className="mt-1 text-[10px] text-muted">
+                        {patch.current_version || "installed"} →{" "}
+                        <span className="text-soft">{patch.target_version}</span>
+                        {patch.advisory_id && (
+                          <span> · {patch.advisory_id.replace(/^OS-UPDATE:/i, "")}</span>
+                        )}
+                        {patch.is_security && <span className="ml-1 text-amber">security</span>}
+                      </div>
+                      {patch.status === "failed" && patch.error_log && (
+                        <div className="mt-1.5 rounded-md border border-danger/20 bg-danger/[0.05] px-2 py-1 font-mono text-[9.5px] text-danger">
+                          {patch.error_log}
+                        </div>
+                      )}
+                      {patch.status !== "failed" && patch.error_log && (
+                        <div className="mt-1.5 line-clamp-2 rounded-md border border-softline bg-raised/40 px-2 py-1 font-mono text-[9px] leading-relaxed text-faint">
+                          {patch.error_log}
+                        </div>
+                      )}
+                    </div>
+                    {pushable && (
+                      <button
+                        className="btn h-7 shrink-0"
+                        onClick={async () => {
+                          await onSelected([patch.id], "push", forceNow);
+                          setSelected((current) => current.filter((id) => id !== patch.id));
+                        }}
+                        disabled={busy !== null}
+                        title="Push this update now, subject to the ring window"
+                      >
+                        <Zap className="h-3 w-3" /> Push
+                      </button>
                     )}
                   </div>
                 </div>
+              );
+            })}
+            {regularPatches.length === 0 && (
+              <div className="py-8 text-center text-[11px] text-muted">
+                No missing patches reported. The agent asks the host's package manager for upgrades on each
+                inventory, so an empty list means the endpoint is up to date.
               </div>
-            ))}
-            {patches.length === 0 && <div className="py-8 text-center text-[11px] text-muted">No missing patches reported.</div>}
+            )}
+
+            <div className="rounded-xl border border-violet/25 bg-violet/[0.05] p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Zap className="h-4 w-4 text-violet" />
+                <span className="text-[11.5px] font-semibold text-ink">Patch pipeline self-test</span>
+                {latestTest && (
+                  <Badge tone={statusTone(latestTest.status)}>{humanStatus(latestTest.status)}</Badge>
+                )}
+                <span className="ml-auto text-[9.5px] text-faint">
+                  {node.status === "online" ? "agent online" : "agent will run it when it reconnects"}
+                </span>
+              </div>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+                Runs a safe, checksum-verified artifact through the same cache, task, download, execute and
+                report path as a real patch. It only writes one marker file in the agent's data folder;
+                rollback removes it. No system package is changed, and every step is audited.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  className="btn-primary h-8"
+                  onClick={() => runTest("install")}
+                  disabled={busyTest !== null || Boolean(activeTest)}
+                >
+                  {busyTest === "install" || activeTest ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
+                  {activeTest ? `Self-test ${humanStatus(activeTest.status)}` : "Run install test"}
+                </button>
+                <button
+                  className="btn h-8"
+                  onClick={() => runTest("rollback")}
+                  disabled={busyTest !== null || !installedTest || Boolean(activeTest)}
+                  title={installedTest ? "Remove the self-test marker" : "Run the install test first"}
+                >
+                  {busyTest === "rollback" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  Run rollback test
+                </button>
+                {latestTest && (
+                  <span className="font-mono text-[9px] text-faint">
+                    {latestTest.target_version}
+                    {latestTest.exit_code !== null && latestTest.exit_code !== undefined
+                      ? ` · exit ${latestTest.exit_code}`
+                      : ""}
+                  </span>
+                )}
+              </div>
+              {latestTest?.status === "failed" && latestTest.error_log && (
+                <div className="mt-2 rounded-md border border-danger/20 bg-danger/[0.05] px-2 py-1 font-mono text-[9.5px] text-danger">
+                  {latestTest.error_log}
+                </div>
+              )}
+              {latestTest && latestTest.status !== "failed" && latestTest.error_log && (
+                <div className="mt-2 rounded-md border border-softline bg-raised/40 px-2 py-1 font-mono text-[9px] leading-relaxed text-faint">
+                  {latestTest.error_log}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -706,7 +1107,12 @@ function AiBrief({ node }: { node: Node }) {
   const [answer, setAnswer] = useState<{ text: string; source: string; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const vulns = node.vulnerabilities ?? [];
-  const patches = (node.patches ?? []).filter((patch) => patch.status !== "installed");
+  const patches = (node.patches ?? []).filter(
+    (patch) =>
+      patch.advisory_id !== "OPENPATCH-SELFTEST" &&
+      patch.status !== "installed" &&
+      patch.status !== "rolled_back",
+  );
   const kev = vulns.filter((vuln) => vuln.is_cisa_kev);
   const top = [...vulns].sort((a, b) => b.cvss_v3_score - a.cvss_v3_score)[0];
   const local = [

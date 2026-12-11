@@ -142,61 +142,18 @@ func (s *Store) InventoryForOSV(ctx context.Context) ([]model.InstalledApp, erro
 // Patch rings
 // ---------------------------------------------------------------------------
 
-func (s *Store) ListRings(ctx context.Context) ([]model.Ring, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, r.name, r.priority_order, r.auto_approve_severity,
-		       r.maintenance_window_cron, r.max_failure_percent_threshold::float8,
-		       r.reboot_policy, (SELECT count(*)::int FROM nodes n WHERE n.ring_id = r.id),
-		       COALESCE(ro.state, 'scheduled'), COALESCE(ro.pause_reason, ''),
-		       COALESCE(p.total, 0), COALESCE(p.completed, 0), COALESCE(p.failures, 0)
-		FROM patch_rings r
-		LEFT JOIN ring_rollouts ro ON ro.ring_id = r.id
-		LEFT JOIN LATERAL (
-			SELECT count(*)::int AS total,
-			       count(*) FILTER (WHERE ap.status = 'installed')::int AS completed,
-			       count(*) FILTER (WHERE ap.status = 'failed')::int AS failures
-			FROM available_patches ap
-			JOIN nodes n ON n.id = ap.node_id
-			WHERE n.ring_id = r.id
-		) p ON true
-		ORDER BY r.priority_order, r.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Ring{}
-	for rows.Next() {
-		var r model.Ring
-		if err := rows.Scan(&r.ID, &r.Name, &r.PriorityOrder, &r.AutoApproveSeverity,
-			&r.MaintenanceWindowCron, &r.MaxFailurePercent, &r.RebootPolicy, &r.NodeCount,
-			&r.State, &r.PauseReason, &r.Total, &r.Completed, &r.Failures); err != nil {
-			return nil, err
-		}
-		if r.Total > 0 {
-			r.Progress = float64(r.Completed) / float64(r.Total)
-		}
-		gate := orchestrator.EvaluatePush(r.State, r.MaintenanceWindowCron, time.Now().UTC())
-		r.WithinWindow = gate.WithinWindow
-		if !gate.WithinWindow && !gate.NextOpening.IsZero() {
-			next := gate.NextOpening
-			r.NextWindow = &next
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // ApplyRingAction moves a rollout through the orchestrator state machine and
 // records the result. Rollback also reverses installed patches for every node
 // in the ring; the agent-side uninstall is queued separately when an artifact
 // is available.
 func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip string) (*model.RingActionOutcome, error) {
-	var name, state, cron string
+	var name, state, cron, timezone string
 	err := s.pool.QueryRow(ctx, `
-		SELECT r.name, COALESCE(ro.state,'scheduled'), r.maintenance_window_cron
+		SELECT r.name, COALESCE(ro.state,'scheduled'), r.maintenance_window_cron,
+		       COALESCE(r.timezone, 'local')
 		FROM patch_rings r
 		LEFT JOIN ring_rollouts ro ON ro.ring_id = r.id
-		WHERE r.id = $1`, ringID).Scan(&name, &state, &cron)
+		WHERE r.id = $1`, ringID).Scan(&name, &state, &cron, &timezone)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
@@ -285,6 +242,28 @@ func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip s
 	}
 	if action == "rollback" {
 		reason = "rollback tasks queued; each agent reports the wusa or package-manager result"
+	}
+	// Resume/retry is the moment queued work becomes live again. Re-time it
+	// against the ring's current window instead of leaving an old opening
+	// timestamp that the operator already changed.
+	if action == "resume" || action == "retry" || action == "start" {
+		rescheduled, err := s.ReschedulePendingRingTasks(ctx, ringID, time.Now().UTC())
+		if err != nil {
+			return nil, fmt.Errorf("re-time queued rollout tasks: %w", err)
+		}
+		updated += rescheduled
+		loc, _ := orchestrator.ResolveLocation(timezone)
+		gate := orchestrator.EvaluatePushIn(next, cron, time.Now(), loc)
+		switch {
+		case gate.WithinWindow && rescheduled > 0:
+			reason = fmt.Sprintf("rollout resumed; %d queued task(s) released to agents", rescheduled)
+		case !gate.WithinWindow && !gate.NextOpening.IsZero():
+			reason = "rollout resumed; queued tasks wait for " + gate.NextOpening.Format("Mon 15:04 MST")
+		case rescheduled > 0:
+			reason = fmt.Sprintf("rollout resumed; %d queued task(s) released", rescheduled)
+		default:
+			reason = "rollout resumed; no queued install tasks were waiting"
+		}
 	}
 	_ = s.RecordAudit(ctx, actor, "user", "rings."+action, "patch_ring", ringID, ip,
 		map[string]any{"action": action, "state": next, "updated": updated})

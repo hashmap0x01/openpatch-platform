@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bell,
+  BookOpen,
   ChevronRight,
   Command,
   HardDrive,
@@ -41,6 +42,7 @@ const NAV: Array<{
   hint: string;
 }> = [
   { id: "overview", label: "Fleet overview", icon: LayoutDashboard, hint: "Patch posture at a glance" },
+  { id: "guide", label: "Runbook", icon: BookOpen, hint: "How rings work, start to end" },
   { id: "endpoints", label: "Endpoints", icon: Monitor, hint: "Inventory, patches and CVEs" },
   { id: "vulnerabilities", label: "Vulnerabilities", icon: ShieldAlert, hint: "CVE, KEV and EPSS triage" },
   { id: "rings", label: "Patch rings", icon: Layers3, hint: "Staged rollouts and windows" },
@@ -53,6 +55,7 @@ const NAV: Array<{
 
 const PAGE_META: Record<ViewId, { title: string; subtitle: string }> = {
   overview: { title: "Fleet overview", subtitle: "Patch posture and exposure across the managed fleet" },
+  guide: { title: "Start-to-end runbook", subtitle: "How the three rollout stages work, and how to test every function" },
   endpoints: { title: "Endpoints", subtitle: "Every discovered computer, its software and its patch state" },
   vulnerabilities: { title: "Vulnerabilities", subtitle: "CVE exposure ranked by severity, KEV status and exploit likelihood" },
   rings: { title: "Patch rings", subtitle: "Staged rollout rings, maintenance windows and failure budgets" },

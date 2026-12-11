@@ -418,6 +418,164 @@ func timeSyncEvidence(ctx context.Context) string {
 	return "NTPSynchronized=" + strings.TrimSpace(out)
 }
 
+// collectUpdates asks the host's own package manager what it would upgrade.
+// It never changes a package: every command is a read-only query.
+func collectUpdates(ctx context.Context) ([]client.Update, error) {
+	if _, err := exec.LookPath("checkupdates"); err == nil {
+		lines, err := pacmanUpdates(ctx)
+		return parsePacmanUpdates(lines), err
+	}
+	if _, err := exec.LookPath("pacman"); err == nil {
+		lines, err := pacmanUpdates(ctx)
+		return parsePacmanUpdates(lines), err
+	}
+	if _, err := exec.LookPath("apt-get"); err == nil {
+		out, err := commandOutput(ctx, 25*time.Second, "apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade")
+		return parseAPTUpdates(out), err
+	}
+	if _, err := exec.LookPath("dnf"); err == nil {
+		out, _ := commandOutput(ctx, 25*time.Second, "dnf", "-q", "check-update")
+		return parseDNFUpdates(out), nil
+	}
+	if _, err := exec.LookPath("zypper"); err == nil {
+		out, _ := commandOutput(ctx, 25*time.Second, "zypper", "--non-interactive", "--quiet", "list-updates")
+		return parseZypperUpdates(out), nil
+	}
+	if _, err := exec.LookPath("apk"); err == nil {
+		out, _ := commandOutput(ctx, 20*time.Second, "apk", "version", "-l", "<")
+		return parseAPKUpdates(out), nil
+	}
+	return []client.Update{}, nil
+}
+
+var pacmanUpdateLine = regexp.MustCompile(`^(\S+)\s+(\S+)\s+->\s+(\S+)$`)
+var aptInstLine = regexp.MustCompile(`^Inst\s+(\S+?)(?::\S+)?(?:\s+\[([^\]]+)\])?\s+\(([^ )]+)`)
+var apkUpdateLine = regexp.MustCompile(`^(.+)-([0-9][^\s<]*)\s+<\s+(\S+)$`)
+
+func parsePacmanUpdates(lines []string) []client.Update {
+	updates := []client.Update{}
+	for _, raw := range lines {
+		match := pacmanUpdateLine.FindStringSubmatch(strings.TrimSpace(raw))
+		if match == nil {
+			continue
+		}
+		updates = append(updates, systemUpdate(match[1], match[2], match[3], "pacman", false))
+	}
+	return updates
+}
+
+func parseAPTUpdates(out string) []client.Update {
+	updates := []client.Update{}
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "Inst ") {
+			continue
+		}
+		match := aptInstLine.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		name := match[1]
+		if idx := strings.LastIndex(name, ":"); idx > 0 {
+			name = name[:idx]
+		}
+		security := strings.Contains(strings.ToLower(line), "security")
+		updates = append(updates, systemUpdate(name, match[2], match[3], "apt", security))
+	}
+	return updates
+}
+
+func parseDNFUpdates(out string) []client.Update {
+	updates := []client.Update{}
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" ||
+			strings.HasPrefix(line, "Last metadata") ||
+			strings.HasPrefix(line, "Obsoleting") ||
+			strings.HasPrefix(line, "Security:") ||
+			strings.HasPrefix(line, "Bugfix:") ||
+			strings.HasPrefix(line, "Enhancement:") ||
+			strings.HasPrefix(line, "New:") ||
+			strings.HasPrefix(line, "Package ") ||
+			strings.HasPrefix(line, "====") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !looksLikeVersion(fields[1]) {
+			continue
+		}
+		name := fields[0]
+		if idx := strings.LastIndex(name, "."); idx > 0 && isKnownArch(name[idx+1:]) {
+			name = name[:idx]
+		}
+		security := strings.Contains(strings.ToLower(line), "security")
+		updates = append(updates, systemUpdate(name, "", fields[1], "dnf", security))
+	}
+	return updates
+}
+
+func parseZypperUpdates(out string) []client.Update {
+	updates := []client.Update{}
+	for _, raw := range strings.Split(out, "\n") {
+		fields := strings.Split(raw, "|")
+		if len(fields) < 5 {
+			continue
+		}
+		for i := range fields {
+			fields[i] = strings.TrimSpace(fields[i])
+		}
+		if strings.EqualFold(fields[0], "v") || fields[2] == "" || !looksLikeVersion(fields[4]) {
+			continue
+		}
+		security := strings.Contains(strings.ToLower(fields[1]), "security")
+		updates = append(updates, systemUpdate(fields[2], fields[3], fields[4], "zypper", security))
+	}
+	return updates
+}
+
+func parseAPKUpdates(out string) []client.Update {
+	updates := []client.Update{}
+	for _, raw := range strings.Split(out, "\n") {
+		match := apkUpdateLine.FindStringSubmatch(strings.TrimSpace(raw))
+		if match == nil {
+			continue
+		}
+		updates = append(updates, systemUpdate(match[1], match[2], match[3], "apk", false))
+	}
+	return updates
+}
+
+func systemUpdate(name, current, target, manager string, security bool) client.Update {
+	return client.Update{
+		PackageName: strings.TrimSpace(name), CurrentVersion: strings.TrimSpace(current),
+		TargetVersion: strings.TrimSpace(target), Severity: "medium",
+		AdvisoryID: "OS-UPDATE:" + manager, IsSecurity: security, SourceManager: manager,
+	}
+}
+
+func looksLikeVersion(value string) bool {
+	hasDigit := false
+	hasDot := false
+	for _, r := range value {
+		if r >= '0' && r <= '9' {
+			hasDigit = true
+		}
+		if r == '.' || r == '-' {
+			hasDot = true
+		}
+	}
+	return hasDigit && hasDot
+}
+
+func isKnownArch(value string) bool {
+	switch value {
+	case "x86_64", "x86", "i686", "i386", "aarch64", "armv7hl", "noarch", "src":
+		return true
+	default:
+		return false
+	}
+}
+
 func pendingUpdatesClear(ctx context.Context) bool {
 	if _, err := exec.LookPath("apt-get"); err == nil {
 		out, err := commandOutput(ctx, 12*time.Second, "apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade")
@@ -433,11 +591,51 @@ func pendingUpdatesClear(ctx context.Context) bool {
 		out, err := commandOutput(ctx, 12*time.Second, "apk", "version", "-l", "<")
 		return err == nil && strings.TrimSpace(out) == ""
 	}
+	if _, err := exec.LookPath("checkupdates"); err == nil {
+		updates, err := pacmanUpdates(ctx)
+		return err == nil && len(updates) == 0
+	}
 	if _, err := exec.LookPath("pacman"); err == nil {
-		out, err := commandOutput(ctx, 12*time.Second, "pacman", "-Qu")
-		return err == nil && strings.TrimSpace(out) == ""
+		updates, err := pacmanUpdates(ctx)
+		return err == nil && len(updates) == 0
 	}
 	return true
+}
+
+// pacmanUpdates asks pacman-contrib's checkupdates first. It syncs a temporary
+// database and needs no root, so it sees updates that `pacman -Qu` cannot when
+// the system sync database is stale. The fallback still works on minimal
+// installs without pacman-contrib.
+func pacmanUpdates(ctx context.Context) ([]string, error) {
+	for _, command := range [][]string{{"checkupdates"}, {"pacman", "-Qu"}} {
+		if _, err := exec.LookPath(command[0]); err != nil {
+			continue
+		}
+		timeout := 25 * time.Second
+		if command[0] == "pacman" {
+			timeout = 12 * time.Second
+		}
+		out, err := commandOutput(ctx, timeout, command[0], command[1:]...)
+		updates := []string{}
+		for _, line := range strings.Split(out, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				updates = append(updates, line)
+			}
+		}
+		if len(updates) > 0 {
+			return updates, nil
+		}
+		if err == nil {
+			return nil, nil
+		}
+		// checkupdates exits non-zero when the mirror has nothing newer;
+		// pacman -Qu exits 1 when no package needs an upgrade. Both are clear.
+		if exit, ok := err.(*exec.ExitError); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 2) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return nil, nil
 }
 
 func pendingUpdatesEvidence(ctx context.Context) string {
@@ -449,6 +647,28 @@ func pendingUpdatesEvidence(ctx context.Context) string {
 	if _, err := exec.LookPath("dnf"); err == nil {
 		out, _ := commandOutput(ctx, 20*time.Second, "dnf", "-q", "check-update")
 		return truncate(out, 1200)
+	}
+	if _, err := exec.LookPath("checkupdates"); err == nil {
+		updates, err := pacmanUpdates(ctx)
+		if err != nil {
+			return "Update check failed: " + err.Error()
+		}
+		if len(updates) == 0 {
+			return "checkupdates reports no pending package upgrades"
+		}
+		return strconv.Itoa(len(updates)) + " package(s) upgradable via pacman:\n" +
+			truncate(strings.Join(updates, "\n"), 1200)
+	}
+	if _, err := exec.LookPath("pacman"); err == nil {
+		updates, err := pacmanUpdates(ctx)
+		if err != nil {
+			return "Update check failed: " + err.Error()
+		}
+		if len(updates) == 0 {
+			return "pacman reports no pending package upgrades"
+		}
+		return strconv.Itoa(len(updates)) + " package(s) upgradable via pacman:\n" +
+			truncate(strings.Join(updates, "\n"), 1200)
 	}
 	return "Package manager update check completed"
 }

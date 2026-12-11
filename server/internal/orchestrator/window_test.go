@@ -72,6 +72,45 @@ func TestInWindowAndNextOpening(t *testing.T) {
 	}
 }
 
+func TestRingTimezoneWindow(t *testing.T) {
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Skipf("tzdata unavailable: %v", err)
+	}
+	// Friday 15:00 in India is 09:30 UTC. The same instant must open a
+	// "0 15 * * 5" window in Asia/Kolkata but not in UTC.
+	at := time.Date(2026, 12, 11, 9, 35, 0, 0, time.UTC)
+	gate := EvaluatePushIn("in_progress", "0 15 * * 5", at, kolkata)
+	if !gate.Allowed || !gate.WithinWindow {
+		t.Fatalf("15:00 Friday in Asia/Kolkata should be open, gate = %+v", gate)
+	}
+	utcGate := EvaluatePushIn("in_progress", "0 15 * * 5", at, time.UTC)
+	if !utcGate.Allowed || utcGate.WithinWindow {
+		t.Fatalf("09:35 UTC is not the 15:00 UTC window, gate = %+v", utcGate)
+	}
+	nextUTC := utcGate.NextOpening.In(time.UTC)
+	if nextUTC.Weekday() != time.Friday || nextUTC.Hour() != 15 || nextUTC.Minute() != 0 {
+		t.Fatalf("next UTC opening = %s", nextUTC)
+	}
+	// At 14:30 in India the window is still closed and the next opening is
+	// 15:00 on the ring's clock, not 15:00 UTC.
+	before := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	queued := EvaluatePushIn("in_progress", "0 15 * * 5", before, kolkata)
+	if queued.WithinWindow {
+		t.Fatalf("14:30 IST should be outside the 15:00 window, gate = %+v", queued)
+	}
+	next := queued.NextOpening.In(kolkata)
+	if next.Weekday() != time.Friday || next.Hour() != 15 || next.Minute() != 0 {
+		t.Fatalf("next opening in the ring zone = %s", next)
+	}
+	if loc, label := ResolveLocation("Asia/Kolkata"); loc == nil || label != "Asia/Kolkata" {
+		t.Fatalf("resolve zone = %v %q", loc, label)
+	}
+	if _, label := ResolveLocation("not/a-zone"); label != "UTC" {
+		t.Fatalf("invalid zone should fall back to UTC, got %q", label)
+	}
+}
+
 func TestEvaluatePush(t *testing.T) {
 	spec := "0 2 * * 6"
 	inside := time.Date(2026, 12, 5, 2, 30, 0, 0, time.UTC)
@@ -91,6 +130,9 @@ func TestEvaluatePush(t *testing.T) {
 	}
 	if gate := EvaluatePush("rolled_back", spec, inside); gate.Allowed {
 		t.Fatalf("rolled-back ring must not dispatch: %+v", gate)
+	}
+	if gate := EvaluatePush("complete", spec, inside); !gate.Allowed {
+		t.Fatalf("a complete ring must accept a new patch and start a new rollout: %+v", gate)
 	}
 }
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  BookOpen,
   CalendarClock,
   ChevronRight,
   CirclePause,
@@ -9,47 +10,108 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Timer,
   TriangleAlert,
   Zap,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { createRing, ringAction, updateRing } from "@/lib/api";
+import { browserTimezone, createRing, loadRingActivity, ringAction, updateRing } from "@/lib/api";
 import {
   cronDescription,
   humanStatus,
   rebootPolicyLabel,
   relTime,
   ringLabel,
-  severityTone,
   statusTone,
 } from "@/lib/format";
-import type { Patch, Ring } from "@/lib/types";
+import type { Ring } from "@/lib/types";
 import { Badge, Card, EmptyState, Modal, ProgressBar, toneBg } from "@/components/ui";
 import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
+
+function windowLabel(ring: Ring): string {
+  if (ring.within_window) return "Open now";
+  if (!ring.next_window) return "No next opening";
+  try {
+    return new Date(ring.next_window).toLocaleString(undefined, {
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: ring.timezone || undefined,
+    });
+  } catch {
+    return relTime(ring.next_window);
+  }
+}
+
+function taskWhen(iso?: string | null): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "—";
+  if (at.getTime() > Date.now() + 60_000) {
+    return `from ${at.toLocaleString(undefined, {
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })}`;
+  }
+  return relTime(iso);
+}
+
+function taskKind(kind: string): string {
+  switch (kind) {
+    case "INSTALL_PATCH":
+      return "Install";
+    case "ROLLBACK_PATCH":
+      return "Rollback";
+    case "DOWNLOAD_PATCH":
+      return "Download";
+    default:
+      return kind.replace(/_/g, " ").toLowerCase();
+  }
+}
+
+function firstLine(text?: string): string {
+  return (text ?? "").split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+}
 
 export function Rings() {
   const fleet = useFleet();
   const shell = useShell();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { rings, nodes } = fleet.snapshot;
+  const { rings } = fleet.snapshot;
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<Ring | "new" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [filter, setFilter] = useState<"all" | "active" | "errors">("all");
   const [form, setForm] = useState({
     name: "",
     priority_order: 1,
     auto_approve_severity: "critical",
     maintenance_window_cron: "0 2 * * 6",
+    timezone: browserTimezone(),
     max_failure_percent_threshold: 8,
     reboot_policy: "prompt_user_deferrable",
   });
+
+  const activityQuery = useQuery({
+    queryKey: ["ring-activity"],
+    queryFn: () => loadRingActivity(80),
+    refetchInterval: 5_000,
+    staleTime: 0,
+    retry: false,
+  });
+  const activity = activityQuery.data?.activity ?? [];
+  const summary = activityQuery.data?.summary;
+  const failedTasks = activity.filter((task) => task.status === "failed");
+  const activeTasks = activity.filter((task) => task.status === "pending" || task.status === "running");
+  const shownTasks = filter === "errors" ? failedTasks : filter === "active" ? activeTasks : activity;
 
   const openNew = () => {
     setForm({
@@ -57,6 +119,7 @@ export function Rings() {
       priority_order: rings.length + 1,
       auto_approve_severity: "critical",
       maintenance_window_cron: "0 2 * * 6",
+      timezone: browserTimezone(),
       max_failure_percent_threshold: 8,
       reboot_policy: "prompt_user_deferrable",
     });
@@ -69,6 +132,7 @@ export function Rings() {
       priority_order: ring.priority_order,
       auto_approve_severity: ring.auto_approve_severity,
       maintenance_window_cron: ring.maintenance_window_cron,
+      timezone: ring.timezone || browserTimezone(),
       max_failure_percent_threshold: ring.max_failure_percent_threshold,
       reboot_policy: ring.reboot_policy,
     });
@@ -84,8 +148,15 @@ export function Rings() {
     try {
       if (editing === "new") await createRing(form);
       else if (editing) await updateRing(editing.id, form);
-      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
-      toast.push(editing === "new" ? "Ring created" : "Ring updated", `${form.name} now uses the ${form.maintenance_window_cron} window with a ${form.max_failure_percent_threshold}% failure budget.`, "success");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["fleet"] }),
+        queryClient.invalidateQueries({ queryKey: ["ring-activity"] }),
+      ]);
+      toast.push(
+        editing === "new" ? "Ring created" : "Ring updated",
+        `${form.name} runs ${form.maintenance_window_cron} in ${form.timezone}. Queued installs were re-timed to the new window.`,
+        "success",
+      );
       setEditing(null);
     } catch (error) {
       toast.push("Could not save ring", error instanceof Error ? error.message : String(error), "error");
@@ -94,12 +165,24 @@ export function Rings() {
     }
   };
 
-  const act = async (ring: Ring, action: "pause" | "resume" | "rollback") => {
+  const act = async (ring: Ring, action: "pause" | "resume" | "retry" | "rollback") => {
     setBusy(`${ring.id}:${action}`);
     try {
-      await ringAction(ring.id, action);
-      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
-      toast.push(`Ring ${action}d`, `${ring.name} accepted the ${action} request.`, "success");
+      const outcome = (await ringAction(ring.id, action)) as {
+        reason?: string;
+        updated?: number;
+        state?: string;
+      };
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["fleet"] }),
+        queryClient.invalidateQueries({ queryKey: ["ring-activity"] }),
+      ]);
+      const verb = action === "retry" ? "retried" : `${action}d`;
+      toast.push(
+        `${ring.name} ${verb}`,
+        outcome.reason ?? `${ring.name} accepted the ${action} request.`,
+        "success",
+      );
     } catch (error) {
       toast.push(`Could not ${action} ${ring.name}`, error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -107,26 +190,22 @@ export function Rings() {
     }
   };
 
-  const jobs = useMemo(() => {
-    const rows: Array<{ patch: Patch; hostname: string; ringId: string }> = [];
-    nodes.forEach((node) =>
-      (node.patches ?? []).forEach((patch) => rows.push({ patch, hostname: node.hostname, ringId: node.ring_id })),
-    );
-    const weight: Record<string, number> = { installing: 0, failed: 1, pending: 2, approved: 3, cached_ready: 4, scheduled: 5, installed: 6 };
-    return rows
-      .sort((a, b) => (weight[a.patch.status] ?? 9) - (weight[b.patch.status] ?? 9))
-      .slice(0, 10);
-  }, [nodes]);
-
   const windows = useMemo(() => ringWindows(rings), [rings]);
-  const totalFailures = rings.reduce((sum, ring) => sum + ring.failures, 0);
+  const totalFailures = summary?.failed ?? rings.reduce((sum, ring) => sum + ring.failed_tasks, 0);
+  const totalQueued = summary?.pending ?? rings.reduce((sum, ring) => sum + ring.pending_tasks, 0);
+  const totalRunning = summary?.running ?? rings.reduce((sum, ring) => sum + ring.running_tasks, 0);
+  const liveRings = rings.filter((ring) => ring.state === "in_progress").length;
 
   return (
     <>
       <PageHeader
         title="Patch rings"
-        subtitle="Staged rollout rings, maintenance windows and failure budgets"
-        badges={<Badge tone={rings.length ? "accent" : "blue"} dot>{rings.length ? "LIVE" : "NO RINGS YET"}</Badge>}
+        subtitle="Staged rollouts, live task activity, maintenance windows and errors"
+        badges={
+          <Badge tone={totalFailures ? "amber" : rings.length ? "accent" : "blue"} dot>
+            {liveRings ? `${liveRings} LIVE ROLLOUT${liveRings === 1 ? "" : "S"}` : rings.length ? "LIVE" : "NO RINGS YET"}
+          </Badge>
+        }
         actions={
           <>
             <button className="btn" onClick={() => shell.navigate("deploy")}>
@@ -139,6 +218,33 @@ export function Rings() {
         }
       />
 
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-raised/30 px-4 py-2.5">
+        <BookOpen className="h-4 w-4 shrink-0 text-blue" />
+        <p className="min-w-0 flex-1 text-[10.5px] leading-relaxed text-muted">
+          <span className="font-semibold text-ink">Canary → Pilot → Production.</span> New endpoints enroll in
+          Canary. Approving and pushing in one ring does not install anything in the next: move endpoints
+          forward, then approve and push there. A completed ring stays quiet until new work is queued.
+        </p>
+        <button className="btn h-8 shrink-0" onClick={() => shell.navigate("guide")}>
+          Read the runbook <ChevronRight className="h-3 w-3" />
+        </button>
+      </div>
+
+      <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {[
+          { label: "Live rollouts", value: liveRings, tone: "text-accent", hint: "Rings in progress" },
+          { label: "Queued tasks", value: totalQueued, tone: "text-blue", hint: "Waiting for a window or agent" },
+          { label: "Running now", value: totalRunning, tone: "text-accent", hint: "Claimed by an agent" },
+          { label: "Task errors", value: totalFailures, tone: totalFailures ? "text-danger" : "text-soft", hint: "Failed installs with output below" },
+        ].map((item) => (
+          <div key={item.label} className="panel px-3.5 py-3">
+            <div className="text-[10px] uppercase tracking-wide text-muted">{item.label}</div>
+            <div className={`mt-1 text-[22px] font-semibold leading-none tabular ${item.tone}`}>{item.value}</div>
+            <div className="mt-1 text-[9.5px] text-faint">{item.hint}</div>
+          </div>
+        ))}
+      </div>
+
       {rings.length === 0 ? (
         <EmptyState
           title="No rollout rings"
@@ -150,6 +256,9 @@ export function Rings() {
           {rings.map((ring, index) => {
             const tone = index === 0 ? "violet" : index === 1 ? "blue" : "accent";
             const paused = ring.state === "paused";
+            const live = ring.state === "in_progress";
+            const canStart = ring.state === "scheduled" || ring.state === "rolled_back";
+            const startAction = ring.state === "rolled_back" ? "retry" : "resume";
             return (
               <div key={ring.id} className="panel relative flex flex-col overflow-hidden p-4">
                 <div className={`absolute inset-x-0 top-0 h-0.5 ${toneBg[tone]} opacity-80`} />
@@ -166,33 +275,57 @@ export function Rings() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Badge tone={paused ? "amber" : "accent"} dot>{humanStatus(ring.state)}</Badge>
+                    <Badge tone={paused ? "amber" : live ? "accent" : "neutral"} dot>{humanStatus(ring.state)}</Badge>
                     <button className="btn-ghost h-6 w-6 p-0" onClick={() => openEdit(ring)} title="Edit this ring" aria-label={`Edit ${ring.name}`}>
                       <Pencil className="h-3 w-3" />
                     </button>
                   </div>
                 </div>
 
+                {live && (
+                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent/[0.04] px-2.5 py-1.5 text-[10px] text-accent">
+                    <span className="relative flex h-1.5 w-1.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
+                    </span>
+                    Live rollout{ring.started_at ? ` · started ${relTime(ring.started_at)}` : ""}
+                  </div>
+                )}
+
                 <div className="mt-4 flex items-end justify-between">
                   <div>
                     <div className="text-[26px] font-semibold leading-none text-ink tabular">{Math.round(ring.progress)}%</div>
-                    <div className="mt-1 text-[10px] text-muted">{ring.completed_patches} of {ring.total_patches} patches</div>
+                    <div className="mt-1 text-[10px] text-muted">{ring.completed_patches} of {ring.total_patches} patches installed</div>
                   </div>
                   <div className="text-right text-[10px] text-muted">
-                    <div className={ring.failures > 0 ? "text-amber" : ""}>{ring.failures} failure{ring.failures === 1 ? "" : "s"}</div>
+                    <div className={ring.failed_tasks > 0 ? "text-danger" : ""}>{ring.failed_tasks} failed task{ring.failed_tasks === 1 ? "" : "s"}</div>
                     <div>{ring.max_failure_percent_threshold}% budget</div>
                   </div>
                 </div>
                 <ProgressBar
                   value={ring.progress}
-                  tone={paused ? "amber" : "accent"}
+                  tone={paused ? "amber" : totalFailures && ring.failed_tasks ? "danger" : "accent"}
                   className="mt-2 h-2"
                 />
 
-                <dl className="mt-4 space-y-2 border-t border-softline pt-3 text-[10.5px]">
+                <div className="mt-3 grid grid-cols-4 gap-1 rounded-lg border border-line bg-raised/30 p-1.5 text-center">
+                  {[
+                    ["Queued", ring.pending_tasks, "text-blue"],
+                    ["Running", ring.running_tasks, "text-accent"],
+                    ["Done", ring.succeeded_tasks, "text-soft"],
+                    ["Failed", ring.failed_tasks, ring.failed_tasks ? "text-danger" : "text-soft"],
+                  ].map(([label, value, color]) => (
+                    <div key={String(label)}>
+                      <div className={`text-[13px] font-semibold leading-none tabular ${color}`}>{value}</div>
+                      <div className="mt-1 text-[8.5px] uppercase tracking-wide text-faint">{label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <dl className="mt-3 space-y-2 border-t border-softline pt-3 text-[10.5px]">
                   <div className="flex items-center justify-between gap-2">
                     <dt className="inline-flex items-center gap-1.5 text-muted"><CalendarClock className="h-3 w-3" /> Window</dt>
-                    <dd className="text-soft">{cronDescription(ring.maintenance_window_cron)}</dd>
+                    <dd className="text-right text-soft">{cronDescription(ring.maintenance_window_cron)} <span className="text-faint">· {ring.timezone}</span></dd>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <dt className="inline-flex items-center gap-1.5 text-muted"><Zap className="h-3 w-3" /> Auto-approve</dt>
@@ -204,7 +337,7 @@ export function Rings() {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <dt className="inline-flex items-center gap-1.5 text-muted"><Timer className="h-3 w-3" /> Next window</dt>
-                    <dd className="text-soft">{ring.within_window ? "Open now" : relTime(ring.next_window)}</dd>
+                    <dd className="text-soft">{windowLabel(ring)}</dd>
                   </div>
                 </dl>
 
@@ -215,19 +348,41 @@ export function Rings() {
                   </div>
                 )}
 
+                {ring.last_error && (
+                  <details className="mt-2 rounded-lg border border-danger/25 bg-danger/[0.04] px-2.5 py-2 text-[10px] leading-relaxed text-danger">
+                    <summary className="cursor-pointer list-none">
+                      <span className="inline-flex items-center gap-1.5">
+                        <TriangleAlert className="h-3 w-3" />
+                        {ring.failed_tasks} failed task{ring.failed_tasks === 1 ? "" : "s"}
+                        {ring.last_error_at ? ` · last ${relTime(ring.last_error_at)}` : ""}
+                      </span>
+                    </summary>
+                    <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] text-danger/90">{ring.last_error}</pre>
+                  </details>
+                )}
+
                 <div className="mt-auto flex gap-2 pt-4">
                   {paused ? (
                     <button className="btn-primary h-8 flex-1" onClick={() => act(ring, "resume")} disabled={busy !== null}>
                       {busy === `${ring.id}:resume` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
                       Resume
                     </button>
-                  ) : (
+                  ) : live ? (
                     <button className="btn h-8 flex-1" onClick={() => act(ring, "pause")} disabled={busy !== null}>
                       {busy === `${ring.id}:pause` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CirclePause className="h-3 w-3" />}
                       Pause
                     </button>
+                  ) : canStart ? (
+                    <button className="btn-primary h-8 flex-1" onClick={() => act(ring, startAction)} disabled={busy !== null}>
+                      {busy === `${ring.id}:${startAction}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                      {ring.state === "rolled_back" ? "Retry rollout" : "Start rollout"}
+                    </button>
+                  ) : (
+                    <button className="btn h-8 flex-1" disabled title="Push a new approved patch to start this ring again">
+                      Rollout complete
+                    </button>
                   )}
-                  <button className="btn h-8" onClick={() => act(ring, "rollback")} disabled={busy !== null} title="Rollback the last failed cycle">
+                  <button className="btn h-8" onClick={() => act(ring, "rollback")} disabled={busy !== null} title="Rollback installed and scheduled patches in this ring">
                     <History className="h-3 w-3" /> Rollback
                   </button>
                   <button className="btn h-8" onClick={() => shell.navigate("endpoints")} title="Review endpoints">
@@ -242,53 +397,127 @@ export function Rings() {
 
       <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Card
-          title="Job progress"
-          subtitle="The most recent patch tasks, in the order the agent sees them"
+          title="Live rollout activity"
+          subtitle="Queued, running and finished agent tasks, refreshed every five seconds"
           className="xl:col-span-8"
           bodyClass="p-0"
-          action={<Badge tone={totalFailures ? "amber" : "accent"}>{totalFailures} failure{totalFailures === 1 ? "" : "s"}</Badge>}
+          action={
+            <div className="flex items-center gap-1">
+              {[
+                ["all", "All", activity.length],
+                ["active", "Active", activeTasks.length],
+                ["errors", "Errors", failedTasks.length],
+              ].map(([value, label, count]) => (
+                <button
+                  key={String(value)}
+                  className={`rounded-md px-2 py-1 text-[9.5px] font-medium ${filter === value ? "bg-raised text-ink" : "text-muted hover:text-soft"}`}
+                  onClick={() => setFilter(value as "all" | "active" | "errors")}
+                >
+                  {label} {count}
+                </button>
+              ))}
+              <button
+                className="btn-ghost h-6 w-6 p-0"
+                onClick={() => {
+                  void activityQuery.refetch();
+                  void fleet.refresh();
+                }}
+                title="Refresh now"
+              >
+                {activityQuery.isFetching ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+              </button>
+            </div>
+          }
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px]">
+            <table className="w-full min-w-[860px]">
               <thead className="border-b border-softline bg-raised/30">
                 <tr>
-                  <th className="table-head px-4 py-2.5">Package</th>
+                  <th className="table-head px-4 py-2.5">Task</th>
                   <th className="table-head px-4 py-2.5">Endpoint</th>
                   <th className="table-head px-4 py-2.5">Ring</th>
-                  <th className="table-head px-4 py-2.5">Severity</th>
                   <th className="table-head px-4 py-2.5">Status</th>
-                  <th className="table-head px-4 py-2.5">Exit</th>
+                  <th className="table-head px-4 py-2.5">When</th>
+                  <th className="table-head px-4 py-2.5">Result</th>
                 </tr>
               </thead>
               <tbody>
-                {jobs.map(({ patch, hostname, ringId }) => (
-                  <tr key={patch.id} className="border-b border-softline last:border-0">
+                {shownTasks.map((task) => (
+                  <tr key={task.id} className="border-b border-softline last:border-0 align-top">
                     <td className="px-4 py-2.5">
-                      <div className="max-w-[220px] truncate text-[11.5px] font-medium text-ink">{patch.package_name}</div>
-                      <div className="text-[9.5px] text-muted">{patch.advisory_id}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] uppercase tracking-wide text-faint">{taskKind(task.kind)}</span>
+                        <span className="max-w-[180px] truncate text-[11.5px] font-medium text-ink">{task.package_name || "—"}</span>
+                      </div>
+                      <div className="text-[9.5px] text-muted">{task.advisory_id || task.target_version || "—"}</div>
                     </td>
-                    <td className="px-4 py-2.5 text-[11px] text-soft">{hostname}</td>
+                    <td className="px-4 py-2.5 text-[11px] text-soft">{task.hostname}</td>
+                    <td className="px-4 py-2.5"><Badge>{ringLabel(rings, task.ring_id)}</Badge></td>
                     <td className="px-4 py-2.5">
-                      <Badge>{ringLabel(rings, ringId)}</Badge>
+                      <Badge tone={statusTone(task.status)} dot>{humanStatus(task.status)}</Badge>
+                      {task.status === "failed" && task.output && (
+                        <div className="mt-1 max-w-[180px] whitespace-pre-wrap break-words text-[9px] leading-snug text-danger/90">{firstLine(task.output)}</div>
+                      )}
                     </td>
+                    <td className="px-4 py-2.5 text-[10px] text-muted">{taskWhen(task.finished_at ?? task.claimed_at ?? task.available_at)}</td>
                     <td className="px-4 py-2.5">
-                      <Badge tone={severityTone(patch.severity)}>{patch.severity}</Badge>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <Badge tone={statusTone(patch.status)} dot>{humanStatus(patch.status)}</Badge>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-[10px] text-muted">
-                      {patch.exit_code == null ? "—" : patch.exit_code}
+                      {task.status === "failed" && task.exit_code === 0 ? (
+                        <span className="font-mono text-[10px] text-danger">verification failed</span>
+                      ) : task.exit_code != null ? (
+                        <span className={`font-mono text-[10px] ${task.exit_code === 0 ? "text-accent" : "text-danger"}`}>exit {task.exit_code}</span>
+                      ) : null}
+                      {task.output ? (
+                        <details className="mt-1">
+                          <summary className="cursor-pointer text-[9.5px] text-muted">Output</summary>
+                          <pre className="mt-1 max-h-32 max-w-[280px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/30 p-2 font-mono text-[9px] text-soft">{task.output}</pre>
+                        </details>
+                      ) : (
+                        task.exit_code == null && <span className="text-[10px] text-faint">—</span>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {jobs.length === 0 && <div className="p-4"><EmptyState title="No patch jobs" body="Approve a patch on an endpoint to create a task for this ring." /></div>}
+          {shownTasks.length === 0 && (
+            <div className="p-4">
+              <EmptyState
+                title={filter === "errors" ? "No rollout errors" : filter === "active" ? "No active tasks" : "No rollout tasks yet"}
+                body={filter === "errors" ? "Failed installs and rollbacks appear here with the agent's own output." : "Push approved patches to a ring. Queued, running and finished tasks appear here automatically."}
+              />
+            </div>
+          )}
         </Card>
 
         <div className="space-y-3 xl:col-span-4">
+          <Card
+            title="Rollout errors"
+            subtitle="The agent's own output from failed tasks"
+            action={<Badge tone={failedTasks.length ? "danger" : "accent"} dot>{failedTasks.length ? `${failedTasks.length} OPEN` : "NONE"}</Badge>}
+          >
+            {failedTasks.length === 0 ? (
+              <div className="rounded-lg border border-line bg-raised/40 px-3 py-3 text-[10.5px] leading-relaxed text-muted">
+                No failed installs or rollbacks in the latest tasks. If a window is closed, queued work is waiting rather than failing.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {failedTasks.slice(0, 4).map((task) => (
+                  <details key={task.id} className="rounded-lg border border-danger/25 bg-danger/[0.04] px-2.5 py-2">
+                    <summary className="cursor-pointer list-none text-[10.5px] text-danger">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">{task.package_name || task.kind}</span>
+                        <span className="shrink-0 font-mono text-[9.5px]">{task.status === "failed" && task.exit_code === 0 ? "verification failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
+                      </div>
+                      <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)} · {relTime(task.finished_at ?? task.claimed_at)}</div>
+                    </summary>
+                    <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] leading-relaxed text-danger/90">{task.output || "The agent reported a failure without an output message."}</pre>
+                  </details>
+                ))}
+              </div>
+            )}
+          </Card>
+
           <Card title="How a rollout proceeds" subtitle="The orchestrator enforces this order">
             <ol className="space-y-2.5">
               {[
@@ -308,12 +537,12 @@ export function Rings() {
               ))}
             </ol>
             <div className="mt-3 rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
-              A push outside the window is queued with the next opening instead of being dropped. Every
-              pause and resume is written to the audit log.
+              A push outside the window is queued with the next opening. Editing a window re-times queued
+              work, and every pause, resume and failure is written to the audit log.
             </div>
           </Card>
 
-          <Card title="Maintenance windows" subtitle="Local time on the server">
+          <Card title="Maintenance windows" subtitle="Each ring's own timezone">
             <div className="grid grid-cols-7 gap-1">
               {["M", "T", "W", "T", "F", "S", "S"].map((day, index) => {
                 const slots = windows[index] ?? [];
@@ -336,8 +565,8 @@ export function Rings() {
               })}
             </div>
             <div className="mt-3 text-[10px] leading-relaxed text-muted">
-              Windows come from each ring's cron expression. A failure rate above the ring budget pauses
-              the rollout automatically.
+              Windows come from each ring's cron expression on that ring's clock. A failure rate above
+              the ring budget pauses the rollout automatically.
             </div>
           </Card>
         </div>
@@ -369,10 +598,17 @@ export function Rings() {
               <input id="ring-priority" className="input mt-1" type="number" min={0} value={form.priority_order} onChange={(event) => setForm({ ...form, priority_order: Number(event.target.value) })} />
             </div>
           </div>
-          <div>
-            <label className="label" htmlFor="ring-cron">Maintenance window (five-field cron)</label>
-            <input id="ring-cron" className="input mt-1 font-mono text-[11px]" value={form.maintenance_window_cron} onChange={(event) => setForm({ ...form, maintenance_window_cron: event.target.value })} placeholder="0 2 * * 6" />
-            <p className="mt-1 text-[9.5px] text-muted">Example: <span className="font-mono">0 2 * * 6</span> means 02:00 on Saturday, server local time.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="ring-cron">Maintenance window (five-field cron)</label>
+              <input id="ring-cron" className="input mt-1 font-mono text-[11px]" value={form.maintenance_window_cron} onChange={(event) => setForm({ ...form, maintenance_window_cron: event.target.value })} placeholder="0 2 * * 6" />
+              <p className="mt-1 text-[9.5px] text-muted">Example: <span className="font-mono">0 15 * * 5</span> means 15:00 every Friday.</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="ring-timezone">Timezone</label>
+              <input id="ring-timezone" className="input mt-1 font-mono text-[11px]" value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} placeholder="Asia/Kolkata" />
+              <p className="mt-1 text-[9.5px] text-muted">IANA name, detected from this browser. The cron is read on this clock.</p>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -395,7 +631,8 @@ export function Rings() {
             </select>
           </div>
           <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
-            A new ring starts with no endpoints. Map endpoints from the deploy/directory view or assign a ring to a node.
+            Changing the window or timezone re-times every queued install in this ring to the new opening.
+            A new ring starts with no endpoints; map endpoints from Deploy or assign a ring to a node.
           </div>
         </div>
       </Modal>

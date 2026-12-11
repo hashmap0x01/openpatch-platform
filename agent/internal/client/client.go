@@ -43,8 +43,12 @@ type Host struct {
 	IPAddress     string `json:"ip_address,omitempty"`
 	MACAddress    string `json:"mac_address,omitempty"`
 	AgentVersion  string `json:"agent_version,omitempty"`
-	NetworkMode   string `json:"network_mode,omitempty"`
-	PendingReboot bool   `json:"pending_reboot,omitempty"`
+	// AgentPrivilege is "root" when the agent can install system packages,
+	// otherwise "user". The console warns when a service is installed without
+	// the rights a patch agent needs.
+	AgentPrivilege string `json:"agent_privilege,omitempty"`
+	NetworkMode    string `json:"network_mode,omitempty"`
+	PendingReboot  bool   `json:"pending_reboot,omitempty"`
 }
 
 type App struct {
@@ -63,6 +67,19 @@ type Check struct {
 	Status          string `json:"status"`
 	Evidence        string `json:"evidence,omitempty"`
 	RemediationHint string `json:"remediation_hint,omitempty"`
+}
+
+// Update is one package upgrade the host's own update source reports. The
+// server turns these into available_patches rows so an operator can approve
+// and push a real system update without uploading an installer first.
+type Update struct {
+	PackageName    string `json:"package_name"`
+	CurrentVersion string `json:"current_version,omitempty"`
+	TargetVersion  string `json:"target_version"`
+	Severity       string `json:"severity,omitempty"`
+	AdvisoryID     string `json:"advisory_id,omitempty"`
+	IsSecurity     bool   `json:"is_security"`
+	SourceManager  string `json:"source_manager,omitempty"`
 }
 
 type RegisterResult struct {
@@ -92,6 +109,7 @@ type Task struct {
 	FileSize       int64  `json:"file_size_bytes"`
 	CacheID        string `json:"cache_id"`
 	DownloadURL    string `json:"download_url"`
+	FileName       string `json:"file_name,omitempty"`
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -144,6 +162,7 @@ func (c *Client) Register(ctx context.Context, token string, host Host) (*Regist
 		"os_version": host.OSVersion, "os_build": host.OSBuild, "kernel_version": host.KernelVersion,
 		"arch": host.Arch, "ip_address": host.IPAddress, "mac_address": host.MACAddress,
 		"agent_version": config.Version, "network_mode": host.NetworkMode, "ad_ou": host.ADOU,
+		"agent_privilege": host.AgentPrivilege,
 	}
 	var out RegisterResult
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/agents/register", "", payload, &out); err != nil {
@@ -231,12 +250,15 @@ func (c *Client) Heartbeat(ctx context.Context, host Host, pendingReboot bool) e
 		"status": "online", "pending_reboot": pendingReboot,
 		"ip_address": host.IPAddress, "os_build": host.OSBuild,
 		"agent_version": config.Version, "kernel_version": host.KernelVersion,
+		"agent_privilege": host.AgentPrivilege,
 	}
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/heartbeat", c.cfg.AgentSecret, payload, nil)
 }
 
-func (c *Client) Inventory(ctx context.Context, host Host, apps []App, checks []Check) error {
-	payload := map[string]any{"node_id": c.cfg.NodeID, "host": host, "apps": apps, "checks": checks}
+func (c *Client) Inventory(ctx context.Context, host Host, apps []App, checks []Check, updates []Update) error {
+	payload := map[string]any{
+		"node_id": c.cfg.NodeID, "host": host, "apps": apps, "checks": checks, "updates": updates,
+	}
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/inventory", c.cfg.AgentSecret, payload, nil)
 }
 
@@ -266,7 +288,10 @@ func (c *Client) Download(ctx context.Context, task Task) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	name := safeFilename(task.PackageName + "-" + task.TargetVersion + "-" + task.CacheID)
+	name := safeFilename(task.FileName)
+	if name == "" || name == "patch" {
+		name = safeFilename(task.PackageName + "-" + task.TargetVersion + "-" + task.CacheID)
+	}
 	finalPath := filepath.Join(dir, name)
 	partPath := finalPath + ".part"
 	if matchesSHA256(finalPath, task.SHA256) {

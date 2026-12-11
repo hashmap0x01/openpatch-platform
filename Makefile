@@ -1,6 +1,6 @@
 # OpenPatch developer shortcuts. Run from the repository root.
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents init up down logs ps migrate server web web-dev check check-fast
+.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -11,6 +11,7 @@ help:
 	@echo "migrate    apply SQL migrations to the running database"
 	@echo "server     build the dashboard and agents, then run the Go server on :3000"
 	@echo "agents     cross-build linux/macOS/Windows agent binaries into dist/agent"
+	@echo "agent-root install this machine's agent as a root systemd/launchd service (asks sudo)"
 	@echo "web        build the React dashboard into web/dist"
 	@echo "web-dev    run the Vite dev server on :5173 (proxies /api to :3000)"
 	@echo "check      run the full release guard (builds, tests, secrets)"
@@ -41,6 +42,11 @@ agents:
 # Keep a current-platform copy for `./openpatch-agent version` and quick tests.
 agent:
 	cd agent && go build -o ../openpatch-agent .
+
+# Install the agent on this computer as a root system service. The server must
+# already be running on :3000 and .env must hold OPENPATCH_ADMIN_TOKEN.
+agent-root:
+	./scripts/install-agent-root.sh
 
 bundle:
 	rm -rf server/internal/webui/dist

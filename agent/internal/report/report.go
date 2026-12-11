@@ -17,9 +17,10 @@ import (
 )
 
 type Snapshot struct {
-	Host   client.Host
-	Apps   []client.App
-	Checks []client.Check
+	Host    client.Host
+	Apps    []client.App
+	Checks  []client.Check
+	Updates []client.Update
 }
 
 func Collect(ctx context.Context) Snapshot {
@@ -33,18 +34,53 @@ func Collect(ctx context.Context) Snapshot {
 		checks = []client.Check{}
 	}
 	host.PendingReboot, _ = pendingReboot(ctx)
-	return Snapshot{Host: host, Apps: apps, Checks: checks}
+	return Snapshot{Host: host, Apps: apps, Checks: checks, Updates: collectUpdatesCached(ctx)}
+}
+
+// Update scans talk to package mirrors and can take several seconds, while a
+// heartbeat runs every 30 seconds. Cache the result so a slow mirror is not
+// contacted on every heartbeat; an install invalidates the cache so the next
+// inventory reflects the new package set immediately.
+var updateCache struct {
+	at    time.Time
+	items []client.Update
+}
+
+const updateCacheTTL = 10 * time.Minute
+
+func collectUpdatesCached(ctx context.Context) []client.Update {
+	if !updateCache.at.IsZero() && time.Since(updateCache.at) < updateCacheTTL {
+		return updateCache.items
+	}
+	items, err := collectUpdates(ctx)
+	if err != nil {
+		items = []client.Update{}
+	}
+	if items == nil {
+		items = []client.Update{}
+	}
+	updateCache.at = time.Now()
+	updateCache.items = items
+	return items
+}
+
+// InvalidateUpdateCache forces the next Collect to ask the package manager
+// again, for example right after a successful install.
+func InvalidateUpdateCache() {
+	updateCache.at = time.Time{}
+	updateCache.items = nil
 }
 
 func baseHost() client.Host {
 	hostname, _ := os.Hostname()
 	host := client.Host{
-		Hostname:     hostname,
-		FQDN:         hostname,
-		OSType:       normaliseOS(runtime.GOOS),
-		Arch:         runtime.GOARCH,
-		AgentVersion: config.Version,
-		NetworkMode:  networkMode(),
+		Hostname:       hostname,
+		FQDN:           hostname,
+		OSType:         normaliseOS(runtime.GOOS),
+		Arch:           runtime.GOARCH,
+		AgentVersion:   config.Version,
+		AgentPrivilege: agentPrivilege(),
+		NetworkMode:    networkMode(),
 	}
 	if fqdn, err := commandOutput(context.Background(), 3*time.Second, "hostname", "-f"); err == nil && strings.TrimSpace(fqdn) != "" {
 		host.FQDN = strings.TrimSpace(fqdn)

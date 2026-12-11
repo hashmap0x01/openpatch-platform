@@ -89,7 +89,79 @@ func (r *Runner) install(ctx context.Context, task client.Task) Result {
 	if exitCode != 0 {
 		status = "failed"
 	}
-	return Result{Status: status, ExitCode: intPtr(exitCode), Output: truncate(string(output), 8000)}
+	text := string(output)
+	// A package manager can exit 0 while its mirror still serves the old
+	// version ("is up to date -- reinstalling"). Treat that as a failed patch
+	// instead of reporting a success that did not change the endpoint.
+	if status == "succeeded" && artifact == "" && isSystemUpdate(task) && task.TargetVersion != "" {
+		if actual, verifyErr := installedSystemVersion(ctx, task.PackageName); verifyErr == nil && actual != "" {
+			if !versionsEqual(actual, task.TargetVersion) {
+				status = "failed"
+				text += fmt.Sprintf("\n\nOpenPatch verification failed: installed version is %s, target was %s. "+
+					"The package source did not provide the target version; retry after the mirror syncs.", actual, task.TargetVersion)
+			}
+		}
+	}
+	return Result{Status: status, ExitCode: intPtr(exitCode), Output: truncate(text, 8000)}
+}
+
+func isSystemUpdate(task client.Task) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(task.AdvisoryID)), "OS-UPDATE:")
+}
+
+// installedSystemVersion asks the host's own package database what version is
+// installed now. It is deliberately read-only and bounded by its own timeout.
+func installedSystemVersion(ctx context.Context, packageName string) (string, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	run := func(binary string, args ...string) (string, error) {
+		raw, err := exec.CommandContext(queryCtx, binary, args...).Output()
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+
+	switch {
+	case exists("pacman"):
+		raw, err := run("pacman", "-Q", packageName)
+		if err != nil {
+			return "", err
+		}
+		fields := strings.Fields(raw)
+		if len(fields) >= 2 {
+			return fields[len(fields)-1], nil
+		}
+		return "", fmt.Errorf("unexpected pacman -Q output")
+	case exists("dpkg-query"):
+		return run("dpkg-query", "-W", "-f=${Version}", packageName)
+	case exists("rpm"):
+		raw, err := run("rpm", "-q", "--qf", "%{EPOCH}:%{VERSION}-%{RELEASE}", packageName)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimPrefix(raw, "(none):"), nil
+	case exists("apk"):
+		raw, err := run("apk", "info", "-v", packageName)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimPrefix(raw, packageName+"-"), nil
+	}
+	return "", fmt.Errorf("no package database found")
+}
+
+// versionsEqual compares the installed and target strings without inventing a
+// match. Epoch prefixes are normalised, but a real version difference stays
+// different.
+func versionsEqual(installed, target string) bool {
+	clean := func(value string) string {
+		value = strings.TrimSpace(value)
+		value = strings.TrimPrefix(value, "(none):")
+		value = strings.TrimPrefix(value, "0:")
+		return value
+	}
+	return clean(installed) == clean(target)
 }
 
 // rollback uses the uninstall or downgrade path the host platform actually
@@ -100,15 +172,31 @@ func (r *Runner) rollback(ctx context.Context, task client.Task) Result {
 	defer cancel()
 
 	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "linux":
-		cmd = linuxRollback(ctx, task)
-	case "windows":
-		cmd = windowsRollback(ctx, task)
-	case "darwin":
-		cmd = darwinRollback(ctx, task)
-	default:
-		return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unsupported operating system: " + runtime.GOOS}
+	// The built-in pipeline self-test is a signed, checksum-verified script, not
+	// a system package. Download the same artifact again and ask it to undo its
+	// single marker file, so rollback exercises the real task path too.
+	if strings.EqualFold(task.AdvisoryID, "OPENPATCH-SELFTEST") && task.CacheID != "" {
+		path, err := r.Client.Download(ctx, task)
+		if err != nil {
+			return Result{Status: "failed", ExitCode: intPtr(1), Output: "Download failed: " + err.Error()}
+		}
+		if runtime.GOOS == "windows" {
+			cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive",
+				"-ExecutionPolicy", "Bypass", "-File", path, "rollback")
+		} else {
+			cmd = exec.CommandContext(ctx, "/bin/sh", path, "rollback")
+		}
+	} else {
+		switch runtime.GOOS {
+		case "linux":
+			cmd = linuxRollback(ctx, task)
+		case "windows":
+			cmd = windowsRollback(ctx, task)
+		case "darwin":
+			cmd = darwinRollback(ctx, task)
+		default:
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unsupported operating system: " + runtime.GOOS}
+		}
 	}
 	if cmd == nil {
 		return Result{
@@ -209,13 +297,18 @@ func linuxInstall(ctx context.Context, task client.Task, artifact string) *exec.
 	if artifact == "" {
 		switch {
 		case exists("apt-get"):
-			return exec.CommandContext(ctx, "apt-get", "install", "-y", task.PackageName)
+			return exec.CommandContext(ctx, "sh", "-c",
+				"apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "+shellQuote(task.PackageName))
 		case exists("dnf"):
-			return exec.CommandContext(ctx, "dnf", "install", "-y", task.PackageName)
+			return exec.CommandContext(ctx, "dnf", "upgrade", "-y", task.PackageName)
+		case exists("zypper"):
+			return exec.CommandContext(ctx, "zypper", "--non-interactive", "update", task.PackageName)
 		case exists("apk"):
 			return exec.CommandContext(ctx, "apk", "add", task.PackageName)
 		case exists("pacman"):
-			return exec.CommandContext(ctx, "pacman", "-S", "--noconfirm", task.PackageName)
+			// The system sync database may be older than the update list, so
+			// refresh only the databases before installing the selected package.
+			return exec.CommandContext(ctx, "pacman", "-Sy", "--noconfirm", task.PackageName)
 		}
 		return nil
 	}
@@ -241,6 +334,9 @@ func linuxInstall(ctx context.Context, task client.Task, artifact string) *exec.
 
 func darwinInstall(ctx context.Context, task client.Task, artifact string) *exec.Cmd {
 	if artifact == "" {
+		if strings.HasPrefix(strings.ToUpper(task.AdvisoryID), "OS-UPDATE:") {
+			return exec.CommandContext(ctx, "softwareupdate", "--install", task.PackageName, "--no-restart")
+		}
 		if exists("brew") {
 			return exec.CommandContext(ctx, "brew", "install", task.PackageName)
 		}
@@ -258,6 +354,32 @@ func darwinInstall(ctx context.Context, task client.Task, artifact string) *exec
 
 func windowsInstall(ctx context.Context, task client.Task, artifact string) *exec.Cmd {
 	if artifact == "" {
+		if strings.HasPrefix(strings.ToUpper(task.AdvisoryID), "OS-UPDATE:WINDOWS") {
+			script := `
+$ErrorActionPreference = 'Stop'
+$title = $env:OPENPATCH_UPDATE_TITLE
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+$update = @($result.Updates) | Where-Object { $_.Title -eq $title } | Select-Object -First 1
+if (-not $update) { throw "Windows update not found: $title" }
+$collection = New-Object -ComObject Microsoft.Update.UpdateColl
+$collection.Add($update) | Out-Null
+if (-not $update.EulaAccepted) { $update.AcceptEula() }
+$downloader = $session.CreateUpdateDownloader()
+$downloader.Updates = $collection
+$null = $downloader.Download()
+$installer = $session.CreateUpdateInstaller()
+$installer.Updates = $collection
+$outcome = $installer.Install()
+Write-Output ("result code " + $outcome.ResultCode + ", reboot required " + $outcome.RebootRequired)
+if ($outcome.ResultCode -ne 2) { exit 1 }
+`
+			cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive",
+				"-ExecutionPolicy", "Bypass", "-Command", script)
+			cmd.Env = append(os.Environ(), "OPENPATCH_UPDATE_TITLE="+task.PackageName)
+			return cmd
+		}
 		if exists("winget.exe") {
 			return exec.CommandContext(ctx, "winget.exe", "install", "--id", task.PackageName,
 				"--silent", "--accept-package-agreements", "--accept-source-agreements")
@@ -283,6 +405,10 @@ func windowsInstall(ctx context.Context, task client.Task, artifact string) *exe
 func exists(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
 
 func intPtr(value int) *int {

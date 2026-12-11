@@ -79,6 +79,9 @@ func TestBuildEachMethod(t *testing.T) {
 		if method == MethodSSH && !strings.Contains(joined, "OPENPATCH_RING") {
 			t.Fatalf("ssh: ring not passed to the installer")
 		}
+		if method == MethodSSH && (!strings.Contains(joined, "sudo -n true") || !strings.Contains(joined, "sudo -n OPENPATCH_TOKEN")) {
+			t.Fatalf("ssh: deployment must require passwordless sudo for the root service")
+		}
 		if method == MethodWinRM && !strings.Contains(joined, "-Ring $Ring") {
 			t.Fatalf("winrm: ring not passed to the installer")
 		}

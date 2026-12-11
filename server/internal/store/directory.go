@@ -111,6 +111,75 @@ func (s *Store) resolveRingID(ctx context.Context, ring string) string {
 	return id
 }
 
+// DefaultRingID is the first stage of the rollout: the ring with the lowest
+// priority order. New endpoints enrol here so an unproven machine never joins
+// the widest group first. An empty string means the rings have not been
+// seeded yet, in which case enrollment stays unassigned rather than inventing
+// a ring.
+func (s *Store) DefaultRingID(ctx context.Context) string {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id FROM patch_rings
+		ORDER BY priority_order, name
+		LIMIT 1`).Scan(&id)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// MoveNodesToRing places endpoints in an existing ring. It is the operator's
+// promotion step between stages; approval does not cascade on its own.
+func (s *Store) MoveNodesToRing(ctx context.Context, nodeIDs []string, ring, actor, ip string) (int, []string, error) {
+	ringID := s.resolveRingID(ctx, ring)
+	if ringID == "" {
+		return 0, nil, ErrNotFound
+	}
+	clean := make([]string, 0, len(nodeIDs))
+	seen := map[string]bool{}
+	for _, id := range nodeIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, id)
+	}
+	if len(clean) == 0 {
+		return 0, nil, nil
+	}
+	hosts := []string{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT hostname FROM nodes WHERE id::text = ANY($1::text[])
+		ORDER BY hostname`, clean)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var host string
+		if err := rows.Scan(&host); err != nil {
+			return 0, nil, err
+		}
+		hosts = append(hosts, host)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE nodes SET ring_id = $2, updated_at = now()
+		WHERE id::text = ANY($1::text[])`, clean, ringID)
+	if err != nil {
+		return 0, nil, err
+	}
+	updated := int(tag.RowsAffected())
+	if updated > 0 {
+		_ = s.RecordAudit(ctx, actor, "user", "nodes.ring_moved", "patch_ring", ringID, ip,
+			map[string]any{"ring_id": ringID, "updated": updated, "hosts": hosts})
+	}
+	return updated, hosts, nil
+}
+
 // MapUserFromDirectory applies a group-to-role mapping to a synced account.
 // Accounts without a mapping are not created, so sync cannot accidentally
 // grant admin access.

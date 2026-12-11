@@ -17,9 +17,15 @@ service or external object store.
 
 ## What you get
 
+- **Real system updates you can push.** Agents ask their own package manager
+  (`pacman`, `apt`, `dnf`, `zypper`, `apk`, Apple `softwareupdate` or Windows
+  Update) what is upgradable. The endpoint drawer lists each update with a
+  checkbox and a **Push** action; no installer has to be uploaded for an OS
+  package. A safe self-test proves the pipeline before a production rollout.
 - **Patch rings and maintenance windows.** Canary, pilot and production rings
-  gate installs to a schedule. A failure budget pauses a rollout automatically,
-  and every action is written to the audit log.
+  gate installs to a schedule on the ring's own timezone. A failure budget
+  pauses a rollout automatically; the rings screen shows queued, running and
+  failed tasks with the agent's own output, and every action is audited.
 - **Local patch cache.** Approved installers are checksum-verified, stored on
   local disk, served to endpoints and evicted by LRU when the cache fills.
 - **Live vulnerability assessment.** Installed software and OS builds are
@@ -57,6 +63,27 @@ Compose builds one `openpatch-server` image. It compiles the dashboard, packages
 it into the server binary, and publishes the dashboard and API together on
 `http://localhost:3000`. The browser is always same-origin, so there is no CORS
 setup and no reverse proxy to configure. Agents are binaries on the endpoints.
+
+## Screenshots
+
+All images show the real first-run dashboard on a local stack. No fleet or
+customer data is included.
+
+| Fleet overview | Endpoints |
+| --- | --- |
+| ![Fleet overview](docs/screenshots/web-overview.png) | ![Endpoints](docs/screenshots/web-endpoints.png) |
+
+| Vulnerabilities | Patch rings |
+| --- | --- |
+| ![Vulnerabilities](docs/screenshots/web-vulnerabilities.png) | ![Patch rings](docs/screenshots/web-rings.png) |
+
+| Local patch cache | Deploy and directory |
+| --- | --- |
+| ![Patch cache](docs/screenshots/web-cache.png) | ![Deploy and directory](docs/screenshots/web-deploy.png) |
+
+| Security and access | Audit and reports |
+| --- | --- |
+| ![Security and access](docs/screenshots/web-security.png) | ![Audit and reports](docs/screenshots/web-audit.png) |
 
 ## Requirements
 
@@ -188,24 +215,50 @@ production checklist, see **[docs/deployment.md](docs/deployment.md)**.
    token.
 2. Download the installer for the platform, or export the Windows GPO package.
 3. Run the installer with the token. The agent enrolls outbound, stores its
-   client certificate and starts reporting inventory.
+   client certificate and starts reporting inventory. New agents start in the
+   first ring (Canary) unless the command names another ring; move them forward
+   from **Endpoints** when Canary has passed.
 
 Linux and macOS use the generated `install.sh`; Windows uses `install.ps1` or
 the GPO package. A workgroup Linux client needs no directory at all:
 
 ```bash
 curl -fsSL http://localhost:3000/api/v1/agents/install.sh | \
-  sudo OPENPATCH_TOKEN=op_enroll_your_token OPENPATCH_RING=pilot bash
+  sudo OPENPATCH_TOKEN=op_enroll_your_token OPENPATCH_RING=canary bash
 ```
 
-The server image ships every agent binary and installs a systemd service on
-Linux. If the download says 404, the server has no binary for that platform:
-rebuild the Compose image, or run `make agents` for a source build. Agents can
-also be pushed with WinRM, SSH or Ansible, or discovered from Active Directory
-first.
+On the server host itself, `make agent-root` issues a one-use token and runs
+the same privileged installer, then waits for the dashboard to confirm the
+root privilege report. It asks for the sudo password in the terminal.
+
+The server image ships every agent binary and installs a **root** systemd
+service on Linux (or a root LaunchDaemon on macOS). Windows installs the
+`OpenPatchAgent` service as LocalSystem and refuses to run outside an elevated
+PowerShell. The installer asks sudo once, stops an older user-mode agent for the
+same account, and shows **privileged** in the console after the first heartbeat.
+An agent without those rights is labelled **no root** and can inventory a host
+but not install system packages.
+
+If the download says 404, the server has no binary for that platform: rebuild
+the Compose image, or run `make agents` for a source build. Agents can also be
+pushed with WinRM, SSH or Ansible, or discovered from Active Directory first.
 
 Step-by-step instructions for every platform, plus rollout and rollback
 behaviour, are in **[docs/endpoints.md](docs/endpoints.md)**.
+
+## Verify the patch pipeline on one machine
+
+Open **Endpoints**, choose an online endpoint, and open **Missing patches**. The
+**Patch pipeline self-test** runs a harmless, checksum-verified artifact through
+the same cache, task, download, execute and report path as a real patch. Run
+**install test** and wait for the agent to report its real exit code, then run
+**rollback test** to remove the marker. The overview shows the latest result and
+the audit log records both steps. No system package is changed.
+
+A real OS package update uses the same pipeline, but the agent service must run
+with root/SYSTEM rights and the approved package must be present in the local
+cache. The test is deliberately safe so an operator can confirm download,
+execution, reporting and rollback before scheduling production maintenance.
 
 ## Offline and air-gapped sites
 
@@ -222,6 +275,7 @@ The transfer workflow is described in
 | Guide | Contents |
 | --- | --- |
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
+| [Runbook](docs/runbook.md) | Canary → Pilot → Production, and an end-to-end test plan |
 | [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, patch rings, rollback, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
 | [Dashboard](docs/web-console.md) | Views, first-run and live mode, connecting, building and hosting |

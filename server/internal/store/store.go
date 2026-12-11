@@ -156,13 +156,21 @@ func (s *Store) RevokeToken(ctx context.Context, id string) error {
 // ---------------------------------------------------------------------------
 
 func (s *Store) RegisterAgent(ctx context.Context, req model.RegisterRequest, heartbeat time.Duration) (*model.RegisterResult, error) {
-	// An installer may send a display ring ("Pilot") or an id ("pilot").
-	// Resolve it so enrollment and ring counters refer to the same record.
+	// An installer may send a display ring ("Canary") or an id ("canary").
+	// Resolve it so enrollment and ring counters refer to the same record. An
+	// unknown value is dropped instead of becoming a dangling ring id.
 	if ring := strings.TrimSpace(req.RingID); ring != "" {
 		if resolved := s.resolveRingID(ctx, ring); resolved != "" {
 			req.RingID = resolved
+		} else {
+			req.RingID = ""
 		}
 	}
+	// A fresh endpoint starts in the earliest ring (Canary by default). This is
+	// the whole point of a staged rollout: an unknown machine is exercised by
+	// the smallest group first. Re-enrolling an existing node without naming a
+	// ring keeps the ring it already has.
+	defaultRing := s.DefaultRingID(ctx)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -217,11 +225,11 @@ func (s *Store) RegisterAgent(ctx context.Context, req model.RegisterRequest, he
 	err = tx.QueryRow(ctx, `
 		INSERT INTO nodes (
 			hostname, fqdn, ad_ou, os_type, os_version, os_build, kernel_version, arch,
-			ip_address, mac_address, agent_version, network_mode, ring_id, status,
+			ip_address, mac_address, agent_version, agent_privilege, network_mode, ring_id, status,
 			last_seen, tags, agent_secret_hash, enrollment_token_id
 		) VALUES (
 			$1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''),
-			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), $12, NULLIF($13, ''), 'online',
+			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), COALESCE(NULLIF($17, ''), ''), $12, COALESCE(NULLIF($13, ''), $18), 'online',
 			now(), $14, $15, $16::uuid
 		)
 		ON CONFLICT (hostname) DO UPDATE SET
@@ -235,8 +243,9 @@ func (s *Store) RegisterAgent(ctx context.Context, req model.RegisterRequest, he
 			ip_address = EXCLUDED.ip_address,
 			mac_address = EXCLUDED.mac_address,
 			agent_version = EXCLUDED.agent_version,
+			agent_privilege = EXCLUDED.agent_privilege,
 			network_mode = EXCLUDED.network_mode,
-			ring_id = COALESCE(EXCLUDED.ring_id, nodes.ring_id),
+			ring_id = COALESCE(NULLIF($13, ''), nodes.ring_id, $18),
 			status = 'online',
 			last_seen = now(),
 			tags = EXCLUDED.tags,
@@ -246,7 +255,7 @@ func (s *Store) RegisterAgent(ctx context.Context, req model.RegisterRequest, he
 		RETURNING id::text`,
 		req.Hostname, req.FQDN, req.ADOU, osType, req.OSVersion, req.OSBuild, req.KernelVersion, req.Arch,
 		req.IPAddress, req.MACAddress, req.AgentVersion, networkMode, req.RingID,
-		string(tagJSON), secretHash, tokenID,
+		string(tagJSON), secretHash, tokenID, req.AgentPrivilege, defaultRing,
 	).Scan(&nodeID)
 	if err != nil {
 		return nil, fmt.Errorf("upsert node: %w", err)
@@ -297,6 +306,7 @@ func (s *Store) Heartbeat(ctx context.Context, agentSecret string, req model.Hea
 			ip_address = COALESCE($4, ip_address),
 			os_build = COALESCE($5, os_build),
 			agent_version = COALESCE($6, agent_version),
+			agent_privilege = COALESCE($10, agent_privilege),
 			kernel_version = COALESCE($7, kernel_version),
 			network_mode = COALESCE($8, network_mode),
 			tags = COALESCE($9::jsonb, tags),
@@ -304,7 +314,7 @@ func (s *Store) Heartbeat(ctx context.Context, agentSecret string, req model.Hea
 		WHERE agent_secret_hash = $1
 		RETURNING id::text`,
 		secretHash, status, req.PendingReboot, req.IPAddress, req.OSBuild, req.AgentVersion,
-		req.KernelVersion, req.NetworkMode, tagsArg,
+		req.KernelVersion, req.NetworkMode, tagsArg, req.AgentPrivilege,
 	).Scan(&nodeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUnauthorized
@@ -321,7 +331,8 @@ func (s *Store) Heartbeat(ctx context.Context, agentSecret string, req model.Hea
 	if err := s.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT count(*)::int FROM available_patches
-			 WHERE node_id = $1::uuid AND status IN ('pending','approved','caching','cached_ready','scheduled')),
+			 WHERE node_id = $1::uuid AND status IN ('pending','approved','caching','cached_ready','scheduled')
+			   AND advisory_id <> 'OPENPATCH-SELFTEST'),
 			pending_reboot
 		FROM nodes WHERE id = $1::uuid`, nodeID).Scan(&pending, &reboot); err != nil {
 		return nil, err
@@ -345,6 +356,7 @@ const nodeColumns = `
 	n.os_type, COALESCE(n.os_version, ''), COALESCE(n.os_build, ''),
 	COALESCE(n.kernel_version, ''), COALESCE(n.arch, ''),
 	COALESCE(n.ip_address, ''), COALESCE(n.mac_address, ''), COALESCE(n.agent_version, ''),
+	COALESCE(n.agent_privilege, ''),
 	(n.agent_secret_hash IS NOT NULL OR COALESCE(n.agent_version, '') <> ''),
 	n.network_mode, COALESCE(n.ring_id, ''),
 	CASE WHEN n.status <> 'offline' AND (n.last_seen IS NULL OR n.last_seen < now() - $STALE$) THEN 'offline' ELSE n.status END,
@@ -352,7 +364,9 @@ const nodeColumns = `
 	CASE WHEN n.last_seen IS NULL THEN NULL ELSE GREATEST(0, EXTRACT(EPOCH FROM (now() - n.last_seen))::bigint) END,
 	n.tags, n.created_at, n.updated_at,
 	(SELECT count(*)::int FROM installed_apps ia WHERE ia.node_id = n.id),
-	(SELECT count(*)::int FROM available_patches p WHERE p.node_id = n.id AND p.status IN ('pending','approved','caching','cached_ready','scheduled')),
+	(SELECT count(*)::int FROM available_patches p WHERE p.node_id = n.id
+	 AND p.status IN ('pending','approved','caching','cached_ready','scheduled')
+	 AND p.advisory_id <> 'OPENPATCH-SELFTEST'),
 	(SELECT count(*)::int FROM node_vulnerabilities nv WHERE nv.node_id = n.id AND nv.status = 'open'),
 	(SELECT count(*)::int FROM node_vulnerabilities nv JOIN vulnerabilities v ON v.cve_id = nv.cve_id
 	 WHERE nv.node_id = n.id AND nv.status = 'open' AND v.severity = 'critical')`
@@ -363,7 +377,7 @@ func scanNode(row pgx.Row) (*model.Node, error) {
 	err := row.Scan(
 		&n.ID, &n.Hostname, &n.FQDN, &n.ADOU, &n.OSType, &n.OSVersion, &n.OSBuild,
 		&n.KernelVersion, &n.Arch, &n.IPAddress, &n.MACAddress, &n.AgentVersion,
-		&n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
+		&n.AgentPrivilege, &n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
 		&n.LastSeenSecondsAgo, &tags, &n.CreatedAt, &n.UpdatedAt,
 		&n.InstalledAppsCount, &n.PendingPatchesCount, &n.OpenVulnerabilities, &n.CriticalVulnerabilities,
 	)

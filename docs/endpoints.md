@@ -39,18 +39,38 @@ the token once.
 
 ## Install on Linux and macOS
 
+The agent is a **root system service** because applying OS packages needs
+administrator rights. Always run the installer with `sudo`:
+
 ```bash
 curl -fsSL "$BASE/api/v1/agents/install.sh" | \
-  OPENPATCH_TOKEN="$ENROLL" bash
+  sudo OPENPATCH_TOKEN="$ENROLL" OPENPATCH_RING=canary bash
 ```
 
-The script installs the binary, writes `/etc/openpatch/agent.env`, and registers
-a systemd unit (Linux) or a LaunchDaemon (macOS). Pass the target ring during
-enrollment:
+The script installs the binary, writes `/etc/openpatch/agent.env`, creates a
+systemd unit with `User=root` (Linux) or a root LaunchDaemon (macOS), and
+starts it at boot. If you start it without sudo it asks sudo once and repeats
+the same script; a non-root test install is only possible with
+`OPENPATCH_INSTALL_ROOT` and does not start a service.
+
+The unit deliberately does **not** use `ProtectSystem=strict`: a patch agent
+must be able to write `/usr`, `/etc`, `/var` and `/boot`, otherwise apt, dnf,
+pacman, rpm and dpkg fail. The agent still has no inbound listener.
+
+Check the host before changing it:
 
 ```bash
-OPENPATCH_TOKEN="$ENROLL" OPENPATCH_RING=pilot bash install.sh
+curl -fsSL "$BASE/api/v1/agents/install.sh" | bash -s -- --check
 ```
+
+If an older user-mode agent was installed for the sudo caller, the installer
+disables that user service after the root service is running, so two agents do
+not heartbeat the same hostname.
+
+The console shows **privileged** for a root/admin agent and **no root** for a
+user-mode agent. A user-mode agent can inventory the host and run the safe
+pipeline self-test, but real package installs will fail. The fleet overview and
+the endpoint drawer both carry a warning until the root service is installed.
 
 ## Install on Windows
 
@@ -61,9 +81,11 @@ Invoke-WebRequest "$Base/api/v1/agents/install.ps1" -OutFile install.ps1
 .\install.ps1 -Token $Enroll -ServerUrl $Base
 ```
 
-It installs `OpenPatchAgent` as an automatic service. The script downloads the
+It installs `OpenPatchAgent` as an automatic **LocalSystem** service. The
+script refuses to run outside an elevated PowerShell, downloads the
 architecture-matched binary, registers the machine, writes machine-scoped
-environment variables and starts the service.
+environment variables and starts the service. GPO startup scripts and WinRM
+sessions already run with administrator rights.
 
 ### GPO deployment
 
@@ -139,15 +161,30 @@ returns the same progress fields per job.
 
 Rings are seeded as `canary`, `pilot` and `production`. Each ring carries:
 
-- `maintenance_window_cron`: a five-field UTC cron. A window is two hours long
-  and starts at the scheduled minute.
+- `maintenance_window_cron`: a five-field cron read on the ring's own clock.
+  A window is two hours long and starts at the scheduled minute.
+- `timezone`: an IANA zone such as `Asia/Kolkata` (or `local` for the server
+  zone). The console fills this from the browser so "15:00 Friday" means the
+  operator's 15:00. Editing the cron or timezone re-times every queued install
+  in the ring to the new opening.
 - `max_failure_percent_threshold`: the rollout pauses when the failure rate
   exceeds this value, after at least five task results.
-- `auto_approve_severity` and `reboot_policy`: operator policy shown in the
-  console.
+- `auto_approve_severity`: as fresh inventory arrives, updates at or above this
+  severity are marked approved in the ring. Approval does not install anything;
+  cache and push still follow, and the window still gates the task.
+- `reboot_policy`: operator policy shown in the console.
+
+New agents enroll in the first ring (`canary`) unless the installer or remote
+push names another one. Re-enrolling an existing node without naming a ring
+keeps its current ring. Promotion is deliberate: approving and pushing in
+Canary does not queue anything in Pilot or Production. Move endpoints between
+rings with the selection bar on **Endpoints** (or
+`POST /api/v1/nodes/ring`), then repeat approve, cache and push there.
 
 Live rollout state lives in `ring_rollouts`, not on the ring definition, so a
 ring can be paused, resumed, retried or rolled back without losing its schedule.
+The task ledger is available at `GET /api/v1/rings/activity`, including each
+task's status, exit code and truncated agent output, plus fleet-wide counts.
 
 ```bash
 # Pause, resume, retry or roll back a ring.
@@ -157,8 +194,35 @@ curl -s -X POST "$BASE/api/v1/rings/canary/actions" \
 ```
 
 The ring list exposes `total_patches`, `completed_patches`, `failures`,
-`progress`, `within_window` and `next_window`. Every action is audited with the
+`pending_tasks`, `running_tasks`, `succeeded_tasks`, `failed_tasks`,
+`last_error`, `progress`, `within_window`, `next_window` and `timezone`.
+`GET /api/v1/rings/activity` returns the newest tasks across all rings with
+hostname, package, exit code and output. Every action is audited with the
 authenticated actor.
+
+## Discover and push real system updates
+
+The agent asks the host's own update source what it would upgrade and sends that
+list with every inventory: `pacman`/`checkupdates`, `apt`, `dnf`, `zypper`,
+`apk`, Apple `softwareupdate`, or Windows Update through the WUA COM API. The
+server stores each result as a real `available_patches` row, so **Missing
+patches** shows actual upgrades instead of only uploaded installers.
+
+These rows are different from installer-backed patches: the endpoint's package
+manager downloads the package itself, so no binary has to be uploaded first.
+In the endpoint drawer, tick one or more updates and choose **Push selected**
+(or use the row's **Push** button). The task runs `apt-get`, `dnf`, `zypper`,
+`apk`, `pacman`, `softwareupdate` or the Windows Update installer with the
+agent's root/SYSTEM rights. The real exit code and output are reported back.
+After the package manager exits, the agent reads the installed version back and
+fails the task if it still does not match the target; a mirror that only
+serves the old package is shown as a failed task with that verification text,
+not as a false success.
+
+An older agent that only reports the `pending_updates` hardening check is still
+supported: at server start, the server parses the package-manager evidence it
+already has and backfills those updates, so the console is useful before the
+agent binary is refreshed.
 
 ## Approve, cache, push and roll back
 
@@ -171,9 +235,10 @@ Approve, cache and push are separate deliberate steps:
 3. **Cache** attaches an uploaded artifact and moves the patch to
    `cached_ready`. If nothing matches, the API says so instead of leaving the
    patch stuck.
-4. **Push** schedules only patches with a verified cached artifact. Outside the
-   maintenance window the task is queued with `next_window`; a paused or
-   rolled-back ring returns HTTP 409.
+4. **Push** schedules an installer-backed patch only when it has a verified
+   cached artifact. A discovered system update is exempt because the host's
+   package manager fetches it. Outside the maintenance window the task is queued
+   with `next_window`; a paused or rolled-back ring returns HTTP 409.
 5. **Rollback** creates real `ROLLBACK_PATCH` tasks. Windows uses
    `wusa /uninstall /kb:...`; Linux uses `apt`/`dnf`/`apk` with the recorded
    previous version. A patch is marked `rolled_back` only after the agent
@@ -188,6 +253,23 @@ curl -s -X POST "$BASE/api/v1/patches/approve/actions" \
 macOS rollback needs a retained `.pkg` or an MDM policy; the agent does not
 blindly remove applications. A package with no retained previous version fails
 with a clear message rather than pretending it was reversed.
+
+Uploaded artifacts keep their original installer extension (`.msu`, `.msi`,
+`.ps1`, `.deb`, `.rpm`, `.apk`, `.pkg`, `.sh` and so on). The agent chooses
+`wusa`, `msiexec`, `dpkg`, `rpm`, `apk`, `installer` or `/bin/sh` from that
+extension, so the downloaded file is never left with an unusable name.
+
+### Verify the pipeline without changing a system package
+
+Every endpoint drawer has a **Patch pipeline self-test** in **Missing patches**.
+It creates a small server-generated artifact, stores it in the local cache with
+a SHA-256 hash, and dispatches it through the same task, download, execute,
+report and audit path as a real patch. The script only writes one marker file in
+the agent's data directory; **Run rollback test** downloads the same artifact
+again and removes the marker. Both stages report the real exit code, and
+`Push now` overrides the maintenance window for this explicitly confirmed test.
+Use it to prove a new endpoint can receive and run work before approving a
+production update.
 
 ## Air-gapped transfers
 

@@ -103,7 +103,7 @@ func enroll(ctx context.Context, cfg *config.Config, api *client.Client) error {
 	if _, err := api.Register(ctx, token, snapshot.Host); err != nil {
 		return err
 	}
-	_ = api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks)
+	_ = api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates)
 	log.Printf("enrolled as %s", cfg.NodeID)
 	return nil
 }
@@ -136,10 +136,11 @@ func run(ctx context.Context, cfg *config.Config, api *client.Client, runner *ta
 			log.Printf("heartbeat: %v", err)
 		}
 		if time.Since(lastInventory) >= inventoryEvery {
-			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks); err != nil {
+			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates); err != nil {
 				log.Printf("inventory: %v", err)
 			} else {
-				log.Printf("inventory reported: %d packages, %d checks", len(snapshot.Apps), len(snapshot.Checks))
+				log.Printf("inventory reported: %d packages, %d checks, %d updates",
+					len(snapshot.Apps), len(snapshot.Checks), len(snapshot.Updates))
 				lastInventory = time.Now()
 			}
 		}
@@ -158,6 +159,12 @@ func run(ctx context.Context, cfg *config.Config, api *client.Client, runner *ta
 				log.Printf("report task %s: %v", task.ID, err)
 			} else {
 				log.Printf("task %s finished: %s", task.ID, result.Status)
+			}
+			if task.Kind == "INSTALL_PATCH" && result.Status == "succeeded" {
+				// A real package changed the inventory. Refresh the update list
+				// and report the new SBOM on the next heartbeat, not in six hours.
+				report.InvalidateUpdateCache()
+				lastInventory = time.Time{}
 			}
 		}
 	}

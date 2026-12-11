@@ -2,10 +2,14 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openpatch/server/internal/model"
+	"github.com/openpatch/server/internal/orchestrator"
 	"github.com/openpatch/server/internal/store"
 )
 
@@ -13,6 +17,7 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 	update.Name = strings.TrimSpace(update.Name)
 	update.AutoApproveSeverity = strings.TrimSpace(update.AutoApproveSeverity)
 	update.MaintenanceWindowCron = strings.TrimSpace(update.MaintenanceWindowCron)
+	update.Timezone = strings.TrimSpace(update.Timezone)
 	update.RebootPolicy = strings.TrimSpace(update.RebootPolicy)
 
 	if creating && update.Name == "" {
@@ -39,6 +44,17 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 	}
 	if fields := strings.Fields(update.MaintenanceWindowCron); len(fields) != 5 {
 		return errors.New("maintenance window must be a five-field cron expression, for example 0 2 * * 6")
+	}
+	if _, err := orchestrator.ParseSchedule(update.MaintenanceWindowCron); err != nil {
+		return fmt.Errorf("maintenance window: %w", err)
+	}
+	// An empty timezone keeps the stored value on PATCH and means the server's
+	// local zone on create. A supplied value must be a real IANA zone so
+	// "15:00" cannot silently drift with the container clock.
+	if update.Timezone != "" && !strings.EqualFold(update.Timezone, "local") {
+		if _, err := time.LoadLocation(update.Timezone); err != nil {
+			return errors.New("timezone must be an IANA name such as Asia/Kolkata, or local")
+		}
 	}
 	if update.MaxFailurePercent < 0 || update.MaxFailurePercent > 100 {
 		return errors.New("failure budget must be between 0 and 100 percent")
@@ -67,7 +83,8 @@ func (a *API) createRing(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "ring.created", "patch_ring", ring.ID,
-		clientIP(r), map[string]any{"name": ring.Name, "priority_order": ring.PriorityOrder})
+		clientIP(r), map[string]any{"name": ring.Name, "priority_order": ring.PriorityOrder,
+			"cron": ring.MaintenanceWindowCron, "timezone": ring.Timezone})
 	writeJSON(w, http.StatusCreated, map[string]any{"ring": ring})
 }
 
@@ -94,6 +111,28 @@ func (a *API) updateRing(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "ring.updated", "patch_ring", ring.ID,
-		clientIP(r), map[string]any{"name": ring.Name, "cron": ring.MaintenanceWindowCron, "failure_budget": ring.MaxFailurePercent})
+		clientIP(r), map[string]any{"name": ring.Name, "cron": ring.MaintenanceWindowCron,
+			"timezone": ring.Timezone, "failure_budget": ring.MaxFailurePercent})
 	writeJSON(w, http.StatusOK, map[string]any{"ring": ring})
+}
+
+// listRingActivity is the live rollout ledger behind the Patch rings screen.
+// It returns task output (truncated) so an operator can see the agent's own
+// error instead of only a failed status.
+func (a *API) listRingActivity(w http.ResponseWriter, r *http.Request) {
+	limit := 60
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	activity, counts, err := a.store.ListRingActivity(r.Context(), limit)
+	if err != nil {
+		a.log.Error("list ring activity", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not read rollout activity")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"activity": activity, "summary": counts, "total": len(activity),
+	})
 }

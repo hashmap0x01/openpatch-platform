@@ -353,10 +353,17 @@ HOSTS=(%s)
 FAILED=()
 for host in "${HOSTS[@]}"; do
   echo "==> ${host}"
+  # The agent must run as a root system service. BatchMode SSH cannot answer a
+  # sudo password prompt, so require passwordless sudo and say so clearly.
+  if ! ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" "sudo -n true" >/dev/null 2>&1; then
+    echo "    needs passwordless sudo for the root agent service" >&2
+    FAILED+=("$host")
+    continue
+  fi
   if ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" \
       "curl -fsSL '$SERVER_URL/api/v1/agents/install.sh' -o /tmp/openpatch-install.sh && \
-       sudo OPENPATCH_TOKEN='$TOKEN' OPENPATCH_RING='$RING' bash /tmp/openpatch-install.sh"; then
-    echo "    enrolled; waiting for first heartbeat"
+       sudo -n OPENPATCH_TOKEN='$TOKEN' OPENPATCH_RING='$RING' bash /tmp/openpatch-install.sh"; then
+    echo "    enrolled as a root system service; waiting for first heartbeat"
   else
     echo "    failed" >&2
     FAILED+=("$host")

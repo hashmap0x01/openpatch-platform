@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CloudDownload,
   Database,
+  FlaskConical,
   HardDrive,
   Layers3,
   Monitor,
@@ -36,7 +37,8 @@ export function Overview() {
     const passed = checks.filter((c) => c.status === "pass").length;
     const compliance = checks.length ? (passed / checks.length) * 100 : 0;
     const enrolled = nodes.filter((n) => n.enrolled).length;
-    return { online, offline, missing, critical, kev, compliance, enrolled, checks: checks.length };
+    const userMode = nodes.filter((n) => n.enrolled && n.agent_privilege === "user").length;
+    return { online, offline, missing, critical, kev, compliance, enrolled, userMode, checks: checks.length };
   }, [nodes, totals]);
 
   const severity = useMemo(() => {
@@ -66,6 +68,22 @@ export function Overview() {
     return nodes.filter((n) => !n.enrolled).sort((a, b) => a.hostname.localeCompare(b.hostname)).slice(0, 5);
   }, [nodes]);
 
+  // The patch pipeline self-test is a safe, checksum-verified artifact that
+  // travels through the same cache, download, execute and report path as a
+  // real patch. Surface the newest result so an operator can see immediately
+  // whether this installation has been verified end to end.
+  const pipelineTest = useMemo(() => {
+    const results = nodes.flatMap((node) =>
+      (node.patches ?? [])
+        .filter((patch) => patch.advisory_id === "OPENPATCH-SELFTEST")
+        .map((patch) => ({ node, patch })),
+    );
+    results.sort((a, b) =>
+      String(b.patch.created_at ?? "").localeCompare(String(a.patch.created_at ?? "")),
+    );
+    return results[0] ?? null;
+  }, [nodes]);
+
   const cacheUsed = bytes(totals.cache_bytes);
   const cacheCap = 536_870_912_000;
   const cachePct = Math.min(100, (totals.cache_bytes / cacheCap) * 100);
@@ -82,9 +100,21 @@ export function Overview() {
         title="Fleet overview"
         subtitle="Patch posture and exposure across the managed fleet"
         badges={
-          <Badge tone={nodes.length ? "accent" : "blue"} dot>
-            {nodes.length ? "LIVE" : "NO CLIENTS YET"}
-          </Badge>
+          <>
+            <Badge tone={nodes.length ? "accent" : "blue"} dot>
+              {nodes.length ? "LIVE" : "NO CLIENTS YET"}
+            </Badge>
+            {pipelineTest?.patch.status === "rolled_back" && (
+              <Badge tone="violet" dot>
+                INSTALL + ROLLBACK VERIFIED
+              </Badge>
+            )}
+            {pipelineTest?.patch.status === "installed" && (
+              <Badge tone="violet" dot>
+                INSTALL VERIFIED
+              </Badge>
+            )}
+          </>
         }
         actions={
           <>
@@ -97,6 +127,22 @@ export function Overview() {
           </>
         }
       />
+
+      {stats.userMode > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber/25 bg-amber/[0.06] px-4 py-3">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber" />
+          <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-soft">
+            <span className="font-semibold text-amber">
+              {stats.userMode} enrolled agent{stats.userMode === 1 ? " runs" : "s run"} without administrator rights.
+            </span>{" "}
+            They can inventory a host and run the safe self-test, but real OS package updates will fail.
+            Reinstall with the root installer from <span className="text-soft">Deploy &amp; directory</span>.
+          </div>
+          <button className="btn h-8" onClick={() => shell.navigate("deploy")}>
+            Open deploy
+          </button>
+        </div>
+      )}
 
       {nodes.length === 0 && (
         <div className="mb-3 flex flex-col items-start gap-3 rounded-xl border border-line bg-raised/30 px-4 py-3 sm:flex-row sm:items-center">
@@ -341,6 +387,59 @@ export function Overview() {
         </Card>
 
         <div className="space-y-3 xl:col-span-5">
+          <Card
+            title="Patch pipeline check"
+            subtitle="Safe install and rollback through the real agent path"
+            action={
+              pipelineTest ? (
+                <Badge tone={statusTone(pipelineTest.patch.status)}>{humanStatus(pipelineTest.patch.status)}</Badge>
+              ) : (
+                <Badge tone="neutral">NOT RUN</Badge>
+              )
+            }
+          >
+            {pipelineTest ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet/10 text-violet">
+                    <FlaskConical className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] font-medium text-ink">{pipelineTest.node.hostname}</div>
+                    <div className="text-[10px] text-muted">
+                      {pipelineTest.node.os_version || pipelineTest.node.os_type} · {relTime(pipelineTest.patch.updated_at ?? pipelineTest.patch.created_at)}
+                    </div>
+                  </div>
+                  {pipelineTest.patch.exit_code !== null && pipelineTest.patch.exit_code !== undefined && (
+                    <span className="rounded-full bg-raised px-2 py-0.5 font-mono text-[9.5px] text-muted">
+                      exit {pipelineTest.patch.exit_code}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-[10.5px] leading-relaxed text-muted">
+                  The agent downloaded the checksum-verified test artifact, ran it and reported a real exit code.
+                  {pipelineTest.patch.status === "rolled_back"
+                    ? " Rollback then removed the marker, so install and rollback are both confirmed."
+                    : pipelineTest.patch.status === "installed"
+                      ? " It is installed; run the rollback test to confirm the reverse path."
+                      : " Open the endpoint to follow the remaining steps."}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button className="btn h-8" onClick={() => shell.openNode(pipelineTest.node.id)}>
+                    <FlaskConical className="h-3.5 w-3.5" /> Open verification
+                  </button>
+                  <span className="text-[9.5px] text-faint">No system package is changed</span>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-lg border border-dashed border-softline bg-raised/20 px-3 py-3 text-[10.5px] leading-relaxed text-muted">
+                No verification has run yet. Open an online endpoint, choose <span className="text-soft">Missing patches</span>,
+                then run the install and rollback tests. The agent exercises the real cache, download, execute and
+                report path without changing a system package.
+              </div>
+            )}
+          </Card>
+
           <Card
             title="Local patch cache"
             subtitle={`${cache.length} binaries held on this server`}

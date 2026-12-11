@@ -15,7 +15,8 @@ deployment needs no CORS settings and no nginx tier.
 | View | What it shows |
 | --- | --- |
 | Fleet overview | Health, online/offline counts, exposure trend, severity mix, cache usage, rollout progress and recent activity |
-| Endpoints | Sortable inventory with OS/ring/status filters and a slide-over for system info, software, missing patches, CVEs, hardening checks and an AI risk brief |
+| Runbook | Plain-English explanation of Canary → Pilot → Production and an eight-step end-to-end test plan |
+| Endpoints | Sortable inventory with OS/ring/status filters, ring moves for selected endpoints and a slide-over for system info, software, missing patches, CVEs, hardening checks and an AI risk brief |
 | Vulnerabilities | CVE, CISA KEV and EPSS prioritisation, affected endpoints and remediation detail |
 | Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |

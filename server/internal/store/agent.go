@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,24 +39,24 @@ func (s *Store) NodeForSecret(ctx context.Context, secret string) (*model.Node, 
 
 // SaveInventory replaces the SBOM and hardening snapshot for one enrolled
 // node, then recomputes its CVE findings against the local feed catalog.
-func (s *Store) SaveInventory(ctx context.Context, secret string, req model.InventoryRequest) (int, int, error) {
+func (s *Store) SaveInventory(ctx context.Context, secret string, req model.InventoryRequest) (int, int, int, error) {
 	node, err := s.NodeForSecret(ctx, secret)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if req.NodeID != "" && req.NodeID != node.ID {
-		return 0, 0, ErrUnauthorized
+		return 0, 0, 0, ErrUnauthorized
 	}
 	if len(req.Apps) > 5000 {
-		return 0, 0, fmt.Errorf("inventory is limited to 5000 packages")
+		return 0, 0, 0, fmt.Errorf("inventory is limited to 5000 packages")
 	}
 	if len(req.Checks) > 300 {
-		return 0, 0, fmt.Errorf("inventory is limited to 300 checks")
+		return 0, 0, 0, fmt.Errorf("inventory is limited to 300 checks")
 	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -77,6 +78,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				ip_address = COALESCE(NULLIF($10,''), ip_address),
 				mac_address = COALESCE(NULLIF($11,''), mac_address),
 				agent_version = COALESCE(NULLIF($12,''), agent_version),
+				agent_privilege = COALESCE(NULLIF($16,''), agent_privilege),
 				network_mode = CASE WHEN $13 = '' THEN network_mode ELSE $13 END,
 				pending_reboot = $14,
 				status = CASE WHEN $15 = '' THEN 'online' ELSE $15 END,
@@ -85,8 +87,8 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 			node.ID, host.FQDN, host.ADOU, normaliseOSType(host.OSType), host.OSVersion,
 			host.OSBuild, host.OSEcosystem, host.KernelVersion, host.Arch, host.IPAddress,
 			host.MACAddress, host.AgentVersion, normaliseNetworkMode(host.NetworkMode),
-			host.PendingReboot, status); err != nil {
-			return 0, 0, err
+			host.PendingReboot, status, host.AgentPrivilege); err != nil {
+			return 0, 0, 0, err
 		}
 	}
 
@@ -121,7 +123,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				ecosystem = EXCLUDED.ecosystem,
 				last_scanned = now()`,
 			node.ID, name, version, app.Publisher, app.SourceManager, cpe, app.Ecosystem, app.InstallDate); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		insertedApps++
 	}
@@ -141,18 +143,18 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 		      AND (lower(ia.name) || chr(31) || ia.version || chr(31) || lower(COALESCE(ia.source_manager,'')))
 		          = ANY($2::text[])
 		  )`, node.ID, appKeys); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM installed_apps
 		WHERE node_id = $1::uuid
 		  AND (lower(name) || chr(31) || version || chr(31) || lower(COALESCE(source_manager,'')))
 		      <> ALL($2::text[])`, node.ID, appKeys); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM compliance_checks WHERE node_id = $1::uuid`, node.ID); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	insertedChecks := 0
 	for _, check := range req.Checks {
@@ -176,22 +178,229 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				checked_at = now()`,
 			node.ID, id, defaultString(check.Category, "general"), truncate(check.Title, 300),
 			status, truncate(check.Evidence, 1200), truncate(check.RemediationHint, 700)); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		insertedChecks++
 	}
 
+	// Older agents only exposed the package-manager output inside the
+	// pending_updates hardening check. Parse that evidence too, so an endpoint
+	// running an older binary still shows real updates after the server upgrade.
+	updates := append([]model.InventoryUpdate{}, req.Updates...)
+	updates = append(updates, updatesFromChecks(req.Checks)...)
+	insertedUpdates, err := s.syncAvailableUpdates(ctx, tx, node.ID, updates)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	_ = s.RecordAudit(ctx, node.ID, "system", "agent.inventory_updated", "node", node.ID, "", map[string]any{
-		"apps": insertedApps, "checks": insertedChecks,
+		"apps": insertedApps, "checks": insertedChecks, "updates": insertedUpdates,
 	})
 	matched, err := s.MatchVulnerabilities(ctx, node.ID)
 	if err != nil {
-		return insertedApps, insertedChecks, nil
+		return insertedApps, insertedChecks, insertedUpdates, nil
 	}
-	return insertedApps + matched*0, insertedChecks, nil
+	return insertedApps + matched*0, insertedChecks, insertedUpdates, nil
+}
+
+var pendingUpdateEvidenceLine = regexp.MustCompile(`^(\S+)\s+(\S+)\s+->\s+(\S+)$`)
+
+// updatesFromChecks recovers pacman/checkupdates upgrades from the evidence
+// string an older agent already sends. It is a compatibility path, not the
+// primary source: new agents send a structured updates array.
+func updatesFromChecks(checks []model.ComplianceCheck) []model.InventoryUpdate {
+	updates := []model.InventoryUpdate{}
+	for _, check := range checks {
+		if check.CheckID != "pending_updates" || check.Status == "pass" {
+			continue
+		}
+		for _, line := range strings.Split(check.Evidence, "\n") {
+			match := pendingUpdateEvidenceLine.FindStringSubmatch(strings.TrimSpace(line))
+			if match == nil {
+				continue
+			}
+			updates = append(updates, model.InventoryUpdate{
+				PackageName: match[1], CurrentVersion: match[2], TargetVersion: match[3],
+				Severity: "medium", AdvisoryID: "OS-UPDATE:pacman", IsSecurity: false,
+				SourceManager: "pacman",
+			})
+		}
+	}
+	return updates
+}
+
+// BackfillSystemUpdates populates missing patches from the pending_updates
+// evidence already stored for endpoints whose agent predates the structured
+// update payload. It runs once at server start so an operator does not have to
+// wait for the next six-hour inventory after upgrading the server.
+func (s *Store) BackfillSystemUpdates(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT node_id::text, check_id, category, title, status, evidence,
+		       COALESCE(remediation_hint,'')
+		FROM compliance_checks
+		WHERE check_id = 'pending_updates' AND status = 'fail'`)
+	if err != nil {
+		return 0, err
+	}
+	byNode := map[string][]model.ComplianceCheck{}
+	for rows.Next() {
+		var nodeID string
+		var check model.ComplianceCheck
+		if err := rows.Scan(&nodeID, &check.CheckID, &check.Category, &check.Title,
+			&check.Status, &check.Evidence, &check.RemediationHint); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		byNode[nodeID] = append(byNode[nodeID], check)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(byNode) == 0 {
+		return 0, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	total := 0
+	for nodeID, checks := range byNode {
+		inserted, err := s.syncAvailableUpdates(ctx, tx, nodeID, updatesFromChecks(checks))
+		if err != nil {
+			return 0, err
+		}
+		total += inserted
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	if total > 0 {
+		_ = s.RecordAudit(ctx, "system", "system", "patches.backfilled", "fleet", "", "",
+			map[string]any{"inserted": total, "nodes": len(byNode)})
+	}
+	return total, nil
+}
+
+func normaliseUpdateAdvisory(update model.InventoryUpdate) string {
+	advisory := strings.TrimSpace(update.AdvisoryID)
+	if strings.HasPrefix(strings.ToUpper(advisory), "OS-UPDATE") {
+		return truncate(advisory, 120)
+	}
+	source := strings.TrimSpace(update.SourceManager)
+	if source == "" {
+		source = "os"
+	}
+	return truncate("OS-UPDATE:"+source, 120)
+}
+
+func normaliseUpdateSeverity(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "critical", "high", "low":
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return "medium"
+	}
+}
+
+// syncAvailableUpdates reconciles the endpoint's current update list with its
+// pending patch rows. A row that was installed or rolled back stays as history;
+// a pending row for an update that no longer exists (for example after a manual
+// upgrade) is removed. Scheduled or running work is never deleted.
+func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID string, updates []model.InventoryUpdate) (int, error) {
+	if len(updates) > 500 {
+		updates = updates[:500]
+	}
+	seen := map[string]struct{}{}
+	keys := []string{}
+	inserted := 0
+	for _, update := range updates {
+		name := strings.TrimSpace(update.PackageName)
+		target := strings.TrimSpace(update.TargetVersion)
+		if name == "" || target == "" || len(name) > 300 || len(target) > 120 {
+			continue
+		}
+		key := strings.ToLower(name) + "\x1f" + target
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+		advisory := normaliseUpdateAdvisory(update)
+		severity := normaliseUpdateSeverity(update.Severity)
+		current := strings.TrimSpace(update.CurrentVersion)
+		if len(current) > 120 {
+			current = current[:120]
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE available_patches
+			SET severity = $5, is_security = $6,
+			    current_version = COALESCE(NULLIF($4,''), current_version), updated_at = now()
+			WHERE node_id = $1::uuid AND lower(package_name) = lower($2)
+			  AND COALESCE(target_version,'') = $3 AND advisory_id = $7
+			  AND status IN ('pending','approved','caching')`,
+			nodeID, name, target, current, severity, update.IsSecurity, advisory); err != nil {
+			return 0, err
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO available_patches (
+				node_id, package_name, current_version, target_version, severity,
+				advisory_id, is_security, status
+			)
+			SELECT $1::uuid, $2, NULLIF($4,''), $3, $5, $7, $6, 'pending'
+			WHERE NOT EXISTS (
+				SELECT 1 FROM available_patches p
+				WHERE p.node_id = $1::uuid AND lower(p.package_name) = lower($2)
+				  AND COALESCE(p.target_version,'') = $3 AND p.advisory_id = $7
+			)`, nodeID, name, target, current, severity, update.IsSecurity, advisory)
+		if err != nil {
+			return 0, err
+		}
+		inserted += int(tag.RowsAffected())
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	_, err := tx.Exec(ctx, `
+		DELETE FROM available_patches p
+		WHERE p.node_id = $1::uuid
+		  AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%'
+		  AND p.status IN ('pending','approved','caching')
+		  AND NOT ((lower(p.package_name) || chr(31) || COALESCE(p.target_version,'')) = ANY($2::text[]))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM agent_tasks t
+		    WHERE t.patch_id = p.id AND t.status IN ('pending','running')
+		  )`, nodeID, keys)
+	if err != nil {
+		return 0, err
+	}
+	// The ring's auto-approve threshold is a real policy, not just a label:
+	// as fresh inventory arrives, updates at or above the threshold are marked
+	// approved. Approval is still not installation — the operator must cache
+	// and push, and the ring's maintenance window still gates the task.
+	if _, err := tx.Exec(ctx, `
+		UPDATE available_patches p
+		SET status = 'approved', updated_at = now()
+		FROM nodes n
+		JOIN patch_rings r ON r.id = n.ring_id
+		WHERE p.node_id = $1::uuid
+		  AND n.id = p.node_id
+		  AND p.status = 'pending'
+		  AND r.auto_approve_severity <> 'none'
+		  AND CASE lower(p.severity)
+		        WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+		        WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0
+		      END >= CASE r.auto_approve_severity
+		        WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+		        WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 5
+		      END`, nodeID); err != nil {
+		return 0, err
+	}
+	return inserted, nil
 }
 
 // MatchVulnerabilities compares the installed SBOM with the local CVE catalog.
@@ -469,22 +678,27 @@ func (s *Store) RecordCertificate(ctx context.Context, nodeID, serial, fingerpri
 // Agent task ledger
 // ---------------------------------------------------------------------------
 
-func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time) error {
-	var ringID, cron, state string
+func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, patchID string, runNow bool) error {
+	var ringID, cron, state, timezone string
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(n.ring_id,''), COALESCE(r.maintenance_window_cron,''),
-		       COALESCE(ro.state,'scheduled')
+		       COALESCE(ro.state,'scheduled'), COALESCE(r.timezone, 'local')
 		FROM nodes n
 		LEFT JOIN patch_rings r ON r.id = n.ring_id
 		LEFT JOIN ring_rollouts ro ON ro.ring_id = n.ring_id
-		WHERE n.id = $1::uuid`, nodeID).Scan(&ringID, &cron, &state)
+		WHERE n.id = $1::uuid`, nodeID).Scan(&ringID, &cron, &state, &timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	gate := orchestrator.EvaluatePush(state, cron, now)
+	loc, _ := orchestrator.ResolveLocation(timezone)
+	gate := orchestrator.EvaluatePushIn(state, cron, now, loc)
+	if runNow && gate.Allowed {
+		gate.WithinWindow = true
+		gate.NextOpening = time.Time{}
+	}
 	installAt := now
 	allowInstall := true
 	switch {
@@ -503,15 +717,20 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time) e
 		       jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')),
 		       CASE WHEN p.status = 'scheduled' THEN $2::timestamptz ELSE now() END
 		FROM available_patches p
-		JOIN patch_cache c ON c.id = p.patch_cache_id
+		LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
 		WHERE p.node_id = $1::uuid
-		  AND c.download_status = 'cached'
 		  AND p.status IN ('approved', 'cached_ready', 'scheduled')
 		  AND ($3::boolean OR p.status <> 'scheduled')
+		  AND ($4 = '' OR p.id = $4::uuid)
+		  AND (
+		    c.download_status = 'cached'
+		    OR (p.status = 'scheduled'
+		        AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%')
+		  )
 		  AND NOT EXISTS (
 		      SELECT 1 FROM agent_tasks t
 		      WHERE t.patch_id = p.id AND t.status IN ('pending','claimed','running','succeeded')
-		  )`, nodeID, installAt, allowInstall)
+		  )`, nodeID, installAt, allowInstall, patchID)
 	return err
 }
 
@@ -520,18 +739,25 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureTasks(ctx, node.ID, time.Now().UTC()); err != nil {
+	if err := s.ensureTasks(ctx, node.ID, time.Now().UTC(), "", false); err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
 		WITH claimed AS (
 			UPDATE agent_tasks SET status = 'running', claimed_at = now()
 			WHERE id IN (
-				SELECT id FROM agent_tasks
-				WHERE node_id = $1::uuid AND status = 'pending' AND available_at <= now()
-				ORDER BY created_at
+				SELECT t.id
+				FROM agent_tasks t
+				JOIN nodes n ON n.id = t.node_id
+				LEFT JOIN ring_rollouts ro ON ro.ring_id = n.ring_id
+				WHERE t.node_id = $1::uuid AND t.status = 'pending' AND t.available_at <= now()
+				  AND NOT (
+				    t.kind IN ('INSTALL_PATCH', 'DOWNLOAD_PATCH')
+				    AND COALESCE(ro.state, 'scheduled') IN ('paused', 'rolled_back', 'complete')
+				  )
+				ORDER BY t.created_at
 				LIMIT 5
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE OF t SKIP LOCKED
 			)
 			RETURNING *
 		)
@@ -539,7 +765,7 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 		       COALESCE(p.package_name,''), COALESCE(p.current_version,''),
 		       COALESCE(p.target_version,''), COALESCE(p.advisory_id,''),
 		       COALESCE(c.id::text,''), COALESCE(c.sha256_hash,''), COALESCE(c.file_size_bytes,0),
-		       t.created_at, t.claimed_at
+		       COALESCE(c.minio_object_key,''), t.created_at, t.claimed_at
 		FROM claimed t
 		LEFT JOIN available_patches p ON p.id = t.patch_id
 		LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
@@ -551,13 +777,19 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 	tasks := []model.AgentTask{}
 	for rows.Next() {
 		var task model.AgentTask
+		var objectKey string
 		if err := rows.Scan(&task.ID, &task.PatchID, &task.Kind, &task.Status, &task.PackageName,
 			&task.CurrentVersion, &task.TargetVersion, &task.AdvisoryID, &task.CacheID, &task.SHA256, &task.FileSize,
-			&task.CreatedAt, &task.ClaimedAt); err != nil {
+			&objectKey, &task.CreatedAt, &task.ClaimedAt); err != nil {
 			return nil, err
 		}
 		if task.CacheID != "" {
 			task.DownloadURL = strings.TrimRight(publicURL, "/") + "/api/v1/agents/patches/" + task.CacheID
+			if idx := strings.LastIndex(objectKey, "/"); idx >= 0 {
+				task.FileName = objectKey[idx+1:]
+			} else {
+				task.FileName = objectKey
+			}
 		}
 		tasks = append(tasks, task)
 	}
@@ -612,6 +844,8 @@ func (s *Store) CompleteTask(ctx context.Context, secret, taskID string, result 
 	})
 	if status == "failed" {
 		s.evaluateFailureBudget(ctx, node.ID)
+	} else if kind == "INSTALL_PATCH" {
+		s.maybeCompleteRing(ctx, node.ID)
 	}
 	return nil
 }
@@ -637,7 +871,8 @@ func (s *Store) evaluateFailureBudget(ctx context.Context, nodeID string) {
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*)::int, count(*) FILTER (WHERE ap.status = 'failed')::int
 		FROM available_patches ap JOIN nodes n ON n.id = ap.node_id
-		WHERE n.ring_id = $1 AND ap.status IN ('scheduled','installing','installed','failed')`,
+		WHERE n.ring_id = $1 AND ap.status IN ('scheduled','installing','installed','failed')
+		  AND ap.advisory_id <> 'OPENPATCH-SELFTEST'`,
 		ringID).Scan(&total, &failures); err != nil {
 		return
 	}
@@ -667,33 +902,38 @@ const (
 	ActionRollback PatchAction = "rollback"
 )
 
-func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action PatchAction, actor, ip string) (*model.PatchActionOutcome, error) {
+// ApplyPatchAction applies one operator action to a node. patchID limits the
+// action to a single patch; runNow overrides the maintenance window for an
+// explicitly confirmed immediate dispatch.
+func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action PatchAction, patchID string, runNow bool, actor, ip string) (*model.PatchActionOutcome, error) {
 	now := time.Now().UTC()
 	outcome := &model.PatchActionOutcome{
 		Action: string(action), NodeID: nodeID, WithinWindow: true,
 	}
-	var ringID, cron, state string
+	var ringID, cron, state, timezone string
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(n.ring_id,''), COALESCE(r.maintenance_window_cron,''),
-		       COALESCE(ro.state,'scheduled')
+		       COALESCE(ro.state,'scheduled'), COALESCE(r.timezone, 'local')
 		FROM nodes n
 		LEFT JOIN patch_rings r ON r.id = n.ring_id
 		LEFT JOIN ring_rollouts ro ON ro.ring_id = n.ring_id
-		WHERE n.id = $1::uuid`, nodeID).Scan(&ringID, &cron, &state)
+		WHERE n.id = $1::uuid`, nodeID).Scan(&ringID, &cron, &state, &timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	loc, _ := orchestrator.ResolveLocation(timezone)
 	var query string
 	switch action {
 	case ActionApprove:
 		query = `UPDATE available_patches SET status = 'approved', updated_at = now()
-		         WHERE node_id = $1::uuid AND status = 'pending'`
+		         WHERE node_id = $1::uuid AND status = 'pending'
+		           AND ($2 = '' OR id = $2::uuid)`
 		outcome.Reason = "approved; cache the artifact before dispatch"
 	case ActionCache:
-		updated, err := s.AttachCachedArtifacts(ctx, nodeID)
+		updated, err := s.AttachCachedArtifacts(ctx, nodeID, patchID)
 		if err != nil {
 			return nil, err
 		}
@@ -702,7 +942,8 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 			var ready int
 			_ = s.pool.QueryRow(ctx, `
 				SELECT count(*)::int FROM available_patches
-				WHERE node_id = $1::uuid AND status = 'cached_ready'`, nodeID).Scan(&ready)
+				WHERE node_id = $1::uuid AND status = 'cached_ready'
+				  AND ($2 = '' OR id = $2::uuid)`, nodeID, patchID).Scan(&ready)
 			if ready > 0 {
 				outcome.Reason = fmt.Sprintf("%d patch(es) are already cached and ready to push", ready)
 			} else {
@@ -712,7 +953,12 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 			outcome.Reason = "cached artifact attached; the patch is ready to push"
 		}
 	case ActionPush:
-		gate := orchestrator.EvaluatePush(state, cron, now)
+		gate := orchestrator.EvaluatePushIn(state, cron, now, loc)
+		if runNow && gate.Allowed {
+			gate.WithinWindow = true
+			gate.NextOpening = time.Time{}
+			gate.Reason = "maintenance window overridden by the operator for an immediate dispatch"
+		}
 		outcome.WithinWindow = gate.WithinWindow
 		if !gate.WithinWindow && !gate.NextOpening.IsZero() {
 			next := gate.NextOpening
@@ -724,18 +970,30 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 			outcome.Reason = gate.Reason
 			return outcome, nil
 		}
+		// Installer-backed patches need a verified cache object before they can
+		// be dispatched. System updates are different: the endpoint's own
+		// package manager fetches them, so a selected update can be pushed with
+		// no uploaded artifact.
 		query = `UPDATE available_patches p SET status = 'scheduled', updated_at = now()
-		         WHERE p.node_id = $1::uuid AND p.status IN ('approved','cached_ready')
-		           AND p.patch_cache_id IS NOT NULL
-		           AND EXISTS (SELECT 1 FROM patch_cache c
-		                       WHERE c.id = p.patch_cache_id AND c.download_status = 'cached')`
+		         WHERE p.node_id = $1::uuid
+		           AND ($2 = '' OR p.id = $2::uuid)
+		           AND (
+		             (p.status IN ('approved','cached_ready')
+		              AND p.patch_cache_id IS NOT NULL
+		              AND EXISTS (SELECT 1 FROM patch_cache c
+		                          WHERE c.id = p.patch_cache_id AND c.download_status = 'cached'))
+		             OR (p.status IN ('pending','approved','failed')
+		                 AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%')
+		           )`
 		if outcome.Queued {
+			outcome.Reason = gate.Reason
+		} else if runNow {
 			outcome.Reason = gate.Reason
 		} else {
 			outcome.Reason = "install tasks released to the agent"
 		}
 	case ActionRollback:
-		updated, err := s.queueRollback(ctx, nodeID)
+		updated, err := s.queueRollback(ctx, nodeID, patchID)
 		if err != nil {
 			return nil, err
 		}
@@ -749,7 +1007,7 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 		return nil, fmt.Errorf("unknown patch action %q", action)
 	}
 	if action == ActionApprove || action == ActionPush {
-		tag, err := s.pool.Exec(ctx, query, nodeID)
+		tag, err := s.pool.Exec(ctx, query, nodeID, patchID)
 		if err != nil {
 			return nil, err
 		}
@@ -760,13 +1018,19 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 	}
 	if outcome.Updated > 0 {
 		if action == ActionPush && !outcome.Blocked {
-			if err := s.ensureTasks(ctx, nodeID, now); err != nil {
+			if err := s.ensureTasks(ctx, nodeID, now, patchID, runNow); err != nil {
+				return nil, err
+			}
+			// A push is the start of a live rollout. Without this transition a
+			// ring with work queued still looked "scheduled" in the console.
+			if err := s.startRingRollout(ctx, ringID); err != nil {
 				return nil, err
 			}
 		}
 		if err := s.RecordAudit(ctx, actor, "user", "patches."+string(action), "node", nodeID, ip,
 			map[string]any{"updated": outcome.Updated, "queued": outcome.Queued,
-				"within_window": outcome.WithinWindow, "reason": outcome.Reason}); err != nil {
+				"within_window": outcome.WithinWindow, "reason": outcome.Reason,
+				"patch_id": patchID, "run_now": runNow}); err != nil {
 			return nil, err
 		}
 	}
@@ -777,7 +1041,7 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 // advisory id or exact package/version. An uploaded artifact therefore becomes
 // pushable without a manual database edit, and a missing artifact leaves the
 // patch approved instead of silently parking it in "caching" forever.
-func (s *Store) AttachCachedArtifacts(ctx context.Context, nodeID string) (int, error) {
+func (s *Store) AttachCachedArtifacts(ctx context.Context, nodeID, patchID string) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE available_patches p
 		SET patch_cache_id = match.cache_id, status = 'cached_ready', updated_at = now()
@@ -797,8 +1061,9 @@ func (s *Store) AttachCachedArtifacts(ctx context.Context, nodeID string) (int, 
 			FROM available_patches p
 			WHERE p.node_id = $1::uuid
 			  AND p.status IN ('approved','caching')
+			  AND ($2 = '' OR p.id = $2::uuid)
 		) AS match
-		WHERE p.id = match.patch_id AND match.cache_id IS NOT NULL`, nodeID)
+		WHERE p.id = match.patch_id AND match.cache_id IS NOT NULL`, nodeID, patchID)
 	if err != nil {
 		return 0, err
 	}
@@ -844,7 +1109,7 @@ func (s *Store) AttachUploadedCache(ctx context.Context, cacheID, patchID, osTyp
 // queueRollback cancels queued installs, reverses schedules immediately and
 // creates one ROLLBACK_PATCH task per installed package. The patch is marked
 // rolled_back only when the agent reports success.
-func (s *Store) queueRollback(ctx context.Context, nodeID string) (int, error) {
+func (s *Store) queueRollback(ctx context.Context, nodeID, patchID string) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -855,20 +1120,23 @@ func (s *Store) queueRollback(ctx context.Context, nodeID string) (int, error) {
 		UPDATE agent_tasks SET status = 'cancelled', updated_at = now()
 		WHERE node_id = $1::uuid AND status IN ('pending','running')
 		  AND patch_id IN (SELECT id FROM available_patches
-		                   WHERE node_id = $1::uuid AND status IN ('installed','scheduled'))`,
-		nodeID); err != nil {
+		                   WHERE node_id = $1::uuid AND status IN ('installed','scheduled')
+		                     AND ($2 = '' OR id = $2::uuid))`,
+		nodeID, patchID); err != nil {
 		return 0, err
 	}
 	scheduled, err := tx.Exec(ctx, `
 		UPDATE available_patches SET status = 'rolled_back', updated_at = now()
-		WHERE node_id = $1::uuid AND status = 'scheduled'`, nodeID)
+		WHERE node_id = $1::uuid AND status = 'scheduled'
+		  AND ($2 = '' OR id = $2::uuid)`, nodeID, patchID)
 	if err != nil {
 		return 0, err
 	}
 	rows, err := tx.Query(ctx, `
 		UPDATE available_patches SET status = 'installing', updated_at = now()
 		WHERE node_id = $1::uuid AND status = 'installed'
-		RETURNING id::text`, nodeID)
+		  AND ($2 = '' OR id = $2::uuid)
+		RETURNING id::text`, nodeID, patchID)
 	if err != nil {
 		return 0, err
 	}
@@ -896,6 +1164,42 @@ func (s *Store) queueRollback(ctx context.Context, nodeID string) (int, error) {
 		return 0, err
 	}
 	return int(scheduled.RowsAffected()) + len(ids), nil
+}
+
+const (
+	PipelineTestPackage  = "openpatch-pipeline-test"
+	PipelineTestAdvisory = "OPENPATCH-SELFTEST"
+)
+
+// CreatePipelineTestPatch records a harmless self-test package for one node.
+// The artifact is already in the local cache, so the operator can exercise the
+// real approve/cache/push/download/execute/report path without touching a
+// system package. It is deliberately marked as a non-security test.
+func (s *Store) CreatePipelineTestPatch(ctx context.Context, nodeID, version, cacheID, sha256 string, size int64) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO available_patches (
+			node_id, patch_cache_id, package_name, current_version, target_version,
+			severity, advisory_id, is_security, status
+		) VALUES ($1::uuid, $2::uuid, $3, 'not installed', $4, 'low', $5, false, 'cached_ready')
+		RETURNING id::text`,
+		nodeID, cacheID, PipelineTestPackage, version, PipelineTestAdvisory).Scan(&id)
+	return id, err
+}
+
+// LatestInstalledPipelineTest returns the newest successful self-test patch so
+// a rollback request can target exactly that artifact.
+func (s *Store) LatestInstalledPipelineTest(ctx context.Context, nodeID string) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id::text FROM available_patches
+		WHERE node_id = $1::uuid AND advisory_id = $2 AND status = 'installed'
+		ORDER BY installed_at DESC NULLS LAST, created_at DESC
+		LIMIT 1`, nodeID, PipelineTestAdvisory).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
 }
 
 func (s *Store) UpsertCachedPatch(ctx context.Context, item model.PatchCache) (string, error) {

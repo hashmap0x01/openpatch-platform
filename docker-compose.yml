@@ -68,6 +68,9 @@ services:
         condition: service_healthy
     environment:
       OPENPATCH_ADDR: ":3000"
+      # Wall-clock timezone for rings whose setting is "local". Set this to
+      # the zone the operators write their maintenance windows in.
+      TZ: ${OPENPATCH_TIMEZONE:-UTC}
       # PostgreSQL 18 service name inside the Compose network.
       DATABASE_URL: postgres://${POSTGRES_USER:-openpatch}:${POSTGRES_PASSWORD:-openpatch_dev_change_me}@postgres:5432/${POSTGRES_DB:-openpatch}?sslmode=disable
       # Redis 7 service name inside the Compose network.
@@ -117,6 +120,10 @@ services:
       - ./data/bundles:/data/bundles
       - ./data/deployments:/data/deployments
       - ./certs:/certs:ro
+      # Maintenance windows are wall-clock times. Following the host zone
+      # makes "15:00 on Friday" mean the operator's 15:00, not the container's
+      # UTC clock. The image already ships the IANA database.
+      - /etc/localtime:/etc/localtime:ro
     healthcheck:
       test: ["CMD", "/usr/local/bin/openpatch-server", "healthcheck"]
       interval: 10s

@@ -20,6 +20,9 @@ type Node struct {
 	IPAddress     string `json:"ip_address"`
 	MACAddress    string `json:"mac_address"`
 	AgentVersion  string `json:"agent_version"`
+	// AgentPrivilege is root (Linux/macOS), admin (Windows) or user. A patch
+	// agent needs administrator rights to install system package updates.
+	AgentPrivilege string `json:"agent_privilege"`
 	// Enrolled is true once an agent has registered an agent secret (or sent a
 	// heartbeat). Directory sync creates an unenrolled node row for every
 	// discovered computer, which is why a physically reachable LAN host can be
@@ -160,21 +163,22 @@ type AuditLog struct {
 }
 
 type RegisterRequest struct {
-	Token         string   `json:"token"`
-	Hostname      string   `json:"hostname"`
-	FQDN          string   `json:"fqdn"`
-	ADOU          string   `json:"ad_ou"`
-	OSType        string   `json:"os_type"`
-	OSVersion     string   `json:"os_version"`
-	OSBuild       string   `json:"os_build"`
-	KernelVersion string   `json:"kernel_version"`
-	Arch          string   `json:"arch"`
-	IPAddress     string   `json:"ip_address"`
-	MACAddress    string   `json:"mac_address"`
-	AgentVersion  string   `json:"agent_version"`
-	NetworkMode   string   `json:"network_mode"`
-	RingID        string   `json:"ring_id"`
-	Tags          []string `json:"tags"`
+	Token          string   `json:"token"`
+	Hostname       string   `json:"hostname"`
+	FQDN           string   `json:"fqdn"`
+	ADOU           string   `json:"ad_ou"`
+	OSType         string   `json:"os_type"`
+	OSVersion      string   `json:"os_version"`
+	OSBuild        string   `json:"os_build"`
+	KernelVersion  string   `json:"kernel_version"`
+	Arch           string   `json:"arch"`
+	IPAddress      string   `json:"ip_address"`
+	MACAddress     string   `json:"mac_address"`
+	AgentVersion   string   `json:"agent_version"`
+	AgentPrivilege string   `json:"agent_privilege"`
+	NetworkMode    string   `json:"network_mode"`
+	RingID         string   `json:"ring_id"`
+	Tags           []string `json:"tags"`
 }
 
 type RegisterResult struct {
@@ -197,15 +201,16 @@ type Certificate struct {
 }
 
 type HeartbeatRequest struct {
-	NodeID        string   `json:"node_id"`
-	Status        string   `json:"status"`
-	PendingReboot *bool    `json:"pending_reboot"`
-	IPAddress     *string  `json:"ip_address"`
-	OSBuild       *string  `json:"os_build"`
-	AgentVersion  *string  `json:"agent_version"`
-	KernelVersion *string  `json:"kernel_version"`
-	NetworkMode   *string  `json:"network_mode"`
-	Tags          []string `json:"tags"`
+	NodeID         string   `json:"node_id"`
+	Status         string   `json:"status"`
+	PendingReboot  *bool    `json:"pending_reboot"`
+	IPAddress      *string  `json:"ip_address"`
+	OSBuild        *string  `json:"os_build"`
+	AgentVersion   *string  `json:"agent_version"`
+	AgentPrivilege *string  `json:"agent_privilege"`
+	KernelVersion  *string  `json:"kernel_version"`
+	NetworkMode    *string  `json:"network_mode"`
+	Tags           []string `json:"tags"`
 }
 
 type HeartbeatResult struct {
@@ -227,27 +232,41 @@ type ComplianceCheck struct {
 }
 
 type InventoryRequest struct {
-	NodeID string            `json:"node_id,omitempty"`
-	OS     *InventoryHost    `json:"host,omitempty"`
-	Apps   []InventoryApp    `json:"apps"`
-	Checks []ComplianceCheck `json:"checks"`
+	NodeID  string            `json:"node_id,omitempty"`
+	OS      *InventoryHost    `json:"host,omitempty"`
+	Apps    []InventoryApp    `json:"apps"`
+	Checks  []ComplianceCheck `json:"checks"`
+	Updates []InventoryUpdate `json:"updates"`
+}
+
+// InventoryUpdate is a package upgrade reported by the endpoint's own update
+// source (apt, dnf, pacman, apk, softwareupdate or Windows Update).
+type InventoryUpdate struct {
+	PackageName    string `json:"package_name"`
+	CurrentVersion string `json:"current_version"`
+	TargetVersion  string `json:"target_version"`
+	Severity       string `json:"severity"`
+	AdvisoryID     string `json:"advisory_id"`
+	IsSecurity     bool   `json:"is_security"`
+	SourceManager  string `json:"source_manager"`
 }
 
 type InventoryHost struct {
-	Hostname      string `json:"hostname"`
-	FQDN          string `json:"fqdn"`
-	ADOU          string `json:"ad_ou"`
-	OSType        string `json:"os_type"`
-	OSVersion     string `json:"os_version"`
-	OSBuild       string `json:"os_build"`
-	OSEcosystem   string `json:"os_ecosystem"`
-	KernelVersion string `json:"kernel_version"`
-	Arch          string `json:"arch"`
-	IPAddress     string `json:"ip_address"`
-	MACAddress    string `json:"mac_address"`
-	AgentVersion  string `json:"agent_version"`
-	NetworkMode   string `json:"network_mode"`
-	PendingReboot bool   `json:"pending_reboot"`
+	Hostname       string `json:"hostname"`
+	FQDN           string `json:"fqdn"`
+	ADOU           string `json:"ad_ou"`
+	OSType         string `json:"os_type"`
+	OSVersion      string `json:"os_version"`
+	OSBuild        string `json:"os_build"`
+	OSEcosystem    string `json:"os_ecosystem"`
+	KernelVersion  string `json:"kernel_version"`
+	Arch           string `json:"arch"`
+	IPAddress      string `json:"ip_address"`
+	MACAddress     string `json:"mac_address"`
+	AgentVersion   string `json:"agent_version"`
+	AgentPrivilege string `json:"agent_privilege"`
+	NetworkMode    string `json:"network_mode"`
+	PendingReboot  bool   `json:"pending_reboot"`
 }
 
 type InventoryApp struct {
@@ -273,6 +292,7 @@ type AgentTask struct {
 	FileSize       int64      `json:"file_size_bytes,omitempty"`
 	CacheID        string     `json:"cache_id,omitempty"`
 	DownloadURL    string     `json:"download_url,omitempty"`
+	FileName       string     `json:"file_name,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`
 }
@@ -298,6 +318,7 @@ type Ring struct {
 	PriorityOrder         int        `json:"priority_order"`
 	AutoApproveSeverity   string     `json:"auto_approve_severity"`
 	MaintenanceWindowCron string     `json:"maintenance_window_cron"`
+	Timezone              string     `json:"timezone"`
 	MaxFailurePercent     float64    `json:"max_failure_percent_threshold"`
 	RebootPolicy          string     `json:"reboot_policy"`
 	NodeCount             int        `json:"node_count"`
@@ -309,6 +330,49 @@ type Ring struct {
 	Progress              float64    `json:"progress"`
 	WithinWindow          bool       `json:"within_window"`
 	NextWindow            *time.Time `json:"next_window,omitempty"`
+	StartedAt             *time.Time `json:"started_at,omitempty"`
+	UpdatedAt             *time.Time `json:"updated_at,omitempty"`
+	PendingTasks          int        `json:"pending_tasks"`
+	RunningTasks          int        `json:"running_tasks"`
+	SucceededTasks        int        `json:"succeeded_tasks"`
+	FailedTasks           int        `json:"failed_tasks"`
+	LastError             string     `json:"last_error,omitempty"`
+	LastErrorAt           *time.Time `json:"last_error_at,omitempty"`
+	LastTaskAt            *time.Time `json:"last_task_at,omitempty"`
+}
+
+// RingActivity is one agent task on the live rollout timeline. Output is the
+// agent's own exit text, truncated at the store boundary, so a failed install
+// can be diagnosed from the dashboard without opening the database.
+type RingActivity struct {
+	ID             string     `json:"id"`
+	RingID         string     `json:"ring_id"`
+	RingName       string     `json:"ring_name"`
+	NodeID         string     `json:"node_id"`
+	Hostname       string     `json:"hostname"`
+	OSType         string     `json:"os_type"`
+	PackageName    string     `json:"package_name"`
+	CurrentVersion string     `json:"current_version"`
+	TargetVersion  string     `json:"target_version"`
+	AdvisoryID     string     `json:"advisory_id"`
+	Kind           string     `json:"kind"`
+	Status         string     `json:"status"`
+	ExitCode       *int       `json:"exit_code,omitempty"`
+	Output         string     `json:"output,omitempty"`
+	AvailableAt    time.Time  `json:"available_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+}
+
+// RolloutCounts is the fleet-wide task summary shown above the activity table.
+type RolloutCounts struct {
+	Pending    int        `json:"pending"`
+	Running    int        `json:"running"`
+	Succeeded  int        `json:"succeeded"`
+	Failed     int        `json:"failed"`
+	ServerTime time.Time  `json:"server_time"`
+	LastTaskAt *time.Time `json:"last_task_at,omitempty"`
 }
 
 // PatchActionOutcome is returned after an operator approves, caches, pushes or
@@ -342,6 +406,7 @@ type RingUpdate struct {
 	PriorityOrder         int     `json:"priority_order"`
 	AutoApproveSeverity   string  `json:"auto_approve_severity"`
 	MaintenanceWindowCron string  `json:"maintenance_window_cron"`
+	Timezone              string  `json:"timezone"`
 	MaxFailurePercent     float64 `json:"max_failure_percent_threshold"`
 	RebootPolicy          string  `json:"reboot_policy"`
 }

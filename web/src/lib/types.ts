@@ -1,5 +1,6 @@
 export type ViewId =
   | "overview"
+  | "guide"
   | "endpoints"
   | "vulnerabilities"
   | "rings"
@@ -76,6 +77,7 @@ export interface Node {
   ip_address: string;
   mac_address: string;
   agent_version: string;
+  agent_privilege?: string;
   enrolled: boolean;
   network_mode: string;
   ring_id: string;
@@ -131,6 +133,7 @@ export interface Ring {
   priority_order: number;
   auto_approve_severity: string;
   maintenance_window_cron: string;
+  timezone: string;
   max_failure_percent_threshold: number;
   reboot_policy: string;
   node_count: number;
@@ -142,6 +145,51 @@ export interface Ring {
   progress: number;
   within_window: boolean;
   next_window?: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  pending_tasks: number;
+  running_tasks: number;
+  succeeded_tasks: number;
+  failed_tasks: number;
+  last_error?: string;
+  last_error_at?: string | null;
+  last_task_at?: string | null;
+}
+
+export interface RingActivity {
+  id: string;
+  ring_id: string;
+  ring_name: string;
+  node_id: string;
+  hostname: string;
+  os_type: string;
+  package_name: string;
+  current_version: string;
+  target_version: string;
+  advisory_id: string;
+  kind: string;
+  status: string;
+  exit_code?: number | null;
+  output?: string;
+  available_at: string;
+  created_at: string;
+  claimed_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface RolloutCounts {
+  pending: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  server_time: string;
+  last_task_at?: string | null;
+}
+
+export interface RingActivityResponse {
+  activity: RingActivity[];
+  summary: RolloutCounts;
+  total: number;
 }
 
 export interface EnrollmentToken {

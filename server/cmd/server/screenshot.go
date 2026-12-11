@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,7 +39,13 @@ func runScreenshot(target string) int {
 		fmt.Fprintln(os.Stderr, "screenshot:", err)
 		return 1
 	}
-	server := &http.Server{Handler: screenshotHandler(dir), ReadHeaderTimeout: 5 * time.Second}
+	// Documentation screenshots should show a stable example address in the
+	// generated install command, not the throwaway port this capture uses.
+	publicURL := strings.TrimSpace(os.Getenv("OPENPATCH_SCREENSHOT_PUBLIC_URL"))
+	if publicURL == "" {
+		publicURL = "https://openpatch.example.com"
+	}
+	server := &http.Server{Handler: screenshotHandler(dir, publicURL), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 
@@ -61,6 +68,12 @@ func runScreenshot(target string) int {
 	defer os.RemoveAll(profile)
 
 	url := "http://" + listener.Addr().String() + "/"
+	if path := strings.TrimSpace(os.Getenv("OPENPATCH_SCREENSHOT_PATH")); path != "" {
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		url = "http://" + listener.Addr().String() + path
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, browser,
@@ -107,7 +120,7 @@ func runScreenshot(target string) int {
 // screenshotHandler serves the dashboard plus a tiny read-only API that
 // returns an empty fleet. The captured image is honest: it shows the real
 // first-run state, not invented endpoints. No database or admin token is used.
-func screenshotHandler(dir string) http.Handler {
+func screenshotHandler(dir, publicURL string) http.Handler {
 	mux := http.NewServeMux()
 	jsonResponse := func(body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -126,10 +139,11 @@ func screenshotHandler(dir string) http.Handler {
 	// A real first start seeds these three rings; they are structure, not
 	// invented fleet rows, so the empty screenshot matches that state.
 	mux.HandleFunc("GET /api/v1/rings", jsonResponse(`{"rings":[
-		{"id":"canary","name":"Canary","priority_order":1,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 2","max_failure_percent_threshold":2,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"complete","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false},
-		{"id":"pilot","name":"Pilot","priority_order":2,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 4","max_failure_percent_threshold":5,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"in_progress","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false},
-		{"id":"production","name":"Production","priority_order":3,"auto_approve_severity":"high","maintenance_window_cron":"0 2 * * 6","max_failure_percent_threshold":8,"reboot_policy":"auto_if_required","node_count":0,"state":"scheduled","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false}
+		{"id":"canary","name":"Canary","priority_order":1,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 2","timezone":"UTC","max_failure_percent_threshold":2,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"scheduled","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false,"pending_tasks":0,"running_tasks":0,"succeeded_tasks":0,"failed_tasks":0},
+		{"id":"pilot","name":"Pilot","priority_order":2,"auto_approve_severity":"critical","maintenance_window_cron":"0 2 * * 4","timezone":"UTC","max_failure_percent_threshold":5,"reboot_policy":"prompt_user_deferrable","node_count":0,"state":"scheduled","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false,"pending_tasks":0,"running_tasks":0,"succeeded_tasks":0,"failed_tasks":0},
+		{"id":"production","name":"Production","priority_order":3,"auto_approve_severity":"high","maintenance_window_cron":"0 2 * * 6","timezone":"UTC","max_failure_percent_threshold":8,"reboot_policy":"auto_if_required","node_count":0,"state":"scheduled","pause_reason":"","total_patches":0,"completed_patches":0,"failures":0,"progress":0,"within_window":false,"pending_tasks":0,"running_tasks":0,"succeeded_tasks":0,"failed_tasks":0}
 	]}`))
+	mux.HandleFunc("GET /api/v1/rings/activity", jsonResponse(`{"activity":[],"summary":{"pending":0,"running":0,"succeeded":0,"failed":0,"server_time":"2026-01-01T00:00:00Z"},"total":0}`))
 	mux.HandleFunc("GET /api/v1/tokens", jsonResponse(`{"tokens":[]}`))
 	mux.HandleFunc("GET /api/v1/audit-logs", jsonResponse(`{"audit_logs":[]}`))
 	mux.HandleFunc("GET /api/v1/certificates", jsonResponse(`{"certificates":[]}`))
@@ -140,8 +154,34 @@ func screenshotHandler(dir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/pki/status", jsonResponse(`{}`))
 	mux.HandleFunc("GET /api/v1/auth/sessions", jsonResponse(`{"sessions":[]}`))
 	mux.HandleFunc("GET /api/", jsonResponse(`{}`))
-	mux.Handle("GET /", webui.Handler(dir))
+	mux.Handle("GET /", dashboardSnapshot(dir, publicURL))
 	return mux
+}
+
+// dashboardSnapshot serves the compiled dashboard, adding the example public
+// address that the install snippets display. Real requests never use this
+// handler; the running server builds those commands from its own origin.
+func dashboardSnapshot(dir, publicURL string) http.Handler {
+	dashboard := webui.Handler(dir)
+	index, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil || publicURL == "" {
+		return dashboard
+	}
+	page := strings.Replace(
+		string(index),
+		"</head>",
+		fmt.Sprintf(`<script>window.__OPENPATCH_PUBLIC_URL=%q;</script></head>`, publicURL),
+		1,
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			dashboard.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = io.WriteString(w, page)
+	})
 }
 
 func findBrowser() string {

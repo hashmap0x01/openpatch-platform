@@ -11,6 +11,7 @@ import type {
   Node,
   PkiStatus,
   Ring,
+  RingActivityResponse,
   RoleRecord,
   SessionInfo,
   TrendPoint,
@@ -290,10 +291,38 @@ export async function loadNode(id: string): Promise<Node> {
   return request<Node>(`/api/v1/nodes/${encodeURIComponent(id)}`);
 }
 
-export async function patchAction(nodeId: string, action: "approve" | "cache" | "push" | "rollback") {
+export async function moveNodesToRing(nodeIds: string[], ring: string) {
+  return request<{ updated: number; hosts: string[]; ring: string }>("/api/v1/nodes/ring", {
+    method: "POST",
+    body: JSON.stringify({ node_ids: nodeIds, ring }),
+  });
+}
+
+export async function patchAction(
+  nodeId: string,
+  action: "approve" | "cache" | "push" | "rollback",
+  options?: { patchId?: string; runNow?: boolean },
+) {
   return request<unknown>(`/api/v1/patches/${encodeURIComponent(nodeId)}/actions`, {
     method: "POST",
-    body: JSON.stringify({ action, node_id: nodeId }),
+    body: JSON.stringify({
+      action,
+      node_id: nodeId,
+      patch_id: options?.patchId,
+      run_now: options?.runNow ?? false,
+    }),
+  });
+}
+
+export async function runPipelineTest(nodeId: string, action: "install" | "rollback") {
+  return request<{
+    action: string;
+    patch_id: string;
+    message: string;
+    outcome?: { blocked?: boolean; reason?: string };
+  }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/pipeline-test`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
   });
 }
 
@@ -302,8 +331,21 @@ export interface RingInput {
   priority_order: number;
   auto_approve_severity: string;
   maintenance_window_cron: string;
+  timezone: string;
   max_failure_percent_threshold: number;
   reboot_policy: string;
+}
+
+export function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+export async function loadRingActivity(limit = 80): Promise<RingActivityResponse> {
+  return request<RingActivityResponse>(`/api/v1/rings/activity?limit=${limit}`);
 }
 
 export async function createRing(input: RingInput) {

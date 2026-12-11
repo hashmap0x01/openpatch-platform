@@ -11,6 +11,9 @@ import (
 const plistPath = "/Library/LaunchDaemons/com.openpatch.agent.plist"
 
 func install() error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("installing the LaunchDaemon needs root; run: sudo openpatch-agent install-service")
+	}
 	exe, err := executable()
 	if err != nil {
 		return err

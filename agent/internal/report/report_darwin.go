@@ -28,6 +28,48 @@ type profilerApp struct {
 	Source  string `json:"obtained_from"`
 }
 
+// collectUpdates reads Apple's own update list. It does not install anything.
+func collectUpdates(ctx context.Context) ([]client.Update, error) {
+	out, err := commandOutput(ctx, 90*time.Second, "softwareupdate", "-l")
+	if err != nil && strings.TrimSpace(out) == "" {
+		return []client.Update{}, err
+	}
+	lines := strings.Split(out, "\n")
+	updates := []client.Update{}
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "* Label:") {
+			continue
+		}
+		label := strings.TrimSpace(strings.TrimPrefix(line, "* Label:"))
+		if label == "" {
+			continue
+		}
+		target := label
+		if i+1 < len(lines) {
+			title := lines[i+1]
+			if idx := strings.Index(title, "Version:"); idx >= 0 {
+				rest := strings.TrimSpace(title[idx+len("Version:"):])
+				if end := strings.Index(rest, ","); end >= 0 {
+					rest = rest[:end]
+				}
+				if rest != "" {
+					target = strings.TrimSpace(rest)
+				}
+			}
+		}
+		name := label
+		if idx := strings.LastIndex(name, "-"); idx > 0 {
+			name = name[:idx]
+		}
+		updates = append(updates, client.Update{
+			PackageName: strings.TrimSpace(name), TargetVersion: target, Severity: "medium",
+			AdvisoryID: "OS-UPDATE:softwareupdate", IsSecurity: true, SourceManager: "softwareupdate",
+		})
+	}
+	return updates, nil
+}
+
 func collectApps(ctx context.Context) ([]client.App, error) {
 	out, err := commandOutput(ctx, 45*time.Second, "system_profiler", "SPApplicationsDataType", "-json")
 	if err != nil {

@@ -91,6 +91,66 @@ $paths = @(
 	return apps, nil
 }
 
+// collectUpdates asks Windows Update for missing software. It only searches;
+// the install task performs the download and install through the same COM API.
+func collectUpdates(ctx context.Context) ([]client.Update, error) {
+	out, err := powershell(ctx, 90*time.Second, `
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+@($result.Updates | ForEach-Object {
+  [pscustomobject]@{
+    Title = $_.Title
+    KB = (($_.KBArticleIDs | ForEach-Object { "KB$_" }) -join ',')
+    Severity = [string]$_.MsrcSeverity
+    IsSecurity = [bool]$_.MsrcSeverity
+  }
+}) | ConvertTo-Json -Compress -Depth 3`)
+	if err != nil {
+		return []client.Update{}, err
+	}
+	type windowsUpdateEntry struct {
+		Title      string `json:"Title"`
+		KB         string `json:"KB"`
+		Severity   string `json:"Severity"`
+		IsSecurity bool   `json:"IsSecurity"`
+	}
+	var entries []windowsUpdateEntry
+	if json.Unmarshal([]byte(out), &entries) != nil {
+		var single windowsUpdateEntry
+		if json.Unmarshal([]byte(out), &single) != nil {
+			return []client.Update{}, nil
+		}
+		entries = append(entries, single)
+	}
+	updates := []client.Update{}
+	for _, entry := range entries {
+		title := strings.TrimSpace(entry.Title)
+		if title == "" {
+			continue
+		}
+		target := strings.TrimSpace(entry.KB)
+		if target == "" {
+			target = "latest"
+		}
+		severity := strings.ToLower(strings.TrimSpace(entry.Severity))
+		switch severity {
+		case "critical", "important":
+			severity = "critical"
+		case "moderate":
+			severity = "high"
+		default:
+			severity = "medium"
+		}
+		updates = append(updates, client.Update{
+			PackageName: title, TargetVersion: target, Severity: severity,
+			AdvisoryID: "OS-UPDATE:windows", IsSecurity: entry.IsSecurity,
+			SourceManager: "windows-update",
+		})
+	}
+	return updates, nil
+}
+
 var windowsNoise = regexp.MustCompile(`[^a-z0-9]+`)
 
 func windowsProduct(value string) string {

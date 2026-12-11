@@ -71,25 +71,41 @@ export function Deploy() {
   const shell = useShell();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { tokens, deployments, directory, nodes } = fleet.snapshot;
+  const { tokens, deployments, directory, nodes, rings } = fleet.snapshot;
   const [tokenOpen, setTokenOpen] = useState(false);
   const [issued, setIssued] = useState<string>("");
   const [osTab, setOsTab] = useState("linux");
   const [pushOpen, setPushOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [enrollRing, setEnrollRing] = useState("");
 
-  const base = fleet.base || (typeof window !== "undefined" ? window.location.origin : "");
+  useEffect(() => {
+    if (!enrollRing && rings.length) setEnrollRing(rings[0].id);
+  }, [enrollRing, rings]);
+
+  // Documentation captures set a stable example address so a copied command
+  // never shows the throwaway port the screenshot server uses.
+  const injectedPublicURL =
+    typeof window !== "undefined"
+      ? (window as Window & { __OPENPATCH_PUBLIC_URL?: string }).__OPENPATCH_PUBLIC_URL
+      : undefined;
+  const base =
+    injectedPublicURL || fleet.base || (typeof window !== "undefined" ? window.location.origin : "");
   const enrollBase = base && base !== "null" ? base : "https://openpatch.example.com";
   const previewToken = issued || "op_enroll_your_token";
+  const installRing = enrollRing || rings[0]?.id || "canary";
 
   const snippets: Record<string, string> = {
-    linux: `curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
-  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=pilot bash`,
-    windows: `$env:OPENPATCH_TOKEN="${previewToken}"
-$env:OPENPATCH_RING="pilot"
+    linux: `# Installs a root systemd service (asks for sudo if needed)
+curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
+  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=${installRing} bash`,
+    windows: `# Run this in an elevated PowerShell (Run as Administrator)
+$env:OPENPATCH_TOKEN="${previewToken}"
+$env:OPENPATCH_RING="${installRing}"
 iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
-    macos: `curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
-  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=pilot bash`,
+    macos: `# Installs a root LaunchDaemon (asks for sudo if needed)
+curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
+  sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=${installRing} bash`,
   };
 
   const newToken = async (note: string, uses: number, ttl: number) => {
@@ -222,6 +238,37 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
 
         <Card className="xl:col-span-5" title="Install an agent" subtitle="One outbound connection, no inbound port on the endpoint">
           <Tabs tabs={OS_TABS} value={osTab} onChange={setOsTab} />
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-raised/30 px-3 py-2.5">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-ink">Initial patch ring</div>
+              <div className="mt-0.5 text-[9.5px] leading-relaxed text-muted">
+                New endpoints start here. Canary is the smallest stage; nothing new jumps straight to Production.
+              </div>
+            </div>
+            <select
+              className="input h-8 w-auto shrink-0 text-[11px]"
+              value={installRing}
+              onChange={(event) => setEnrollRing(event.target.value)}
+              aria-label="Initial patch ring"
+            >
+              {rings.map((ring) => (
+                <option key={ring.id} value={ring.id}>{ring.name}</option>
+              ))}
+              {rings.length === 0 && <option value="canary">Canary</option>}
+            </select>
+          </div>
+          <div className="mt-3 rounded-xl border border-accent/20 bg-accent/[0.04] px-3 py-2.5">
+            <div className="flex items-start gap-2">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+              <p className="text-[10px] leading-relaxed text-soft">
+                The installer uses <span className="font-semibold text-ink">root</span> on Linux/macOS and a{" "}
+                <span className="font-semibold text-ink">LocalSystem service</span> on Windows. That is required
+                to apply OS and application patches. It asks for sudo automatically; on Windows run PowerShell
+                as Administrator. Agents without these rights can inventory a host but cannot install system
+                updates, and the console labels them <span className="text-amber">no root</span>.
+              </p>
+            </div>
+          </div>
           <div className="mt-3 rounded-xl border border-line bg-canvas p-3">
             <pre className="whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-soft">
 {snippets[osTab]}
@@ -232,6 +279,12 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
             <span className="text-[10px] text-muted">
               {issued ? "Uses the token you just issued." : "Replace the placeholder token with a real one."}
             </span>
+          </div>
+          <div className="mt-2 text-[9.5px] leading-relaxed text-muted">
+            Check a host without changing it:{" "}
+            <code className="break-all font-mono text-soft">
+              curl -fsSL {enrollBase}/api/v1/agents/install.sh | bash -s -- --check
+            </code>
           </div>
           {(enrollBase.includes("localhost") || enrollBase.includes("127.0.0.1")) && (
             <div className="mt-2 rounded-lg border border-amber/20 bg-amber/[0.04] px-3 py-2 text-[9.5px] leading-relaxed text-amber">
@@ -245,7 +298,7 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
             {[
               ["curl", "Download the signed binary"],
               ["register", "Exchange the token for a client certificate"],
-              ["service", "Install and start the system service"],
+              ["root service", "Install and start as root / LocalSystem"],
             ].map(([title, text], index) => (
               <div key={title} className="rounded-lg border border-softline bg-raised/30 p-2">
                 <div className="text-[9px] font-semibold uppercase tracking-wider text-accent">Step {index + 1}</div>
@@ -601,12 +654,12 @@ function PushModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [method, setMethod] = useState("ssh");
-  const [ring, setRing] = useState(fleet.snapshot.rings[1]?.id ?? fleet.snapshot.rings[0]?.id ?? "");
+  const [ring, setRing] = useState(fleet.snapshot.rings[0]?.id ?? "canary");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!ring && fleet.snapshot.rings.length) {
-      setRing(fleet.snapshot.rings[1]?.id ?? fleet.snapshot.rings[0].id);
+      setRing(fleet.snapshot.rings[0].id);
     }
   }, [ring, fleet.snapshot.rings]);
 
@@ -620,8 +673,7 @@ function PushModal({ open, onClose }: { open: boolean; onClose: () => void }) {
     }
     setBusy(true);
     try {
-      const ringName = fleet.snapshot.rings.find((item) => item.id === ring)?.name ?? "production";
-      await createDeployment(method, ringName.toLowerCase(), targets);
+      await createDeployment(method, ring, targets);
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
       toast.push("Deployment created", `A ${method} job was queued for ${ringLabel(fleet.snapshot.rings, ring)} (${targets.length} targets).`, "success");
       onClose();

@@ -76,7 +76,7 @@ export function severityTone(severity?: string | null): Tone {
 
 export function statusTone(status?: string | null): Tone {
   const s = (status ?? "").toLowerCase();
-  if (["online", "ok", "valid", "verified", "cached", "installed", "completed", "active", "pass", "connected"].includes(s)) return "accent";
+  if (["online", "ok", "valid", "verified", "cached", "installed", "completed", "succeeded", "active", "pass", "connected"].includes(s)) return "accent";
   if (["patching", "installing", "downloading", "queued", "running", "scheduled", "approved", "caching", "pending", "dispatching"].includes(s)) return "blue";
   if (["reboot_required", "expiring", "used", "paused", "warning", "degraded", "blocked"].includes(s)) return "amber";
   if (["offline", "failed", "revoked", "expired", "error", "rejected"].includes(s)) return "danger";
