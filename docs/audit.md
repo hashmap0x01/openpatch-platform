@@ -1,6 +1,6 @@
 # Feature audit and roadmap
 
-Last reviewed: 2026-12-14 · against the project specification, the running
+Last reviewed: 2026-12-15 · against the project specification, the running
 stack and the source in this repository.
 
 This page is honest about what works today, what is deliberately different
@@ -55,6 +55,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Agent self-update | **Missing** | Reinstall or push a new binary |
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
 | OpenAPI schema | **Missing** | Endpoints documented in `docs/endpoints.md` |
+| Agent sync v2 + presence fast path | **Added in Unreleased** | `POST /api/v1/agents/sync` long-poll/gzip/jitter, Redis presence flushed in bulk, async task-result pool; 5,000-node target met in `docs/benchmarks.md`; legacy v1 endpoints kept |
 | Backup automation | **Documented** | `pg_dump` + data folder; no scheduler in the UI |
 
 ## Priority 1 — affects the offline promise

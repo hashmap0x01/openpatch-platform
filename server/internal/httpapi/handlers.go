@@ -43,6 +43,9 @@ func (a *API) submitInventory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "agent token is required")
 		return
 	}
+	if !a.allowAgentSecretRate(r.Context(), w, secret) {
+		return
+	}
 	var req model.InventoryRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -50,6 +53,9 @@ func (a *API) submitInventory(w http.ResponseWriter, r *http.Request) {
 	}
 	apps, checks, updates, err := a.store.SaveInventory(r.Context(), secret, req)
 	if err != nil {
+		if cancelledRequest(w, r) {
+			return
+		}
 		if errors.Is(err, store.ErrUnauthorized) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 			return
@@ -71,8 +77,14 @@ func (a *API) listAgentTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "agent token is required")
 		return
 	}
-	tasks, err := a.store.ListAgentTasks(r.Context(), secret, a.publicBaseURL(r), a.cfg.HeartbeatEvery)
+	if !a.allowAgentSecretRate(r.Context(), w, secret) {
+		return
+	}
+	tasks, err := a.store.ListAgentTasks(r.Context(), secret, a.publicBaseURL(r), a.cfg.HeartbeatEvery, a.cfg.WindowJitter)
 	if err != nil {
+		if cancelledRequest(w, r) {
+			return
+		}
 		if errors.Is(err, store.ErrUnauthorized) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 			return
@@ -92,12 +104,18 @@ func (a *API) completeAgentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "agent token is required")
 		return
 	}
+	if !a.allowAgentSecretRate(r.Context(), w, secret) {
+		return
+	}
 	var req model.TaskResultRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 	if err := a.store.CompleteTask(r.Context(), secret, r.PathValue("id"), req); err != nil {
+		if cancelledRequest(w, r) {
+			return
+		}
 		if errors.Is(err, store.ErrUnauthorized) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 			return
@@ -387,7 +405,7 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := a.actor(r)
 	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, action,
-		strings.TrimSpace(req.PatchID), req.RunNow, actor, clientIP(r))
+		strings.TrimSpace(req.PatchID), req.RunNow, a.cfg.WindowJitter, actor, clientIP(r))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "node not found")
@@ -407,6 +425,7 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 	a.publish("patches.changed", map[string]any{
 		"node_id": nodeID, "action": string(action), "patch_id": strings.TrimSpace(req.PatchID),
 	})
+	a.wakeAgent(nodeID)
 	writeJSON(w, http.StatusOK, outcome)
 }
 
@@ -453,13 +472,14 @@ func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, store.ActionRollback,
-			patchID, true, actor, ip)
+			patchID, true, a.cfg.WindowJitter, actor, ip)
 		if err != nil {
 			a.log.Error("pipeline rollback", "error", err)
 			writeError(w, http.StatusInternalServerError, "database_error", "could not queue the rollback")
 			return
 		}
 		a.publish("patches.changed", map[string]any{"node_id": nodeID, "action": "rollback_test", "patch_id": patchID})
+		a.wakeAgent(nodeID)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"action": "rollback", "patch_id": patchID, "outcome": outcome,
 			"message": "Rollback task queued. The agent downloads the same verified artifact and removes its marker.",
@@ -509,7 +529,7 @@ func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, store.ActionPush,
-		patchID, true, actor, ip)
+		patchID, true, a.cfg.WindowJitter, actor, ip)
 	if err != nil {
 		a.log.Error("pipeline test push", "error", err)
 		writeError(w, http.StatusInternalServerError, "database_error", "could not dispatch the self-test patch")
@@ -525,6 +545,7 @@ func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "patches.pipeline_test", "node", nodeID, ip,
 		map[string]any{"patch_id": patchID, "version": version, "checksum": checksum})
 	a.publish("patches.changed", map[string]any{"node_id": nodeID, "action": "pipeline_test", "patch_id": patchID})
+	a.wakeAgent(nodeID)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"action": "install", "patch_id": patchID, "cache_id": cacheID,
 		"package_name": store.PipelineTestPackage, "version": version,

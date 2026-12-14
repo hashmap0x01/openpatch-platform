@@ -107,19 +107,89 @@ peak was Postgres ~418% during enrollment and ~100% on a synchronized cycle.
    failed with a 4xx/5xx during steady windows apart from the health and
    cancellation artifacts above; blocked locks stayed ≤ 7.
 
-## Targets for the T0.5/T0.6 follow-up
+## Sync v2 + presence fast path results (T0.5/T0.6, 2026-12-15)
 
-Re-run this exact matrix (same sizes, flags and fresh-DB protocol) after sync v2
-and the presence fast path land, and update the tables above with a comparison:
+The same matrix was re-run after sync v2, Redis presence and the result worker
+pool landed. Flags: `-protocol v2 -gzip -jitter 15s`, otherwise identical
+(30 s interval, 120 s steady window, 150 packages / 5 updates / 10 checks,
+enrollment concurrency 64, fresh database per size). The harness was run on
+the same 4 vCPU `dev-vps` host over loopback instead of the workstation: the
+baseline client over the LAN/workstation added its own noise (enrollment and
+latency swings when the workstation was busy or on Wi-Fi), while loopback
+measures server latency without that confound. Jitter is the new default
+(`OPENPATCH_SYNC_JITTER=15s`), deterministically derived from `hash(node_id)`,
+so an effective sync cycle is 30-45 s.
 
-- 5,000 nodes: heartbeat p50 < 200 ms, p95 < 500 ms, p99 < 1 s; zero transport
-  resets; zero 5xx from expired/cancelled clients (only expected cancellation
-  handling).
-- 5,000 nodes: Postgres CPU below ~150% and server below ~100% on 4 vCPU during
-  a steady cycle; blocked locks 0; server RSS stable under ~100 MB.
-- Health probes stay healthy (< 200 ms) during synchronized cycles.
-- Enrollment of 5,000 nodes scales linearly with concurrency without more than
-  2x the v0.4.1 per-agent time.
+| Nodes | Enroll all | Steady RPS | Requests | Client errors | Sync p50/p95/p99 (ms) | Register p50 (ms) | Inventory p50 (ms) |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 200 | 6.0 s | 5.95 | 1,116 | 0 | 3.1 / 10.4 / 18.8 | 554 | 989 |
+| 1,000 | 38.7 s | 29.0 | 5,491 | 0 | 2.8 / 11.8 / 28.6 | 619 | 1,496 |
+| 5,000 | 169.2 s | 146.0 | 27,572 | 0 | 3.3 / 22.4 / 57.0 (max 401) | 540 | 1,280 |
+
+Steady-window resource samples (sampler filtered to the steady window only,
+16 samples per size; baseline table above included enrollment in its sampling
+window, so the reduction is larger than a naive comparison suggests):
+
+| Nodes | Server CPU avg/max | Postgres CPU avg/max | Redis CPU avg/max | Max blocked locks | Server RSS max/end | Postgres RSS max |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 2.0% / 14.5% | 2.3% / 12.7% | 2.6% / 14.9% | 0 | 31.9 / 31.7 MB | 190 MB |
+| 1,000 | 6.3% / 13.8% | 4.0% / 11.7% | 3.4% / 16.4% | 0 | 37.7 / 37.7 MB | 252 MB |
+| 5,000 | 27.6% / 59.1% | 20.0% / 89.2% | 11.1% / 20.8% | 0 | 43.6 / 43.6 MB | 360 MB |
+
+### Target check (5,000 nodes)
+
+- Sync/heartbeat p50 < 200 ms, p95 < 500 ms, p99 < 1 s: **met** — 3.3 / 22.4 /
+  57.0 ms.
+- Zero transport resets, zero 5xx/cancellation failures: **met** — 0 errors in
+  27,572 requests; all 17,522 sync requests logged HTTP 200; server logs had 0
+  ERROR lines.
+- Postgres CPU < ~150%, server < ~100% on 4 vCPU, blocked locks 0, server RSS
+  < ~100 MB: **met** — Postgres avg 20% / max 89%, server avg 28% / max 59%,
+  0 blocked locks, server RSS 31-44 MB across sizes (vs 275 MB in baseline).
+- Health probes healthy (< 200 ms) during synchronized cycles: **met** — in a
+  separate 1,000-node `-jitter 0` burst test (sync p50 531 ms p95 935 ms), 259
+  `/healthz` probes all returned 200: p50 1.69 ms, p95 9.63 ms, max 46.8 ms.
+  `/healthz` is now a dependency-free liveness probe; dependency readiness is
+  `/api/v1/health`.
+- 5,000-node enrollment within 2x of v0.4.1 per-agent time: **met** — 169 s
+  vs 161 s (+5%).
+- No per-sync PostgreSQL write: the sync handler writes presence to Redis
+  (`openpatch:presence:<node>` TTL 15 m, dirty set) and a 5 s loop flushes dirty
+  nodes in bulk `UPDATE ... FROM unnest(...)` batches of up to 1,000; results
+  are queued to an 8-worker pool (queue 4,096). Legacy `/heartbeat` falls back
+  to the equivalent Redis path when Redis is configured.
+
+### Long-poll and fallback verification
+
+- 200 agents, `-protocol v2 -long-poll -gzip -jitter 15s -dispatch-probe`,
+  interval 60 s, 140 s steady: 401 sync requests (~2.0 per agent over the
+  window, i.e. one per ~60-75 s), 0 errors, sync hold p50 25.00 s. A
+  pipeline-test task pushed to agent 0 was received and started **44 ms**
+  after the operator POST (target < 1 s); 1 task stubbed.
+- Legacy protocol preserved: 20-agent `-protocol v1` smoke (10 s interval,
+  12 s window): 81 requests, 0 errors; heartbeat p50 76.6 ms, tasks 11.9 ms.
+- Real agent binary (built from the branch) enrolled against the disposable
+  stack and ran the v2 loop through `/api/v1/agents/sync` with long-poll and
+  inventory upload; server logged 200 responses and no errors.
+- The agent waits a deterministic boot jitter (hash of node id, up to 15 s)
+  before its first sync, then follows the server-advertised jitter; it disables
+  long-poll after a 429/5xx and falls back to the legacy loop if the server
+  answers 404/405 to `/agents/sync`.
+
+### Why the tail disappeared
+
+- One request per cycle instead of three (heartbeat + tasks + separate result).
+- Redis holds ephemeral presence, the secret→node cache, the ensure-tasks
+  throttle, wakeup pub/sub and per-agent token buckets; the sync handler does
+  no PostgreSQL writes and no pending-count joins.
+- `ensureTasks` short-circuits on an indexed EXISTS for idle endpoints and is
+  throttled per node (120 s); scheduled window openings get a deterministic
+  per-node offset (default 10 min, `OPENPATCH_WINDOW_JITTER`) so a fleet does
+  not start installing at the same second.
+- The 15 s deterministic sync jitter spreads each wave over 15 s instead of
+  the 5 s default first tried; with 5,000 nodes the 5 s window still saturated
+  the 4 vCPU host (p95 in the multi-second range), while 15 s leaves headroom
+  (p95 22 ms). Tune `OPENPATCH_SYNC_JITTER` down only with more server capacity.
 
 Reproducibility notes: container sampling (`scripts/benchmark-sampler.sh`) and
 the Compose service names assume the stack in `docker-compose.yml`. Keep the

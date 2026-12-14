@@ -70,3 +70,17 @@ func TestCreateTokenBatchCount(t *testing.T) {
 		}
 	}
 }
+
+func TestDeterministicOffsetMirrorsAgent(t *testing.T) {
+	second := 12 * time.Second
+	first := deterministicOffset("node-1", second)
+	if first < 0 || first >= second {
+		t.Fatalf("offset %v outside [0, %v)", first, second)
+	}
+	if got := deterministicOffset("node-1", second); got != first {
+		t.Fatalf("offset changed: %v then %v", first, got)
+	}
+	if deterministicOffset("", second) != 0 {
+		t.Fatal("empty node id should give zero offset")
+	}
+}

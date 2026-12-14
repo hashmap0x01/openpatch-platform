@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -90,7 +93,10 @@ func main() {
 
 	log.Printf("OpenPatch agent %s starting as node %s", config.Version, cfg.NodeID)
 	runner := &tasks.Runner{Client: api}
-	run(ctx, cfg, api, runner)
+	if !runV2(ctx, cfg, api, runner) {
+		log.Print("server does not support sync v2; using the legacy heartbeat loop")
+		runLegacy(ctx, cfg, api, runner)
+	}
 	log.Print("OpenPatch agent stopped")
 }
 
@@ -108,7 +114,145 @@ func enroll(ctx context.Context, cfg *config.Config, api *client.Client) error {
 	return nil
 }
 
-func run(ctx context.Context, cfg *config.Config, api *client.Client, runner *tasks.Runner) {
+func syncJitter(nodeID string, max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(nodeID))
+	span := uint64(max / time.Millisecond)
+	if span == 0 {
+		return 0
+	}
+	return time.Duration(h.Sum64()%span) * time.Millisecond
+}
+
+// runV2 runs the sync v2 loop. It returns false when the server does not
+// implement the endpoint, so main can fall back to the legacy heartbeat loop.
+func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *tasks.Runner) bool {
+	interval := cfg.HeartbeatEvery
+	if interval < 10*time.Second {
+		interval = 30 * time.Second
+	}
+	inventoryEvery := 6 * time.Hour
+	lastInventory := time.Time{}
+	rotationEvery := time.Hour
+	lastRotationCheck := time.Now()
+	jitterMax := 5 * time.Second
+	longPoll := true
+	started := false
+	var pending []client.SyncResult
+	// Spread a mass boot/deploy so the whole fleet does not hit the server at
+	// once; after the first reply the server's advertised jitter takes over.
+	if delay := syncJitter(cfg.NodeID, 15*time.Second); delay > 0 {
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(delay):
+		}
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return true
+		}
+		if time.Since(lastRotationCheck) >= rotationEvery {
+			lastRotationCheck = time.Now()
+			if api.NeedsRotation() {
+				expires, _ := api.CertificateExpiresAt()
+				log.Printf("client certificate expires %s; requesting rotation", expires.UTC().Format(time.RFC3339))
+				if err := api.RotateCertificate(ctx); err != nil {
+					log.Printf("certificate rotation: %v (continuing with the existing certificate)", err)
+				} else {
+					log.Print("client certificate rotated")
+				}
+			}
+		}
+		snapshot := report.Collect(ctx)
+		syncStart := time.Now()
+		response, err := api.Sync(ctx, snapshot.Host, snapshot.Host.PendingReboot, pending, longPoll)
+		elapsed := time.Since(syncStart)
+		if err != nil {
+			if ctx.Err() != nil {
+				return true
+			}
+			var httpErr *client.HTTPError
+			if errors.As(err, &httpErr) {
+				if !started && (httpErr.Status == http.StatusNotFound || httpErr.Status == http.StatusMethodNotAllowed) {
+					return false
+				}
+				if httpErr.Status == http.StatusTooManyRequests || httpErr.Status >= 500 {
+					longPoll = false
+				}
+			}
+			log.Printf("sync: %v", err)
+			delay := 5*time.Second + syncJitter(cfg.NodeID, jitterMax)
+			select {
+			case <-ctx.Done():
+				return true
+			case <-time.After(delay):
+			}
+			continue
+		}
+		started = true
+		api.SetCompress(true)
+		pending = nil
+		if response.HeartbeatIntervalSeconds >= 10 {
+			interval = time.Duration(response.HeartbeatIntervalSeconds) * time.Second
+		}
+		if response.JitterSeconds >= 0 {
+			jitterMax = time.Duration(response.JitterSeconds) * time.Second
+		}
+		tasks := response.Tasks
+		for _, task := range tasks {
+			if ctx.Err() != nil {
+				return true
+			}
+			log.Printf("task %s %s (%s)", task.ID, task.Kind, task.PackageName)
+			result := runner.Run(ctx, task)
+			pending = append(pending, client.SyncResult{
+				TaskID: task.ID, Status: result.Status, ExitCode: result.ExitCode, Output: result.Output,
+			})
+			log.Printf("task %s finished: %s", task.ID, result.Status)
+			if task.Kind == "INSTALL_PATCH" && result.Status == "succeeded" {
+				report.InvalidateUpdateCache()
+				lastInventory = time.Time{}
+			}
+		}
+		if time.Since(lastInventory) >= inventoryEvery {
+			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates); err != nil {
+				log.Printf("inventory: %v", err)
+			} else {
+				log.Printf("inventory reported: %d packages, %d checks, %d updates",
+					len(snapshot.Apps), len(snapshot.Checks), len(snapshot.Updates))
+				lastInventory = time.Now()
+			}
+		}
+		if len(tasks) > 0 {
+			// Report the finished task results on the next sync immediately;
+			// the server long-poll timeout then paces the following cycle.
+			continue
+		}
+		delay := interval - elapsed
+		if delay < time.Second {
+			delay = time.Second
+		}
+		if longPoll && response.LongPollSeconds > 0 {
+			delay = interval - elapsed
+			if delay < time.Second {
+				delay = time.Second
+			}
+		}
+		delay += syncJitter(cfg.NodeID, jitterMax)
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(delay):
+		}
+	}
+}
+
+func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runner *tasks.Runner) {
 	heartbeat := cfg.HeartbeatEvery
 	if heartbeat < 10*time.Second {
 		heartbeat = 30 * time.Second

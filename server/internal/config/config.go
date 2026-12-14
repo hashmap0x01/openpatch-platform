@@ -24,6 +24,15 @@ type Config struct {
 	NodeStaleAfter  time.Duration
 	ShutdownTimeout time.Duration
 
+	// Agent sync v2, presence batching and per-agent rate limits.
+	SyncLongPoll       time.Duration
+	SyncJitter         time.Duration
+	WindowJitter       time.Duration
+	PresenceFlushEvery time.Duration
+	AgentRatePerMinute int
+	AgentRateBurst     int
+	DatabaseMaxConns   int
+
 	// Local object cache. The server owns the bytes and exposes them over the
 	// same authenticated API, so a fresh install does not depend on MinIO.
 	CacheDir    string
@@ -84,6 +93,14 @@ func Load() Config {
 		HeartbeatEvery:  envDuration("OPENPATCH_HEARTBEAT_INTERVAL", 30*time.Second),
 		NodeStaleAfter:  envDuration("OPENPATCH_NODE_STALE_AFTER", 5*time.Minute),
 		ShutdownTimeout: envDuration("OPENPATCH_SHUTDOWN_TIMEOUT", 10*time.Second),
+
+		SyncLongPoll:       envDuration("OPENPATCH_SYNC_LONGPOLL", 25*time.Second),
+		SyncJitter:         envDuration("OPENPATCH_SYNC_JITTER", 15*time.Second),
+		WindowJitter:       envDuration("OPENPATCH_WINDOW_JITTER", 10*time.Minute),
+		PresenceFlushEvery: envDuration("OPENPATCH_PRESENCE_FLUSH", 5*time.Second),
+		AgentRatePerMinute: envInt("OPENPATCH_AGENT_RATE_LIMIT", 120),
+		AgentRateBurst:     envInt("OPENPATCH_AGENT_RATE_BURST", 20),
+		DatabaseMaxConns:   envInt("OPENPATCH_DB_MAX_CONNS", 40),
 
 		CacheDir:    env("OPENPATCH_CACHE_DIR", "./data/patch-cache"),
 		AgentDir:    env("OPENPATCH_AGENT_DIR", "./dist/agent"),

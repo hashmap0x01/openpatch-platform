@@ -9,6 +9,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/hex"
@@ -16,8 +17,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"io"
-	randv2 "math/rand/v2"
 	"net/http"
 	"os"
 	"os/signal"
@@ -49,6 +50,10 @@ type config struct {
 	jsonPath          string
 	metrics           bool
 	completeTasks     bool
+	protocol          string
+	longPoll          bool
+	gzip              bool
+	dispatchProbe     bool
 }
 
 func env(key, fallback string) string {
@@ -61,11 +66,11 @@ func env(key, fallback string) string {
 func parseFlags() config {
 	var cfg config
 	flag.StringVar(&cfg.server, "server", env("OPENPATCH_SERVER_URL", ""), "disposable server base URL (required)")
-	flag.StringVar(&cfg.adminToken, "admin-token", env("OPENPATCH_ADMIN_TOKEN", ""), "admin bearer token used to create enrollment tokens")
+	flag.StringVar(&cfg.adminToken, "admin-token", "", "admin bearer token used to create enrollment tokens (defaults to $OPENPATCH_ADMIN_TOKEN)")
 	flag.IntVar(&cfg.nodes, "nodes", 100, "number of synthetic agents")
 	flag.DurationVar(&cfg.interval, "interval", 30*time.Second, "agent cycle interval (heartbeat + task poll)")
 	flag.DurationVar(&cfg.duration, "duration", 2*time.Minute, "steady-state run duration after enrollment (0 = until interrupted)")
-	flag.DurationVar(&cfg.jitter, "jitter", 0, "max random phase offset per agent, e.g. 5s (0 = all agents tick together, like current agents)")
+	flag.DurationVar(&cfg.jitter, "jitter", 0, "max deterministic hash(node_id) phase offset per agent, e.g. 15s (0 = all agents tick together)")
 	flag.DurationVar(&cfg.inventoryInterval, "inventory-interval", 6*time.Hour, "full inventory refresh interval after the initial report")
 	flag.IntVar(&cfg.apps, "apps", 150, "synthetic packages per inventory")
 	flag.IntVar(&cfg.updates, "updates", 5, "synthetic pending updates per inventory")
@@ -77,7 +82,14 @@ func parseFlags() config {
 	flag.StringVar(&cfg.jsonPath, "json", "", "write the report as JSON to this path")
 	flag.BoolVar(&cfg.metrics, "metrics", true, "scrape the server /metrics endpoint before and after the run")
 	flag.BoolVar(&cfg.completeTasks, "complete-tasks", true, "stub-complete any tasks returned (no downloads or installs are performed)")
+	flag.StringVar(&cfg.protocol, "protocol", "v1", "agent protocol: v1 (heartbeat + tasks polling) or v2 (single /agents/sync request)")
+	flag.BoolVar(&cfg.longPoll, "long-poll", false, "v2 only: keep the sync request open so the server can push tasks immediately")
+	flag.BoolVar(&cfg.gzip, "gzip", false, "compress JSON request bodies with gzip (server supports gzip/deflate)")
+	flag.BoolVar(&cfg.dispatchProbe, "dispatch-probe", false, "after steady start, push a pipeline-test task to the first agent and measure sync dispatch latency")
 	flag.Parse()
+	if cfg.adminToken == "" {
+		cfg.adminToken = env("OPENPATCH_ADMIN_TOKEN", "")
+	}
 	if cfg.server == "" {
 		fmt.Fprintln(os.Stderr, "-server (or OPENPATCH_SERVER_URL) is required")
 		os.Exit(2)
@@ -88,6 +100,11 @@ func parseFlags() config {
 	}
 	if cfg.nodes < 1 || cfg.interval <= 0 {
 		fmt.Fprintln(os.Stderr, "-nodes must be >= 1 and -interval > 0")
+		os.Exit(2)
+	}
+	cfg.protocol = strings.ToLower(strings.TrimSpace(cfg.protocol))
+	if cfg.protocol != "v1" && cfg.protocol != "v2" {
+		fmt.Fprintln(os.Stderr, "-protocol must be v1 or v2")
 		os.Exit(2)
 	}
 	cfg.server = strings.TrimRight(cfg.server, "/")
@@ -217,12 +234,26 @@ func (r *runner) stat(endpoint string) *endpointStats {
 func (r *runner) request(ctx context.Context, endpoint, method, path, bearer string, payload any, out any) error {
 	start := time.Now()
 	var body io.Reader
+	compressed := false
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(encoded)
+		if r.cfg.gzip && len(encoded) > 256 {
+			var buf bytes.Buffer
+			zw := gzip.NewWriter(&buf)
+			if _, err := zw.Write(encoded); err != nil {
+				return err
+			}
+			if err := zw.Close(); err != nil {
+				return err
+			}
+			body = &buf
+			compressed = true
+		} else {
+			body = bytes.NewReader(encoded)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, r.cfg.server+path, body)
 	if err != nil {
@@ -230,6 +261,9 @@ func (r *runner) request(ctx context.Context, endpoint, method, path, bearer str
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+		if compressed {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -273,17 +307,18 @@ func (r *runner) request(ctx context.Context, endpoint, method, path, bearer str
 // ---------------------------------------------------------------------------
 
 type agent struct {
-	index         int
-	hostname      string
-	token         string
-	nodeID        string
-	secret        string
-	offset        time.Duration
-	lastInventory time.Time
-	apps          []map[string]any
-	updates       []map[string]any
-	checks        []map[string]any
-	host          map[string]any
+	index          int
+	hostname       string
+	token          string
+	nodeID         string
+	secret         string
+	offset         time.Duration
+	pendingResults []syncResult
+	lastInventory  time.Time
+	apps           []map[string]any
+	updates        []map[string]any
+	checks         []map[string]any
+	host           map[string]any
 }
 
 func buildHost(hostname string, index int, cfg config) map[string]any {
@@ -446,6 +481,145 @@ type taskItem struct {
 	Kind string `json:"kind"`
 }
 
+type syncTask struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+type syncResult struct {
+	TaskID   string `json:"task_id"`
+	Status   string `json:"status"`
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
+}
+
+type syncResponse struct {
+	Protocol                 string     `json:"protocol"`
+	Tasks                    []syncTask `json:"tasks"`
+	HeartbeatIntervalSeconds int        `json:"heartbeat_interval_seconds"`
+	JitterSeconds            int        `json:"jitter_seconds"`
+	LongPollSeconds          int        `json:"long_poll_seconds"`
+	ResultsAccepted          int        `json:"results_accepted"`
+}
+
+// deterministicOffset mirrors the agent's hash(node_id) jitter so the harness
+// exercises the same fleet-spreading behaviour as real endpoints.
+func deterministicOffset(nodeID string, max time.Duration) time.Duration {
+	if max <= 0 || nodeID == "" {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(nodeID))
+	span := uint64(max / time.Millisecond)
+	if span == 0 {
+		return 0
+	}
+	return time.Duration(h.Sum64()%span) * time.Millisecond
+}
+
+type dispatchProbe struct {
+	triggeredAtNanos atomic.Int64
+	latencyMS        atomic.Int64
+}
+
+func (p *dispatchProbe) trigger() {
+	p.triggeredAtNanos.Store(time.Now().UnixNano())
+}
+
+func (p *dispatchProbe) observe() {
+	if p == nil {
+		return
+	}
+	started := p.triggeredAtNanos.Load()
+	if started == 0 {
+		return
+	}
+	elapsed := time.Since(time.Unix(0, started)).Milliseconds()
+	p.latencyMS.CompareAndSwap(0, elapsed)
+}
+
+func (r *runner) runAgentV2(ctx context.Context, a *agent, tasksDone *atomic.Int64, probe *dispatchProbe) {
+	if a.offset > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(a.offset):
+		}
+	}
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		payload := map[string]any{
+			"node_id":         a.nodeID,
+			"status":          "online",
+			"pending_reboot":  false,
+			"ip_address":      a.host["ip_address"],
+			"os_build":        a.host["os_build"],
+			"agent_version":   a.host["agent_version"],
+			"arch":            a.host["arch"],
+			"kernel_version":  a.host["kernel_version"],
+			"agent_privilege": a.host["agent_privilege"],
+			"network_mode":    "online",
+			"protocol":        "v2",
+			"long_poll":       r.cfg.longPoll,
+		}
+		if len(a.pendingResults) > 0 {
+			payload["results"] = a.pendingResults
+		}
+		start := time.Now()
+		var resp syncResponse
+		err := r.request(ctx, "sync", http.MethodPost, "/api/v1/agents/sync", a.secret, payload, &resp)
+		elapsed := time.Since(start)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		a.pendingResults = nil
+		if len(resp.Tasks) > 0 {
+			for _, task := range resp.Tasks {
+				if task.ID == "" {
+					continue
+				}
+				if r.cfg.completeTasks {
+					a.pendingResults = append(a.pendingResults, syncResult{
+						TaskID: task.ID, Status: "succeeded", ExitCode: 0,
+						Output: "loadtest stub task completion (no artifact downloaded or installed)",
+					})
+				}
+				tasksDone.Add(1)
+				if a.index == 0 {
+					probe.observe()
+				}
+			}
+			if len(a.pendingResults) > 0 {
+				continue
+			}
+		}
+		delay := r.cfg.interval - elapsed
+		if delay < 200*time.Millisecond {
+			delay = 200 * time.Millisecond
+		}
+		if r.cfg.jitter > 0 {
+			delay += a.offset
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 func (r *runner) pollTasks(ctx context.Context, a *agent) (int, error) {
 	var resp struct {
 		Tasks []taskItem `json:"tasks"`
@@ -571,6 +745,9 @@ type report struct {
 	IntervalSeconds    float64            `json:"interval_seconds"`
 	DurationSeconds    float64            `json:"requested_duration_seconds"`
 	JitterSeconds      float64            `json:"jitter_seconds"`
+	Protocol           string             `json:"protocol"`
+	LongPoll           bool               `json:"long_poll"`
+	Gzip               bool               `json:"gzip"`
 	Enrolled           int                `json:"enrolled"`
 	EnrollErrors       int                `json:"enroll_errors"`
 	EnrollSeconds      float64            `json:"enroll_seconds"`
@@ -580,6 +757,7 @@ type report struct {
 	RequestsPerSecond  float64            `json:"requests_per_second"`
 	SteadyRPS          float64            `json:"steady_requests_per_second"`
 	TasksCompleted     int64              `json:"tasks_completed"`
+	TaskDispatchMS     int64              `json:"task_dispatch_ms,omitempty"`
 	ErrorRatePercent   float64            `json:"error_rate_percent"`
 	Endpoints          []endpointSummary  `json:"endpoints"`
 	GoHeapAllocMB      float64            `json:"go_heap_alloc_mb"`
@@ -617,7 +795,7 @@ func processRSSMB() float64 {
 	return 0
 }
 
-func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enrollDur, steadyDur time.Duration, tasksDone int64, before, after map[string]float64) report {
+func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enrollDur, steadyDur time.Duration, tasksDone int64, steadyRequests int64, dispatchMS int64, before, after map[string]float64) report {
 	rep := report{
 		RunID:              r.cfg.runID,
 		Server:             r.cfg.server,
@@ -627,6 +805,9 @@ func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enroll
 		IntervalSeconds:    r.cfg.interval.Seconds(),
 		DurationSeconds:    r.cfg.duration.Seconds(),
 		JitterSeconds:      r.cfg.jitter.Seconds(),
+		Protocol:           r.cfg.protocol,
+		LongPoll:           r.cfg.longPoll,
+		Gzip:               r.cfg.gzip,
 		Enrolled:           enrolled,
 		EnrollErrors:       enrollErrors,
 		EnrollSeconds:      round(enrollDur.Seconds(), 3),
@@ -634,6 +815,7 @@ func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enroll
 		TotalRequests:      r.total.Load(),
 		TotalErrors:        r.failed.Load(),
 		TasksCompleted:     tasksDone,
+		TaskDispatchMS:     dispatchMS,
 		ServerMetricsStart: before,
 	}
 	total := rep.TotalRequests
@@ -645,15 +827,6 @@ func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enroll
 		rep.RequestsPerSecond = round(float64(total)/totalDur.Seconds(), 2)
 	}
 	if steadyDur > 0 {
-		var steadyRequests int64
-		for name, s := range r.stats {
-			if name == "token_create" || name == "register" {
-				continue
-			}
-			s.mu.Lock()
-			steadyRequests += int64(len(s.durations))
-			s.mu.Unlock()
-		}
 		rep.SteadyRPS = round(float64(steadyRequests)/steadyDur.Seconds(), 2)
 	}
 	names := make([]string, 0, len(r.stats))
@@ -692,10 +865,14 @@ func (r *runner) buildReport(start time.Time, enrolled, enrollErrors int, enroll
 func printReport(rep report) {
 	fmt.Println()
 	fmt.Printf("OpenPatch loadtest run %s against %s\n", rep.RunID, rep.Server)
-	fmt.Printf("  nodes=%d interval=%.0fs duration=%.0fs jitter=%.0fs\n", rep.Nodes, rep.IntervalSeconds, rep.DurationSeconds, rep.JitterSeconds)
+	fmt.Printf("  nodes=%d interval=%.0fs duration=%.0fs jitter=%.0fs protocol=%s long_poll=%t gzip=%t\n",
+		rep.Nodes, rep.IntervalSeconds, rep.DurationSeconds, rep.JitterSeconds, rep.Protocol, rep.LongPoll, rep.Gzip)
 	fmt.Printf("  enrolled=%d/%d errors=%d in %.2fs; steady window %.1fs\n", rep.Enrolled, rep.Nodes, rep.EnrollErrors, rep.EnrollSeconds, rep.SteadySeconds)
 	fmt.Printf("  requests=%d errors=%d (%.3f%%) total_rps=%.1f steady_rps=%.1f tasks_stubbed=%d\n",
 		rep.TotalRequests, rep.TotalErrors, rep.ErrorRatePercent, rep.RequestsPerSecond, rep.SteadyRPS, rep.TasksCompleted)
+	if rep.TaskDispatchMS > 0 {
+		fmt.Printf("  task dispatch latency (long-poll/push probe): %d ms\n", rep.TaskDispatchMS)
+	}
 	fmt.Printf("  client process: RSS=%.1f MB go_heap=%.1f MB go_sys=%.1f MB goroutines=%d\n",
 		rep.ProcessRSSMB, rep.GoHeapAllocMB, rep.GoSysMB, rep.GoGoroutines)
 	fmt.Println("  endpoint latency (ms):")
@@ -748,12 +925,8 @@ func main() {
 		host := buildHost(hostname, i, cfg)
 		apps, updates, checks := buildInventoryPayloads(hostname, i, cfg, host)
 		token := tokens[i/100]
-		var offset time.Duration
-		if cfg.jitter > 0 {
-			offset = time.Duration(randv2.Int64N(int64(cfg.jitter)))
-		}
 		agents[i] = &agent{
-			index: i, hostname: hostname, token: token, offset: offset,
+			index: i, hostname: hostname, token: token,
 			host: host, apps: apps, updates: updates, checks: checks,
 		}
 	}
@@ -799,6 +972,14 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("enrolled %d/%d agents in %.2fs\n", enrolled.Load(), cfg.nodes, enrollDur.Seconds())
+	if cfg.jitter > 0 {
+		for _, a := range agents {
+			a.offset = deterministicOffset(a.nodeID, cfg.jitter)
+		}
+	}
+	// Enrollment leaves long-idle keep-alive connections on big fleets; drop
+	// them so the steady window does not measure stale-connection retries.
+	r.http.CloseIdleConnections()
 
 	steadyStart := time.Now()
 	steadyCtx := ctx
@@ -810,6 +991,28 @@ func main() {
 		}
 	}
 	var tasksDone atomic.Int64
+	requestsAtSteadyStart := r.total.Load()
+	probe := &dispatchProbe{}
+	if cfg.dispatchProbe && len(agents) > 0 {
+		go func() {
+			// Wait until the first agent has had time to open its first
+			// long-poll (its deterministic boot jitter may be a few seconds).
+			wait := 3*time.Second + agents[0].offset
+			select {
+			case <-steadyCtx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if agents[0].nodeID == "" {
+				return
+			}
+			probe.trigger()
+			var ignored map[string]any
+			_ = r.request(steadyCtx, "dispatch_probe_trigger", http.MethodPost,
+				"/api/v1/nodes/"+agents[0].nodeID+"/pipeline-test", cfg.adminToken,
+				map[string]any{"action": "install"}, &ignored)
+		}()
+	}
 	var swarm sync.WaitGroup
 	for _, a := range agents {
 		if a.secret == "" {
@@ -818,14 +1021,19 @@ func main() {
 		swarm.Add(1)
 		go func(a *agent) {
 			defer swarm.Done()
-			r.runAgent(steadyCtx, a, &tasksDone)
+			if cfg.protocol == "v2" {
+				r.runAgentV2(steadyCtx, a, &tasksDone, probe)
+			} else {
+				r.runAgent(steadyCtx, a, &tasksDone)
+			}
 		}(a)
 	}
 	swarm.Wait()
 	steadyDur := time.Since(steadyStart)
+	steadyRequests := r.total.Load() - requestsAtSteadyStart
 
 	after := scrapeMetrics(context.Background(), cfg)
-	rep := r.buildReport(start, int(enrolled.Load()), int(enrollErrors.Load()), enrollDur, steadyDur, tasksDone.Load(), before, after)
+	rep := r.buildReport(start, int(enrolled.Load()), int(enrollErrors.Load()), enrollDur, steadyDur, tasksDone.Load(), steadyRequests, probe.latencyMS.Load(), before, after)
 	printReport(rep)
 	if cfg.jsonPath != "" {
 		encoded, err := json.MarshalIndent(rep, "", "  ")

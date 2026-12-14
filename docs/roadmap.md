@@ -146,7 +146,7 @@ and the cross-platform claims are true.
     the agent and operator flows.
   - Retire the shared admin token from daily operator use in docs.
 
-- [ ] **T0.5 Agent sync protocol v2** (M)
+- [x] **T0.5 Agent sync protocol v2** (M)
   - Replace separate heartbeat + task-poll + config requests with one
     `POST /api/v1/agents/sync` per interval: agent sends presence, version,
     arch and queued task results; server replies with tasks, config and agent
@@ -161,8 +161,18 @@ and the cross-platform claims are true.
     `Retry-After` on limit and explicit per-agent token bucket in Redis.
   - Verify: synthetic fleet of 200 agents shows one sync per 60 s ± jitter and
     task dispatch under 1 s via long-poll.
+  - Done 2026-12-15: `POST /api/v1/agents/sync` merges presence, metadata,
+    queued results and newly claimed tasks; Redis pub/sub wakeup drives the
+    25 s long-poll; gzip/deflate request bodies; per-agent token bucket in
+    Redis; 15 s deterministic jitter plus 10 min deterministic window-start
+    offset; agent boot jitter and v1 fallback on 404/405 (long-poll off after
+    429/5xx). Verified with 200 agents at 60 s interval (401 syncs in 140 s,
+    ~2.0 per agent, 0 errors) and pipeline-test dispatch in 44 ms; 5,000-agent
+    matrix in docs/benchmarks.md shows sync p50 3.3 ms / p95 22.4 ms / p99
+    57.0 ms with 0 errors. Legacy v1 endpoints remain and passed a 20-agent
+    smoke run.
 
-- [ ] **T0.6 Presence fast path and batched writes** (M)
+- [x] **T0.6 Presence fast path and batched writes** (M)
   - Keep ephemeral presence (`online`, last_seen) in Redis with TTL; flush to
     Postgres `nodes.last_seen` in bulk once per 5-15 s with unnest-batched
     UPDATEs instead of one row write per heartbeat. Queries tolerate bounded
@@ -182,6 +192,19 @@ and the cross-platform claims are true.
     cycle in the baseline.
   - Verify: Postgres TPS and p99 sync latency under a 5,000-agent synthetic
     run; heartbeat path writes zero new rows per request.
+  - Done 2026-12-15: Redis presence (`openpatch:presence:<node>`, 15 m TTL +
+    dirty set) flushed every 5 s in bulk `UPDATE ... FROM unnest(...)` batches
+    of up to 1,000; secret→node cache; async 8-worker/4,096-queue result pool
+    for sync v2; per-agent Redis token buckets on sync, heartbeat, inventory,
+    task poll and result endpoints (existing login limiter unchanged);
+    cancellation answers 499 with no ERROR log; `/healthz` is liveness-only.
+    Verified in docs/benchmarks.md: 5,000-node steady window server CPU avg
+    27.6% / max 59.1%, Postgres avg 20.0% / max 89.2%, 0 blocked locks, server
+    RSS 31-44 MB, sync p99 57.0 ms, 0 errors, 0 ERROR log lines; 259 `/healthz`
+    probes during a synchronized 1,000-node burst all 200 (p95 9.6 ms, max
+    46.8 ms). Note: the legacy v1 heartbeat handler still returns the pending
+    patch count for old agents; the v2 sync path has no pending-count query and
+    no PostgreSQL write per request.
 
 Exit criteria for Phase 0: signed releases + SBOM in CI, self-update proven on
 Linux (and paths verified on Windows/macOS), Windows and macOS agents verified

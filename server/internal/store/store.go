@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,16 +38,29 @@ type Store struct {
 	alertsMu   sync.RWMutex
 }
 
-func New(ctx context.Context, databaseURL string, staleAfter time.Duration) (*Store, error) {
+func New(ctx context.Context, databaseURL string, staleAfter time.Duration, maxConns ...int) (*Store, error) {
 	if staleAfter <= 0 {
 		staleAfter = 5 * time.Minute
+	}
+	poolMax := 40
+	if len(maxConns) > 0 && maxConns[0] > 0 {
+		poolMax = maxConns[0]
+	}
+	// Pass the pool size through the pgx connection string so pgx owns the
+	// parsing and bounds; it accepts pool_max_conns as a URL query parameter.
+	if parsed, parseErr := url.Parse(databaseURL); parseErr == nil && parsed.Scheme != "" {
+		query := parsed.Query()
+		if query.Get("pool_max_conns") == "" {
+			query.Set("pool_max_conns", strconv.Itoa(poolMax))
+			parsed.RawQuery = query.Encode()
+			databaseURL = parsed.String()
+		}
 	}
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 20
-	cfg.MinConns = 1
+	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 15 * time.Minute
 

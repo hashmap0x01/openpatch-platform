@@ -52,7 +52,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	st, err := connectWithRetry(ctx, cfg.DatabaseURL, cfg.NodeStaleAfter, logger)
+	st, err := connectWithRetry(ctx, cfg.DatabaseURL, cfg.NodeStaleAfter, cfg.DatabaseMaxConns, logger)
 	if err != nil {
 		logger.Error("database unavailable", "error", err)
 		os.Exit(1)
@@ -208,10 +208,10 @@ func main() {
 	}
 }
 
-func connectWithRetry(ctx context.Context, databaseURL string, staleAfter time.Duration, logger *slog.Logger) (*store.Store, error) {
+func connectWithRetry(ctx context.Context, databaseURL string, staleAfter time.Duration, maxConns int, logger *slog.Logger) (*store.Store, error) {
 	var lastErr error
 	for attempt := 1; attempt <= 20; attempt++ {
-		st, err := store.New(ctx, databaseURL, staleAfter)
+		st, err := store.New(ctx, databaseURL, staleAfter, maxConns)
 		if err == nil {
 			logger.Info("database connected", "attempt", attempt)
 			return st, nil

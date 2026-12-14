@@ -747,3 +747,57 @@ type TrendPoint struct {
 	Vulnerabilities int    `json:"vulnerabilities"`
 	Patches         int    `json:"patches"`
 }
+
+// NodePresence is one debounced agent presence record. It is kept in Redis
+// per heartbeat and flushed to nodes in batches.
+type NodePresence struct {
+	NodeID         string
+	Status         string
+	PendingReboot  *bool
+	Arch           string
+	IPAddress      string
+	OSBuild        string
+	AgentVersion   string
+	KernelVersion  string
+	AgentPrivilege string
+	NetworkMode    string
+}
+
+// AgentSyncRequest is the v2 sync payload an agent sends on every cycle. It
+// carries presence, metadata updates and the results of finished tasks in one
+// request; the response carries any newly claimed tasks.
+type AgentSyncRequest struct {
+	NodeID         string            `json:"node_id,omitempty"`
+	Status         string            `json:"status,omitempty"`
+	PendingReboot  *bool             `json:"pending_reboot,omitempty"`
+	Arch           string            `json:"arch,omitempty"`
+	IPAddress      string            `json:"ip_address,omitempty"`
+	OSBuild        string            `json:"os_build,omitempty"`
+	AgentVersion   string            `json:"agent_version,omitempty"`
+	KernelVersion  string            `json:"kernel_version,omitempty"`
+	AgentPrivilege string            `json:"agent_privilege,omitempty"`
+	NetworkMode    string            `json:"network_mode,omitempty"`
+	Protocol       string            `json:"protocol,omitempty"`
+	LongPoll       bool              `json:"long_poll,omitempty"`
+	Results        []AgentSyncResult `json:"results,omitempty"`
+}
+
+// AgentSyncResult reports one finished task inside a sync request.
+type AgentSyncResult struct {
+	TaskID   string `json:"task_id"`
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Output   string `json:"output,omitempty"`
+}
+
+// AgentSyncResponse is the v2 sync reply: newly claimed tasks plus the cadence
+// and long-poll settings the agent should use for its next cycle.
+type AgentSyncResponse struct {
+	Protocol                 string      `json:"protocol"`
+	ServerTime               time.Time   `json:"server_time"`
+	Tasks                    []AgentTask `json:"tasks"`
+	HeartbeatIntervalSeconds int         `json:"heartbeat_interval_seconds"`
+	JitterSeconds            int         `json:"jitter_seconds"`
+	LongPollSeconds          int         `json:"long_poll_seconds"`
+	ResultsAccepted          int         `json:"results_accepted"`
+}

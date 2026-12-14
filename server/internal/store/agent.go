@@ -719,7 +719,31 @@ func (s *Store) RecordCertificate(ctx context.Context, nodeID, serial, fingerpri
 // Agent task ledger
 // ---------------------------------------------------------------------------
 
-func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, patchID string, runNow bool) error {
+func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, patchID string, runNow bool, windowJitter time.Duration) error {
+	// Most polls have nothing to schedule. A cheap indexed EXISTS avoids the
+	// ring lookup and INSERT...SELECT entirely for idle endpoints.
+	var hasWork bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM available_patches p
+			LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
+			WHERE p.node_id = $1::uuid
+			  AND p.status IN ('approved', 'cached_ready', 'scheduled')
+			  AND ($2 = '' OR p.id = $2::uuid)
+			  AND (
+			    c.download_status = 'cached'
+			    OR (p.status = 'scheduled'
+			        AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%')
+			  )
+		)`, nodeID, patchID).Scan(&hasWork); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if !hasWork {
+		return nil
+	}
 	var ringID, cron, state, timezone string
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(n.ring_id,''), COALESCE(r.maintenance_window_cron,''),
@@ -742,11 +766,15 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 	}
 	installAt := now
 	allowInstall := true
+	windowOffsetSeconds := int64(0)
 	switch {
 	case !gate.Allowed:
 		allowInstall = false
 	case !gate.WithinWindow:
 		installAt = gate.NextOpening
+		if windowJitter > 0 {
+			windowOffsetSeconds = int64(windowJitter.Seconds())
+		}
 	}
 	if ringID == "" {
 		allowInstall = true
@@ -756,7 +784,10 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		SELECT p.node_id, p.id,
 		       CASE WHEN p.status = 'scheduled' THEN 'INSTALL_PATCH' ELSE 'DOWNLOAD_PATCH' END,
 		       jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')),
-		       CASE WHEN p.status = 'scheduled' THEN $2::timestamptz ELSE now() END
+		       CASE WHEN p.status = 'scheduled' THEN
+		            $2::timestamptz + make_interval(secs => CASE WHEN $5::bigint > 0
+		              THEN MOD(ABS(hashtext($1::text)::bigint), $5::bigint) ELSE 0 END)
+		            ELSE now() END
 		FROM available_patches p
 		LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
 		WHERE p.node_id = $1::uuid
@@ -771,16 +802,16 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		  AND NOT EXISTS (
 		      SELECT 1 FROM agent_tasks t
 		      WHERE t.patch_id = p.id AND t.status IN ('pending','claimed','running','succeeded')
-		  )`, nodeID, installAt, allowInstall, patchID)
+		  )`, nodeID, installAt, allowInstall, patchID, windowOffsetSeconds)
 	return err
 }
 
-func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, heartbeat time.Duration) ([]model.AgentTask, error) {
+func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, heartbeat, windowJitter time.Duration) ([]model.AgentTask, error) {
 	node, err := s.NodeForSecret(ctx, secret)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureTasks(ctx, node.ID, time.Now().UTC(), "", false); err != nil {
+	if err := s.ensureTasks(ctx, node.ID, time.Now().UTC(), "", false, windowJitter); err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
@@ -842,13 +873,31 @@ func (s *Store) CompleteTask(ctx context.Context, secret, taskID string, result 
 	if err != nil {
 		return err
 	}
+	return s.completeTaskForNode(ctx, node, taskID, result)
+}
+
+// CompleteTaskForNode is CompleteTask for callers that already resolved the
+// node id (the v2 sync result worker and the Redis secret cache).
+func (s *Store) CompleteTaskForNode(ctx context.Context, nodeID, taskID string, result model.TaskResultRequest) error {
+	var hostname string
+	err := s.pool.QueryRow(ctx, `SELECT hostname FROM nodes WHERE id = $1::uuid`, nodeID).Scan(&hostname)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return s.completeTaskForNode(ctx, &model.Node{ID: nodeID, Hostname: hostname}, taskID, result)
+}
+
+func (s *Store) completeTaskForNode(ctx context.Context, node *model.Node, taskID string, result model.TaskResultRequest) error {
 	status := "succeeded"
 	if result.Status != "succeeded" && result.Status != "downloaded" && result.Status != "installed" {
 		status = "failed"
 	}
 	output := truncate(result.Output, 8000)
 	var patchID, kind string
-	err = s.pool.QueryRow(ctx, `
+	err := s.pool.QueryRow(ctx, `
 		UPDATE agent_tasks SET status = $3, exit_code = $4, output = $5, finished_at = now()
 		WHERE id = $1::uuid AND node_id = $2::uuid
 		RETURNING COALESCE(patch_id::text,''), kind`,
@@ -956,7 +1005,7 @@ const (
 // ApplyPatchAction applies one operator action to a node. patchID limits the
 // action to a single patch; runNow overrides the maintenance window for an
 // explicitly confirmed immediate dispatch.
-func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action PatchAction, patchID string, runNow bool, actor, ip string) (*model.PatchActionOutcome, error) {
+func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action PatchAction, patchID string, runNow bool, windowJitter time.Duration, actor, ip string) (*model.PatchActionOutcome, error) {
 	now := time.Now().UTC()
 	outcome := &model.PatchActionOutcome{
 		Action: string(action), NodeID: nodeID, WithinWindow: true,
@@ -1069,7 +1118,7 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 	}
 	if outcome.Updated > 0 {
 		if action == ActionPush && !outcome.Blocked {
-			if err := s.ensureTasks(ctx, nodeID, now, patchID, runNow); err != nil {
+			if err := s.ensureTasks(ctx, nodeID, now, patchID, runNow, windowJitter); err != nil {
 				return nil, err
 			}
 			// A push is the start of a live rollout. Without this transition a

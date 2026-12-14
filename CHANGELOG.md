@@ -6,6 +6,44 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Agent sync protocol v2 (`POST /api/v1/agents/sync`, roadmap T0.5): one
+  request per cycle carries presence, metadata and finished task results and
+  returns newly claimed tasks; optional 25 s long-poll woken over Redis pub/sub
+  (dispatch measured at 44 ms), gzip/deflate request bodies, 15 s deterministic
+  `hash(node_id)` sync jitter, deterministic 10 min maintenance-window start
+  offset, per-agent Redis token bucket with `Retry-After`, and automatic
+  fallback to the legacy loop on 404/405 (long-poll disabled after 429/5xx).
+  Legacy v1 endpoints remain for installed agents and Android builds.
+- Presence fast path and batched writes (roadmap T0.6): Redis holds ephemeral
+  presence with a TTL and flushes dirty nodes to PostgreSQL in bulk every 5 s;
+  secret-to-node cache; async 8-worker result pool for sync v2; `ensureTasks`
+  is throttled per node and short-circuits on an indexed EXISTS for idle
+  endpoints; `OPENPATCH_SYNC_LONGPOLL`, `OPENPATCH_SYNC_JITTER`,
+  `OPENPATCH_WINDOW_JITTER`, `OPENPATCH_PRESENCE_FLUSH`,
+  `OPENPATCH_AGENT_RATE_LIMIT`, `OPENPATCH_AGENT_RATE_BURST` and
+  `OPENPATCH_DB_MAX_CONNS` (default 40) settings.
+- Load harness v2 coverage: `-protocol v2`, `-long-poll`, `-gzip`,
+  `-dispatch-probe`, deterministic node-id jitter and protocol metadata in the
+  JSON report; agent v2/gzip/fallback tests and a 0.4.1-vs-v2 comparison in
+  `docs/benchmarks.md` (5,000 nodes: sync p50 3.3 ms / p95 22.4 ms / p99
+  57.0 ms, 0 errors, server CPU max 59%, Postgres max 89%, 0 blocked locks,
+  43.6 MB RSS).
+
+### Changed
+
+- `/healthz` is now a dependency-free liveness probe (container health check);
+  `/api/v1/health` remains the readiness check for PostgreSQL, Redis and cache.
+- Legacy `/heartbeat` uses the Redis presence path when available and shares
+  the per-agent rate limiter; all legacy agent endpoints are rate-limited.
+
+### Fixed
+
+- Client disconnects mid-request (long-poll cutoff, cancelled polls) return a
+  quiet 499 instead of HTTP 500 plus an ERROR log line.
+- `/healthz` no longer times out or returns 503 while the database is busy.
+
 ## [0.4.1] — 2026-12-15
 
 ### Added
