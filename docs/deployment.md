@@ -165,6 +165,28 @@ with a different key. The patch cache can be rebuilt
 from upstream, so it is optional in a backup but expensive to recreate. Run a
 restore drill and record the recovery time, not just the backup success message.
 
+## Monitoring and live events
+
+- `GET /healthz` is a minimal database probe for container health checks.
+- `GET /api/v1/health` returns the version and the state of PostgreSQL, Redis
+  and the cache. It never returns raw driver errors.
+- `GET /metrics` exposes Prometheus text metrics. It requires the same admin
+  token (or a super-admin session) as the API:
+
+  ```yaml
+  scrape_configs:
+    - job_name: openpatch
+      authorization:
+        credentials_file: /etc/prometheus/openpatch-token
+      static_configs:
+        - targets: ["openpatch.example.internal:3000"]
+  ```
+
+- The dashboard holds a server-sent event stream open at
+  `GET /api/v1/events`. If a proxy buffers responses, set
+  `proxy_buffering off` for that path, or the dashboard falls back to polling
+  after the stream times out.
+
 ## Production checklist
 
 1. Run `./scripts/bootstrap.sh`, or prepare `.env` by hand, and confirm `.env`,

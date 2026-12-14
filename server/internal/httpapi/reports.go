@@ -212,6 +212,7 @@ func (a *API) exportAirgapBundle(w http.ResponseWriter, r *http.Request) {
 		"signer":            result.SignerFingerprint,
 		"include_artifacts": includeArtifacts,
 	})
+	a.publish("cache.changed", map[string]any{"action": "bundle_export", "bundle_id": id})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"bundle":       item,
 		"download_url": "/api/v1/airgap/bundles/" + id + "/download",
@@ -354,6 +355,7 @@ func (a *API) importAirgapBundle(w http.ResponseWriter, r *http.Request) {
 		"artifacts":  result.Artifacts,
 		"warnings":   result.Warnings,
 	})
+	a.publish("cache.changed", map[string]any{"action": "bundle_import", "bundle_id": id})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"bundle": item,
 		"report": result,

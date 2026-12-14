@@ -1,4 +1,7 @@
 # OpenPatch developer shortcuts. Run from the repository root.
+VERSION ?= 0.3.0
+LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
+
 .DEFAULT_GOAL := all
 .PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast
 
@@ -20,9 +23,9 @@ help:
 all: build
 
 build: web bundle agents agent
-	cd server && go build -tags webui -trimpath -o ../openpatch-server ./cmd/server
+	cd server && go build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o ../openpatch-server ./cmd/server
 	cargo build --quiet
-	@echo "Built ./openpatch-server (dashboard and API on :3000), dist/agent/* and the screenshot check helper"
+	@echo "Built ./openpatch-server (dashboard and API on :3000), dist/agent/* and the openpatch-check screenshot helper"
 
 # Cross-build every supported endpoint. The server serves these files from
 # OPENPATCH_AGENT_DIR (./dist/agent by default), so install.sh never points at

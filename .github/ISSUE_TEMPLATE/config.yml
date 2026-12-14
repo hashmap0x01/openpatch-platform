@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/hashmap0x01/openpatch-platform/security/policy
+    about: Please report vulnerabilities privately; do not open a public issue.
+  - name: Deployment and endpoint guides
+    url: https://github.com/hashmap0x01/openpatch-platform/tree/main/docs
+    about: Setup, enrollment, directory and air-gap instructions.

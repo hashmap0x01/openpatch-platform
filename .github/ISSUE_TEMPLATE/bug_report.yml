@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in OpenPatch does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include real tokens, passwords, certificates, customer
+        hostnames or CVE data. Use placeholders.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you expected, and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Endpoints
+        2. Select a host and run the pipeline self-test
+        3. The task stays "scheduled"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From the dashboard footer or GET /api/v1/health.
+      placeholder: 0.3.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is it running?
+      options:
+        - Docker Compose
+        - Built from source
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Endpoint platform
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - Not endpoint-specific
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Server logs, agent journal, or the task output. Remove secrets.
+      render: shell

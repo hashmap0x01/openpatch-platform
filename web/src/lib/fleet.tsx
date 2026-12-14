@@ -15,8 +15,10 @@ import {
   getBase,
   getToken,
   loadSnapshot,
+  openEventStream,
   saveConfig,
   validateConnection,
+  type StreamState,
 } from "@/lib/api";
 import { EMPTY_SNAPSHOT } from "@/lib/empty";
 import type { FleetSnapshot } from "@/lib/types";
@@ -28,6 +30,7 @@ interface FleetApi {
   loading: boolean;
   error: string | null;
   lastUpdated: Date | null;
+  streamState: StreamState;
   base: string;
   hasToken: boolean;
   sessionReady: boolean;
@@ -51,6 +54,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const [sessionReady, setSessionReady] = useState(false);
   const [serverHealthy, setServerHealthy] = useState<boolean | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [streamState, setStreamState] = useState<StreamState>("offline");
 
   // On the server's own machine the dashboard signs in silently. On another
   // machine the request is refused and the connect dialog stays available.
@@ -72,10 +76,35 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     queryKey: ["fleet", getBase(), token],
     queryFn: loadSnapshot,
     enabled: sessionReady && Boolean(token),
-    refetchInterval: 10_000,
+    refetchInterval: streamState === "live" ? 60_000 : 10_000,
     retry: false,
     staleTime: 5_000,
   });
+
+  // Mutations arrive as tiny notifications. Coalesce them so a burst (an
+  // inventory plus a task result) causes one snapshot refresh, not one per
+  // event. The slower poll above remains the safety net.
+  useEffect(() => {
+    if (!sessionReady || !token) {
+      setStreamState("offline");
+      return;
+    }
+    let timer: number | undefined;
+    const stop = openEventStream(
+      () => {
+        if (timer !== undefined) return;
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        }, 900);
+      },
+      setStreamState,
+    );
+    return () => {
+      stop();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [sessionReady, token, queryClient]);
 
   useEffect(() => {
     if (liveQuery.dataUpdatedAt) setLastUpdated(new Date(liveQuery.dataUpdatedAt));
@@ -130,6 +159,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     loading: sessionReady && Boolean(token) && liveQuery.isLoading,
     error,
     lastUpdated,
+    streamState,
     base: getBase(),
     hasToken: Boolean(token),
     sessionReady,

@@ -1,0 +1,149 @@
+# Feature audit and roadmap
+
+Last reviewed: 2026-12-14 · against the project specification, the running
+stack and the source in this repository.
+
+This page is honest about what works today, what is deliberately different
+from the original specification, and what is still missing. Nothing here is a
+commitment to copy a vendor product feature for feature; it is a map for the
+next changes.
+
+## How this was checked
+
+- Read the specification and every operator guide.
+- Built the dashboard, server and agent from source and ran their tests.
+- Exercised the live Docker stack (PostgreSQL 18, Redis 7, one Go server on
+  port 3000) and the API.
+- Re-read the repository, CI workflow and container build for release
+  readiness.
+
+## Status at a glance
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Browser dashboard + API on one origin | **Done** | React 18 + TypeScript + Vite + Tailwind, embedded in the Go binary |
+| PostgreSQL schema and migrations | **Done** | 12 versioned migrations, append-only audit triggers |
+| Enrollment tokens, internal CA, mTLS | **Done** | One-use tokens, per-agent certificates, CRL, rotation |
+| Local patch cache with checksums and LRU | **Done** | Local disk instead of MinIO (see deviations) |
+| Patch rings, maintenance windows, failure budget | **Done** | Per-ring timezone, pause/resume/retry, live task ledger |
+| Agent inventory: OS, packages, updates, CIS checks | **Done** | pacman, apt, dnf, zypper, apk, softwareupdate, winget, WUA |
+| Real OS package install and rollback | **Done, with limits** | Verified on Linux; Windows/macOS paths not run on real hosts |
+| CVE / CISA KEV / EPSS matching | **Done** | OSV, KEV and EPSS feeds; per-node findings |
+| CIS-aligned hardening checks | **Done** | Firewall, SMBv1, guest account, disk encryption, SSH root |
+| Air-gapped signed `.tar.zst` bundles | **Done** | Export, import, signature and per-file SHA-256 verification |
+| GPO / MSI, WinRM, SSH and Ansible helpers | **Done at archive level** | Scripts generated and tested; a live remote push is still unverified |
+| AD/LDAP bind, discovery, sync | **Done** | Verified against a real directory for bind and computer discovery |
+| AI copilot (OpenAI-compatible) | **Done** | Ollama/vLLM/hosted gateway; sealed key; deterministic fallback |
+| CSV reports and print-to-PDF | **Done** | Browser print produces the PDF |
+| Live updates in the dashboard | **Added** | `GET /api/v1/events` server-sent events |
+| Prometheus metrics | **Added** | `GET /metrics`, bearer-token protected |
+| Single version across server and UI | **Added** | Health endpoint is the source of truth |
+| Windows offline scan (`wsusscn2.cab`) | **Missing** | See priority 1 |
+| Embedded APT/RPM mirror proxy | **Missing** | See priority 1 |
+| macOS `.pkg` cache / Installomator / PPPC export | **Missing** | See priority 2 |
+| Winget manifest sync and silent install | **Missing** | Inventory via `winget export` only |
+| Automatic reboot / user deferral dialog | **Missing** | Policy is stored and reboot state reported; reboot stays manual |
+| MFA/TOTP and OIDC/SAML SSO | **Missing** | Local password + LDAP only |
+| Email/Slack/webhook notifications | **Missing** | Dashboard is the only alert surface |
+| Scoped API tokens | **Missing** | One admin token, or a user session |
+| Agent self-update | **Missing** | Reinstall or push a new binary |
+| UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
+| OpenAPI schema | **Missing** | Endpoints documented in `docs/endpoints.md` |
+| Backup automation | **Documented** | `pg_dump` + data folder; no scheduler in the UI |
+
+## Priority 1 — affects the offline promise
+
+### Windows offline update scanning
+
+The agent asks Windows Update through the COM API and installs through the same
+API. That works on a connected or WSUS-managed network, but it does not use
+Microsoft's `wsusscn2.cab` offline catalog, so a truly air-gapped Windows host
+cannot discover which updates it is missing. Closing this needs:
+
+1. a server worker that downloads and refreshes `wsusscn2.cab`;
+2. `.msu`/`.cab` retrieval and checksum storage in the patch cache;
+3. agent-side `AddScanPackageService` plus `wusa.exe`/DISM install;
+4. an operator-visible fallback when the catalog is older than the cache.
+
+Until then, treat Windows OS patching as **online/WSUS only**.
+
+### Linux package mirroring
+
+Linux agents use the host's configured repositories. The system does not run a
+selective APT/RPM mirror, so an isolated Linux host needs its own mirror or a
+pre-populated cache. The cache can already store `.deb`/`.rpm` files and the
+agent can install them; what is missing is automatic metadata mirroring and
+dependency closure.
+
+## Priority 2 — product gaps operators notice
+
+- **Notifications.** Failed patches, an automatically paused ring and new KEV
+  findings only appear in the dashboard. Add a webhook channel (generic JSON
+  with an HMAC signature, plus Slack/Teams formatting) and a test button.
+- **macOS packaging.** `softwareupdate` and Homebrew inventory work, but there
+  is no `.pkg`/`.dmg` cache flow, Installomator integration or exported PPPC
+  profile.
+- **Reboot policy.** `reboot_policy` is saved and pending-reboot state is
+  reported, but nothing schedules a reboot or shows a deferral dialog. Keep
+  automatic reboot opt-in; a "request reboot" task with an explicit operator
+  confirmation is the safer next step.
+- **MFA and SSO.** Local passwords use bcrypt and login is rate-limited.
+  TOTP enrolment and OIDC/SAML would remove the shared admin token from daily
+  use.
+- **Scoped API tokens.** Automation currently needs the full admin token.
+  Read-only and patch-operator tokens with an expiry would reduce blast radius.
+- **Agent self-update.** The server already ships six agent binaries. An agent
+  could compare its version at heartbeat and stage a signed replacement.
+
+## Priority 3 — scale and operations
+
+- Server-side paging and virtualised tables in the dashboard beyond 500 nodes.
+- OpenAPI 3 document generated from the router, with request/response examples.
+- Durable job queue (Redis Streams) so a restart cannot lose a rollout task.
+- High availability: the current design is one server process; sessions and
+  rate limits are in-process.
+- Audit retention policy and export to cold storage (the trail is append-only).
+- SBOM and signed release artifacts in CI.
+- Load test at 5,000 endpoints and 100,000 findings.
+
+## Deliberate differences from the specification
+
+| Specification | What this build does | Why |
+| --- | --- | --- |
+| MinIO / S3 object store | Local disk cache with the same checksum, Range download and LRU behaviour | One less service to run and secure; air-gap bundles move bytes between sites |
+| Gin or Fiber | Go standard library `net/http` router | Fewer dependencies; the API surface is small and explicit |
+| `sqlc` or GORM | `pgx` with hand-written SQL and indexed migrations | Full control of the queries and no code-generation step |
+| Separate React container or nginx | Dashboard compiled into the server binary | Same origin, one port, no CORS or second web tier |
+| 100% of the specification on day one | Working core with the gaps listed above | Honest scope beats placeholder screens |
+
+## Repository and release checks
+
+Fixed in this review:
+
+- CI referenced `target/debug/openpatch-check` while Cargo produced
+  `openpatch-console`; the binary is named `openpatch-check` again.
+- The API reported version `0.2.0` while the footer said `0.1.0`; one version
+  package now feeds the health endpoint, the dashboard footer and the build.
+- The public health endpoint returned raw database/cache error strings; it now
+  says `unavailable` and logs the detail server-side.
+- The runtime image was on Alpine 3.20; it is now on a supported 3.23.
+- Live updates and Prometheus metrics were absent; both are implemented.
+
+Still worth doing:
+
+- Add a tag and GitHub release per version (the repository has no releases yet).
+- Keep Dependabot enabled for Go, npm, Cargo, Docker and Actions.
+- Add a CodeQL or `govulncheck` job once the dependency surface is stable.
+- Run the Windows and macOS agents on real hardware before claiming full
+  cross-platform patch coverage.
+
+## Suggested next request
+
+Pick one:
+
+1. **Windows offline path** — implement `wsusscn2.cab` download, scan and cached
+   `.msu` install, then test on one disconnected Windows VM.
+2. **Notifications** — add a signed webhook channel with a test button and
+   alerts for failed patches, paused rings and new KEV findings.
+3. **Identity hardening** — add TOTP MFA and read-only API tokens, then retire
+   the shared admin token from daily operator use.

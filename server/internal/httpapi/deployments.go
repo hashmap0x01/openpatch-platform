@@ -198,6 +198,7 @@ func (a *API) createDeployment(w http.ResponseWriter, r *http.Request) {
 			"method": method, "ring": ring, "targets": len(targets),
 			"artifact": artifactName, "token_prefix": issued.TokenPrefix, "ttl_hours": 24,
 		})
+	a.publish("deployments.changed", map[string]any{"deployment_id": job.ID, "action": "created"})
 
 	writeJSON(w, http.StatusCreated, deploymentCreateResponse{
 		Job:          job,
@@ -293,6 +294,7 @@ func (a *API) updateDeploymentStatus(w http.ResponseWriter, r *http.Request) {
 	actor, actorType := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, actorType, "deployment.status", "deployment_job", job.ID,
 		clientIP(r), map[string]any{"status": status, "error": req.Error, "ring": job.RingID})
+	a.publish("deployments.changed", map[string]any{"deployment_id": job.ID, "action": status})
 	writeJSON(w, http.StatusOK, map[string]any{"deployment": job})
 }
 

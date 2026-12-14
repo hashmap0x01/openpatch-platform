@@ -352,6 +352,7 @@ func (a *API) revokeCertificate(w http.ResponseWriter, r *http.Request) {
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "certificate.revoked", "agent_certificate", serial,
 		clientIP(r), map[string]any{"reason": req.Reason})
+	a.publish("certificates.changed", map[string]any{"serial": serial, "action": "revoked"})
 	writeJSON(w, http.StatusOK, map[string]any{"serial": serial, "revoked": true, "reason": req.Reason})
 }
 
@@ -602,6 +603,7 @@ func (a *API) syncDirectory(w http.ResponseWriter, r *http.Request) {
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "integrations.directory_synced", "directory_integration", "",
 		clientIP(r), map[string]any{"computers": out.ComputersSeen, "users": out.UsersSeen, "warnings": len(out.Warnings)})
+	a.publish("directory.changed", map[string]any{"computers": out.ComputersSeen, "users": out.UsersSeen})
 	writeJSON(w, http.StatusOK, out)
 }
 

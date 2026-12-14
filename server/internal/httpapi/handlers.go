@@ -58,6 +58,7 @@ func (a *API) submitInventory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database_error", "could not save inventory")
 		return
 	}
+	a.publish("nodes.changed", map[string]any{"action": "inventory", "apps": apps, "updates": updates})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accepted": true, "apps": apps, "checks": checks, "updates": updates,
 		"next_inventory_seconds": 3600,
@@ -109,6 +110,14 @@ func (a *API) completeAgentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database_error", "could not complete task")
 		return
 	}
+	exitCode := 0
+	if req.ExitCode != nil {
+		exitCode = *req.ExitCode
+	}
+	a.publish("patches.changed", map[string]any{
+		"task_id": r.PathValue("id"), "action": "completed",
+		"exit_code": exitCode, "status": req.Status,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"accepted": true})
 }
 
@@ -344,6 +353,7 @@ func (a *API) issueRotatedCertificate(r *http.Request, nodeID, hostname string) 
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "certificate.rotated", "node", nodeID,
 		clientIP(r), map[string]any{"serial": certificate.Serial, "expires_at": certificate.ExpiresAt})
+	a.publish("certificates.changed", map[string]any{"node_id": nodeID, "action": "rotated"})
 	return &model.Certificate{
 		CertPEM: certificate.CertPEM, KeyPEM: certificate.KeyPEM, RootCAPEM: certificate.RootCAPEM,
 		Serial: certificate.Serial, Fingerprint: certificate.Fingerprint, ExpiresAt: certificate.ExpiresAt,
@@ -394,6 +404,9 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	a.publish("patches.changed", map[string]any{
+		"node_id": nodeID, "action": string(action), "patch_id": strings.TrimSpace(req.PatchID),
+	})
 	writeJSON(w, http.StatusOK, outcome)
 }
 
@@ -446,6 +459,7 @@ func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "database_error", "could not queue the rollback")
 			return
 		}
+		a.publish("patches.changed", map[string]any{"node_id": nodeID, "action": "rollback_test", "patch_id": patchID})
 		writeJSON(w, http.StatusOK, map[string]any{
 			"action": "rollback", "patch_id": patchID, "outcome": outcome,
 			"message": "Rollback task queued. The agent downloads the same verified artifact and removes its marker.",
@@ -510,6 +524,7 @@ func (a *API) pipelineTest(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "patches.pipeline_test", "node", nodeID, ip,
 		map[string]any{"patch_id": patchID, "version": version, "checksum": checksum})
+	a.publish("patches.changed", map[string]any{"node_id": nodeID, "action": "pipeline_test", "patch_id": patchID})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"action": "install", "patch_id": patchID, "cache_id": cacheID,
 		"package_name": store.PipelineTestPackage, "version": version,
@@ -637,6 +652,7 @@ func (a *API) uploadPatchCache(w http.ResponseWriter, r *http.Request) {
 	if attachErr != nil {
 		a.log.Warn("attach uploaded cache", "error", attachErr)
 	}
+	a.publish("cache.changed", map[string]any{"action": "uploaded", "cache_id": id})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"cache": item, "id": id, "patches_attached": attached,
 	})
@@ -728,6 +744,7 @@ func (a *API) ringAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database_error", "could not update ring")
 		return
 	}
+	a.publish("rings.changed", map[string]any{"ring_id": ringID, "action": action})
 	writeJSON(w, http.StatusOK, outcome)
 }
 
@@ -745,6 +762,7 @@ func (a *API) syncFeeds(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	results := a.syncer.SyncAll(ctx)
+	a.publish("feeds.changed", map[string]any{"feeds": len(results)})
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
@@ -827,6 +845,7 @@ func (a *API) putDirectory(w http.ResponseWriter, r *http.Request) {
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "integrations.directory_saved", "directory_integration", item.ID,
 		clientIP(r), map[string]any{"host": req.Host, "enabled": req.Enabled})
+	a.publish("directory.changed", map[string]any{"action": "saved", "enabled": req.Enabled})
 	writeJSON(w, http.StatusOK, map[string]any{"integration": item})
 }
 

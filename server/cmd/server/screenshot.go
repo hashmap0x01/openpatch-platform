@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openpatch/server/internal/version"
 	"github.com/openpatch/server/internal/webui"
 )
 
@@ -130,7 +131,7 @@ func screenshotHandler(dir, publicURL string) http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /api/v1/auth/local", jsonResponse(`{"token":"screenshot-local","via":"screenshot"}`))
-	mux.HandleFunc("GET /api/v1/health", jsonResponse(`{"status":"ok","database":"ok","redis":"ok","cache":"ok","version":"screenshot"}`))
+	mux.HandleFunc("GET /api/v1/health", jsonResponse(`{"status":"ok","database":"ok","redis":"ok","cache":"ok","version":"`+version.String()+`"}`))
 	mux.HandleFunc("GET /api/v1/dashboard/totals", jsonResponse(`{"nodes":0,"online":0,"cache_bytes":0,"open_vulnerabilities":0,"kev_vulnerabilities":0,"enrolled_last_24h":0}`))
 	mux.HandleFunc("GET /api/v1/dashboard/trend", jsonResponse(`{"points":[]}`))
 	mux.HandleFunc("GET /api/v1/nodes", jsonResponse(`{"nodes":[]}`))

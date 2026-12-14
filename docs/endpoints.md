@@ -305,9 +305,11 @@ root certificate and set `OPENPATCH_BUNDLE_TRUST_PEM`, or tick **Accept a
 signer that is not in this server's trust store**. Such an import is marked
 `verified` rather than `imported` and the report carries a warning.
 
-A very large cache can also be moved with `mc mirror` or `pg_dump`/`pg_restore`.
-Use the signed bundle when the isolated side needs an auditable transfer; use a
-mirror when moving a multi-terabyte cache is more practical.
+A very large cache can also be copied with `rsync` between hosts or moved with
+`pg_dump`/`pg_restore` plus the `data/patch-cache` folder. Use the signed bundle
+when the isolated side needs an auditable transfer with per-file checksums; use
+a plain copy when moving a multi-terabyte cache is more practical. There is no
+object-store client to install.
 
 ## Agent troubleshooting
 

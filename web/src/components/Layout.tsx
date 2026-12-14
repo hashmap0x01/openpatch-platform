@@ -444,7 +444,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
         <footer className="no-print flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-softline px-4 py-3 text-[10px] text-faint">
           <span className="inline-flex items-center gap-1">
-            <Server className="h-3 w-3" /> OpenPatch 0.1.0
+            <Server className="h-3 w-3" /> OpenPatch {fleet.snapshot.serverVersion || "dev"}
           </span>
           <span>Self-hosted · MIT licensed</span>
           <span className="ml-auto inline-flex items-center gap-1">
@@ -459,6 +459,16 @@ export function Layout({ children }: { children: ReactNode }) {
             )}
           </span>
           {fleet.lastUpdated && <span>Updated {fmtDateTime(fleet.lastUpdated.toISOString())}</span>}
+          {fleet.streamState === "live" && (
+            <span className="inline-flex items-center gap-1 text-accent">
+              <Wifi className="h-3 w-3" /> Live updates
+            </span>
+          )}
+          {fleet.streamState === "offline" && fleet.hasToken && (
+            <span title="The event stream is reconnecting; the dashboard still refreshes every few seconds.">
+              Polling
+            </span>
+          )}
         </footer>
       </div>
 

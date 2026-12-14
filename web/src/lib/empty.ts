@@ -7,6 +7,7 @@ import type { FleetSnapshot } from "@/lib/types";
  * substitutes invented fleet rows for this state.
  */
 export const EMPTY_SNAPSHOT: FleetSnapshot = {
+  serverVersion: "",
   totals: {
     nodes: 0,
     online: 0,

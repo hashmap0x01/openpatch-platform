@@ -85,6 +85,7 @@ func (a *API) createRing(w http.ResponseWriter, r *http.Request) {
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "ring.created", "patch_ring", ring.ID,
 		clientIP(r), map[string]any{"name": ring.Name, "priority_order": ring.PriorityOrder,
 			"cron": ring.MaintenanceWindowCron, "timezone": ring.Timezone})
+	a.publish("rings.changed", map[string]any{"ring_id": ring.ID, "action": "created"})
 	writeJSON(w, http.StatusCreated, map[string]any{"ring": ring})
 }
 
@@ -113,6 +114,7 @@ func (a *API) updateRing(w http.ResponseWriter, r *http.Request) {
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "ring.updated", "patch_ring", ring.ID,
 		clientIP(r), map[string]any{"name": ring.Name, "cron": ring.MaintenanceWindowCron,
 			"timezone": ring.Timezone, "failure_budget": ring.MaxFailurePercent})
+	a.publish("rings.changed", map[string]any{"ring_id": ring.ID, "action": "updated"})
 	writeJSON(w, http.StatusOK, map[string]any{"ring": ring})
 }
 

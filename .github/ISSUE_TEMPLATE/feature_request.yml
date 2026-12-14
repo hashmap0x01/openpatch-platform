@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest a capability or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the operator situation, not only the screen to add.
+      placeholder: On an isolated Windows network we cannot discover missing OS updates.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workaround, another tool, or doing nothing.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Patch pipeline
+        - Local cache and air gap
+        - Vulnerability assessment
+        - Dashboard
+        - Agent
+        - Identity and security
+        - Deployment and packaging
+        - Documentation
+    validations:
+      required: true

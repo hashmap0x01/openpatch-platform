@@ -198,6 +198,81 @@ export async function checkHealth(): Promise<boolean> {
   }
 }
 
+export type StreamState = "connecting" | "live" | "offline";
+
+/**
+ * Keep one authenticated server-sent-event stream open. The server sends a
+ * small notification whenever fleet state changes; the caller refreshes the
+ * snapshot (debounced) instead of polling every table on every tab.
+ *
+ * EventSource cannot send an Authorization header, so this uses fetch with a
+ * streaming body. Reconnects use a capped exponential backoff and stop as soon
+ * as the returned function is called.
+ */
+export function openEventStream(
+  onEvent: (type: string) => void,
+  onState: (state: StreamState) => void,
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+  let attempt = 0;
+
+  const run = async () => {
+    while (!stopped) {
+      onState("connecting");
+      try {
+        const headers = new Headers({ Accept: "text/event-stream" });
+        const token = getToken();
+        if (token) headers.set("Authorization", `Bearer ${token}`);
+        const response = await fetch(apiUrl("/api/v1/events"), {
+          headers,
+          signal: controller.signal,
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!response.ok || !response.body) {
+          throw new Error(`event stream answered ${response.status}`);
+        }
+        attempt = 0;
+        onState("live");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary >= 0) {
+            const frame = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            let type = "";
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("event:")) type = line.slice(6).trim();
+            }
+            if (type && type !== "ready") onEvent(type);
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+      } catch {
+        if (stopped) return;
+      }
+      if (stopped) return;
+      onState("offline");
+      attempt += 1;
+      const wait = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+      await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    }
+  };
+  void run();
+
+  return () => {
+    stopped = true;
+    controller.abort();
+    onState("offline");
+  };
+}
+
 export async function validateConnection(base: string, token: string): Promise<void> {
   saveConfig(base, token);
   try {
@@ -237,7 +312,7 @@ export async function login(base: string, email: string, password: string): Prom
 }
 
 export async function loadSnapshot(): Promise<FleetSnapshot> {
-  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, pkiPayload, sessionsPayload, trendPayload] =
+  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, pkiPayload, sessionsPayload, trendPayload, healthPayload] =
     await Promise.all([
       safeGet("/api/v1/dashboard/totals", {
         nodes: 0,
@@ -261,14 +336,20 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
       safeGet<unknown>("/api/v1/pki/status", null),
       safeGet<unknown>("/api/v1/auth/sessions", null),
       safeGet<unknown>("/api/v1/dashboard/trend?days=30", null),
+      safeGet<{ version?: string }>("/api/v1/health", {}),
     ]);
 
   const directory =
     directoryPayload && typeof directoryPayload === "object"
       ? (((directoryPayload as Record<string, unknown>).integration as DirectoryIntegration | null) ?? null)
       : null;
+  const health =
+    healthPayload && typeof healthPayload === "object"
+      ? (healthPayload as { version?: string })
+      : {};
 
   return {
+    serverVersion: typeof health.version === "string" ? health.version : "",
     totals: totals as FleetSnapshot["totals"],
     nodes: asList<Node>(nodesPayload, "nodes"),
     vulnerabilities: asList<Vulnerability>(vulnerabilitiesPayload, "vulnerabilities"),

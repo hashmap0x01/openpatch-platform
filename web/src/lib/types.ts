@@ -386,6 +386,7 @@ export interface TrendPoint {
 }
 
 export interface FleetSnapshot {
+  serverVersion: string;
   totals: DistributionTotals;
   nodes: Node[];
   vulnerabilities: Vulnerability[];

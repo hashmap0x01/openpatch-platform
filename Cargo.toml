@@ -1,12 +1,12 @@
 [package]
-name = "openpatch-console"
-version = "0.1.0"
+name = "openpatch-check"
+version = "0.3.0"
 edition = "2021"
 description = "OpenPatch launcher: starts the dashboard server and captures the --screenshot check"
 publish = false
 
 [[bin]]
-name = "openpatch-console"
+name = "openpatch-check"
 path = "src/main.rs"
 
 [profile.release]

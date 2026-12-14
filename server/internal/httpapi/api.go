@@ -10,17 +10,21 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openpatch/server/internal/bundle"
 	"github.com/openpatch/server/internal/cache"
 	"github.com/openpatch/server/internal/config"
+	"github.com/openpatch/server/internal/events"
 	"github.com/openpatch/server/internal/health"
+	"github.com/openpatch/server/internal/metrics"
 	"github.com/openpatch/server/internal/model"
 	"github.com/openpatch/server/internal/pki"
 	"github.com/openpatch/server/internal/secret"
 	"github.com/openpatch/server/internal/store"
 	"github.com/openpatch/server/internal/va"
+	"github.com/openpatch/server/internal/version"
 	"github.com/openpatch/server/internal/webui"
 )
 
@@ -37,6 +41,9 @@ type API struct {
 	bundleTrust   []string
 	deploymentDir string
 	loginLimiter  *loginLimiter
+	events        *events.Hub
+	metrics       *metrics.Registry
+	metricsOnce   sync.Once
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
@@ -96,6 +103,8 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		bundleTrust:   trust,
 		deploymentDir: deploymentDir,
 		loginLimiter:  newLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginWindow),
+		events:        events.New(),
+		metrics:       metrics.New(),
 	}
 	api.syncer = va.New(cfg, st, logger)
 	return api, nil
@@ -135,6 +144,12 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /api/v1/health", a.health)
+	// One authenticated notification stream keeps the dashboard live without
+	// polling every table on every open tab.
+	mux.Handle("GET /api/v1/events", a.requirePerm("", http.HandlerFunc(a.eventsStream)))
+	// Prometheus scrape endpoint. It uses the same admin/session auth as the
+	// API so fleet counts are not exposed anonymously on the LAN.
+	mux.Handle("GET /metrics", a.requirePerm("*", http.HandlerFunc(a.metricsPage)))
 
 	// Agent-facing endpoints. Every call is authenticated with the node's
 	// single-use enrollment secret or its persistent agent bearer token;
@@ -244,20 +259,71 @@ func (a *API) Routes() http.Handler {
 	return a.middleware(mux)
 }
 
+// metricRegistry lazily creates the registry for tests and embedders that build
+// an API value directly instead of calling New.
+func (a *API) metricRegistry() *metrics.Registry {
+	a.metricsOnce.Do(func() {
+		if a.metrics == nil {
+			a.metrics = metrics.New()
+		}
+	})
+	return a.metrics
+}
+
 func (a *API) apiNotFound(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "no such API endpoint: "+r.URL.Path)
+}
+
+// statusWriter records the final status for metrics and logging while keeping
+// streaming (Flush) available to the SSE handler.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wrote {
+		w.status = code
+		w.wrote = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(body []byte) (int, error) {
+	if !w.wrote {
+		w.status = http.StatusOK
+		w.wrote = true
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *statusWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (a *API) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		writer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		finish := a.metricRegistry().RequestStarted(r.Method)
 		defer func() {
+			finish(writer.status, time.Since(start))
 			if recovered := recover(); recovered != nil {
 				a.log.Error("panic serving request", "path", r.URL.Path, "recover", recovered)
-				writeError(w, http.StatusInternalServerError, "internal_error", "unexpected server error")
+				writeError(writer, http.StatusInternalServerError, "internal_error", "unexpected server error")
 			}
-			a.log.Info("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start).String())
+			a.log.Info("request", "method", r.Method, "path", r.URL.Path,
+				"status", writer.status, "duration", time.Since(start).String())
 		}()
+
+		w = writer
 
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -353,7 +419,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	cacheBytes, cacheErr := a.cache.Uses()
 	payload := map[string]any{
 		"status":         "ok",
-		"version":        "0.2.0",
+		"version":        version.String(),
 		"time":           time.Now().UTC(),
 		"uptime_seconds": int(time.Since(a.startedAt).Seconds()),
 		"database":       "ok",
@@ -364,19 +430,22 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := a.store.Ping(ctx); err != nil {
+		a.log.Error("health: database ping failed", "error", err)
 		payload["status"] = "degraded"
-		payload["database"] = err.Error()
+		payload["database"] = "unavailable"
 	}
 	if a.cfg.RedisAddr != "" {
 		if err := health.RedisPing(ctx, a.cfg.RedisAddr); err != nil {
-			payload["redis"] = err.Error()
+			a.log.Error("health: redis ping failed", "error", err)
+			payload["redis"] = "unavailable"
 			payload["status"] = "degraded"
 		} else {
 			payload["redis"] = "ok"
 		}
 	}
 	if cacheErr != nil {
-		payload["cache"] = cacheErr.Error()
+		a.log.Error("health: cache check failed", "error", cacheErr)
+		payload["cache"] = "unavailable"
 		payload["status"] = "degraded"
 	}
 
@@ -429,6 +498,7 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "token.created", "enrollment_token", issued.ID,
 		clientIP(r), map[string]any{"max_uses": issued.MaxUses, "expires_at": issued.ExpiresAt, "note": issued.Note})
+	a.publish("tokens.changed", map[string]any{"token_id": issued.ID, "action": "created"})
 
 	writeJSON(w, http.StatusCreated, issued)
 }
@@ -455,6 +525,7 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "token.revoked", "enrollment_token", id, clientIP(r), nil)
+	a.publish("tokens.changed", map[string]any{"token_id": id, "action": "revoked"})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "revoked": true})
 }
 
@@ -520,6 +591,7 @@ func (a *API) registerAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		result.RootCA = certificate.RootCAPEM
 	}
+	a.publish("nodes.changed", map[string]any{"node_id": result.NodeID, "hostname": req.Hostname, "action": "enrolled"})
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -619,6 +691,7 @@ func (a *API) moveNodesToRing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database_error", "could not move endpoints")
 		return
 	}
+	a.publish("nodes.changed", map[string]any{"action": "ring_move", "ring": req.Ring, "count": updated})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"updated": updated, "hosts": hosts, "ring": req.Ring,
 	})

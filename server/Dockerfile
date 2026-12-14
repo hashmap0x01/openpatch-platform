@@ -20,7 +20,10 @@ RUN go mod download
 COPY server/ ./
 # Embed the compiled dashboard under the `webui` build tag.
 COPY --from=web /web/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 go build -tags webui -trimpath -ldflags="-s -w" -o /out/openpatch-server ./cmd/server
+ARG VERSION=0.3.0
+RUN CGO_ENABLED=0 go build -tags webui -trimpath \
+    -ldflags="-s -w -X github.com/openpatch/server/internal/version.Version=${VERSION}" \
+    -o /out/openpatch-server ./cmd/server
 
 # Cross-build the endpoint agent so the installer can actually download it.
 COPY agent/go.mod /agent/
@@ -35,7 +38,7 @@ RUN mkdir -p /out/agent && \
         -o "/out/agent/openpatch-agent-${os}-${arch}${suffix}" . || exit 1; \
     done
 
-FROM alpine:3.20
+FROM alpine:3.23
 
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 openpatch
 

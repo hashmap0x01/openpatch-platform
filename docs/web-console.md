@@ -44,6 +44,13 @@ the API. Approve, cache, push, rollback, pause, resume, revoke, token issue,
 ring create/edit, user invite/role/disable, directory sync and bundle actions
 are sent back to the server and audited there.
 
+The page subscribes to `/api/v1/events` and refreshes about a second after any
+server-side change, so another operator's approval or a finished agent task
+appears without a reload. A slower poll (60 seconds while the stream is healthy,
+10 seconds otherwise) is the safety net, and the footer shows **Live updates** or
+**Polling**. The footer also shows the server's real version from
+`/api/v1/health`.
+
 ## AI copilot
 
 The copilot is optional. Open **AI copilot**, leave the toggle on, and save:
