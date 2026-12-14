@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/openpatch/server/internal/bundle"
@@ -46,6 +47,7 @@ type API struct {
 	metrics       *metrics.Registry
 	metricsOnce   sync.Once
 	notifier      *notify.Dispatcher
+	feedSync      atomic.Bool
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
