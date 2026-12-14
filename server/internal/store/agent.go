@@ -1029,7 +1029,7 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 		         WHERE p.node_id = $1::uuid
 		           AND ($2 = '' OR p.id = $2::uuid)
 		           AND (
-		             (p.status IN ('approved','cached_ready')
+		             (p.status IN ('approved','cached_ready','failed')
 		              AND p.patch_cache_id IS NOT NULL
 		              AND EXISTS (SELECT 1 FROM patch_cache c
 		                          WHERE c.id = p.patch_cache_id AND c.download_status = 'cached'))
