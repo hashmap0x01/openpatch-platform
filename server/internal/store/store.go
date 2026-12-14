@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,16 +42,23 @@ func New(ctx context.Context, databaseURL string, staleAfter time.Duration, maxC
 	if staleAfter <= 0 {
 		staleAfter = 5 * time.Minute
 	}
+	poolMax := 40
+	if len(maxConns) > 0 && maxConns[0] > 0 {
+		poolMax = maxConns[0]
+	}
+	// Pass the pool size through the pgx connection string so pgx owns the
+	// parsing and bounds; it accepts pool_max_conns as a URL query parameter.
+	if parsed, parseErr := url.Parse(databaseURL); parseErr == nil && parsed.Scheme != "" {
+		query := parsed.Query()
+		if query.Get("pool_max_conns") == "" {
+			query.Set("pool_max_conns", strconv.Itoa(poolMax))
+			parsed.RawQuery = query.Encode()
+			databaseURL = parsed.String()
+		}
+	}
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
-	}
-	cfg.MaxConns = 40
-	if len(maxConns) > 0 && maxConns[0] > 0 {
-		if maxConns[0] > 10_000 {
-			return nil, fmt.Errorf("database max connections %d exceeds the supported limit 10000", maxConns[0])
-		}
-		cfg.MaxConns = int32(maxConns[0])
 	}
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
