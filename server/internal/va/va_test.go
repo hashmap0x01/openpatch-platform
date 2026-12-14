@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+func TestCVSS3BaseScore(t *testing.T) {
+	cases := []struct {
+		vector string
+		want   float64
+		wantS  string
+	}{
+		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8, "critical"},
+		{"CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 8.4, "high"},
+		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3, "medium"},
+		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1, "medium"},
+	}
+	for _, tc := range cases {
+		score, ok := cvss3BaseScore(tc.vector)
+		if !ok {
+			t.Fatalf("cvss3BaseScore(%q) failed to parse", tc.vector)
+		}
+		if score != tc.want {
+			t.Errorf("cvss3BaseScore(%q) = %v, want %v", tc.vector, score, tc.want)
+		}
+		if got := severityForScore(score); got != tc.wantS {
+			t.Errorf("severityForScore(%v) = %q, want %q", score, got, tc.wantS)
+		}
+	}
+	if _, ok := cvss3BaseScore("not-a-vector"); ok {
+		t.Fatal("an invalid vector must not produce a score")
+	}
+}
+
 func TestOSVFixedVersionPicksMatchingPackage(t *testing.T) {
 	raw := `{"id":"DEBIAN-CVE-TEST","affected":[
 		{"package":{"name":"openssl","ecosystem":"Debian:12"},
