@@ -6,7 +6,9 @@ stack and the source in this repository.
 This page is honest about what works today, what is deliberately different
 from the original specification, and what is still missing. Nothing here is a
 commitment to copy a vendor product feature for feature; it is a map for the
-next changes.
+next changes. The phased execution plan (trust rails, transactional patching,
+proof-carrying patching, air-gap parity, Android Device Owner, scale targets,
+community proof) lives in [roadmap.md](roadmap.md).
 
 ## How this was checked
 

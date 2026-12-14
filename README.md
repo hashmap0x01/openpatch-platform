@@ -16,8 +16,9 @@ One Go server process serves both the browser dashboard and the API on port
 account. The project is MIT licensed and free to self-host.
 
 > **New here?** Follow [Five-minute start](#five-minute-start-docker). If
-> something does not match, read [Troubleshooting](#troubleshooting) or the
-> [audit of what works and what is still missing](docs/audit.md).
+> something does not match, read [Troubleshooting](#troubleshooting), the
+> [audit of what works and what is still missing](docs/audit.md), or the
+> [phased roadmap and execution plan](docs/roadmap.md).
 
 ## What you get
 

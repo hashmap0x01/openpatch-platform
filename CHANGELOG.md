@@ -8,6 +8,14 @@ semantic versioning.
 
 ### Added
 
+- Phased roadmap and execution plan (`docs/roadmap.md`): market position and
+  differentiated bets, trust rails (SBOM, govulncheck, signed releases, agent
+  self-update), agent sync protocol v2 and presence fast path with load
+  harness targets for 100-5,000+ nodes, transactional health-gated patching
+  with automatic rollback, proof-carrying evidence bundles, Windows offline
+  catalog, Linux mirror, macOS packaging, third-party app recipes, Android
+  Device Owner mode, VA workflow (SLAs, accept-risk, auto-remediate),
+  multi-tenant/SSO/scale work, and community/benchmark proof.
 - Debian package build (`make deb`) containing the Go server with the embedded
   dashboard, SQL migrations, all six endpoint agents and a systemd unit. It
   creates a UTF-8 PostgreSQL database, Redis dependency and first

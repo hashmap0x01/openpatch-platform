@@ -1,0 +1,511 @@
+# OpenPatch roadmap and execution plan
+
+Last reviewed: 2026-12-15 · Companion to [audit.md](audit.md), which records
+what works today and what is missing.
+
+This is the working plan for turning OpenPatch from a solid self-hosted
+platform into the best open-source, end-to-end patching and vulnerability
+assessment product in its niche. It captures the competitive analysis, the
+differentiated bets, and every approved feature, split into phases that can be
+executed one pull request at a time.
+
+## Principles (not negotiable)
+
+- **MIT, fully open source.** No open-core paywall, no paid-only features.
+  Revenue, if any, comes from support, hosted/managed deployments, training
+  and appliances around the same code.
+- **Self-hosted, LAN/air-gap first.** Everything must work with no internet.
+  Any feature that only works online is incomplete.
+- **Outbound-only agents.** No inbound listener on managed hosts. mTLS + one-use
+  tokens stay the default enrollment path.
+- **One server binary + embedded dashboard.** Postgres and Redis are the only
+  infrastructure services. Keep the five-minute install.
+- **No telemetry, no phone-home, no silent data leaving the building.** AI and
+  analysis must have a deterministic local path.
+- **Evidence over claims.** A work item is done only when verified on a real
+  host or VM, with the command/ledger output recorded in the PR; docs/audit.md
+  and CHANGELOG.md are updated in the same change.
+- **Every feature is testable offline** in a scripted lab (disposable VM/LXC on
+  the Proxmox host or a local VM) and covered by unit/integration tests.
+
+## Status legend
+
+- `[ ]` not started · `[~]` in progress · `[x]` merged and verified
+- Effort: S ≤ 2 days · M 3-5 days · L 1-2 weeks · XL > 2 weeks
+
+## Execution protocol
+
+- One work item = one branch (`<area>/<slug>`) = one PR; squash merge, delete
+  branch, keep `main` linear.
+- Every PR: CI green (build, CodeQL, Android job when touched), docs updated,
+  CHANGELOG entry under `[Unreleased]`, migration versioned if the schema
+  changes.
+- Before calling an item done: run it on the live deployment (CT132
+  `openpatch-final` at http://192.168.1.235:3000) or a disposable lab container,
+  and paste the proof (curl output, ledger row, `dpkg -s`, probe result) into the
+  PR description.
+- Never queue bulk/rebase/kernel upgrades on the PVE host (`townhall`); use
+  CT139 (`openpatch-lab`) or a new disposable Debian 13 guest for patch tests.
+
+## Competitive position and differentiated bets
+
+Commercial patch/VM field: Action1 (cloud, free ≤ 200 endpoints, quote above),
+ManageEngine Patch Manager Plus (on-prem from $245/yr for 50 computers, free
+edition ≤ 25 endpoints), Patch My PC ($3.50-5/device/year, catalog moat of
+4,000+ third-party apps for ConfigMgr/Intune), NinjaOne, Automox, Kasey VSA,
+Tanium, Ivanti (per-endpoint subscriptions, enterprise breadth), Microsoft
+Intune + Autopatch (bundled with M365), PDQ. Vulnerability management: Tenable,
+Qualys, Rapid7 (network + authenticated scans, benchmarks, exception workflows,
+compliance reporting). Open source adjacent: Wazuh (GPLv2/AGPLv3, SIEM + agent
+VA + SCA, no patching), osquery/Fleet (visibility, not patching), Uyuni/SUSE
+Manager, Foreman+Katello, Rudder (Linux config/patch lifecycle), Ansible AWX,
+GLPI/OCS, Greenbone/OpenVAS, Trivy/Grype.
+
+Nobody in open source combines OS patch lifecycle (rings, windows, failure
+budget, ledger, rollback) + local cache + air-gap bundles + KEV/EPSS-aware VA +
+mTLS outbound agents + Android in one small self-hosted binary. That gap is the
+position. Do not chase catalog breadth (Patch My PC), SIEM/EDR (Wazuh), or
+Windows-only positioning against Intune; integrate instead.
+
+Differentiated bets to build first (each is hard for cloud-first and
+Windows-centric vendors to copy):
+
+1. **Transactional, health-gated patching** — snapshot/checkpoint before
+   change, post-install health probes, automatic rollback when a probe fails or
+   the failure budget trips, one-click restore. "A bad patch cannot take down
+   the fleet unattended."
+2. **Proof-carrying patching** — a signed evidence bundle per task (versions,
+   artifact hash, exit code, probe results, audit chain) that a third party can
+   verify offline without trusting the server.
+3. **Air-gap parity as a guarantee** — every feature passes a disconnected
+   test: Windows offline catalog, Linux repo mirror, bundled OSV/KEV/EPSS
+   snapshot, signed air-gap bundles.
+4. **Android Device Owner mode** — silent APK updates, kiosk/policy
+   enforcement, self-updating agent on phones and TVs; no OSS competitor covers
+   Android at all.
+5. **Radical simplicity** — one binary, one Proxmox command, five-minute start,
+   agent footprint measured and published.
+6. **Deterministic local AI** — recommendations cite package, CVE and exit
+   code; works with Ollama with no data leaving the site.
+
+Proof metrics to publish on a benchmark page with reproducible scripts:
+time from feed update to patched KEV endpoint, patch pipeline success rate,
+auto-rollback rate on a 200-node lab fleet, agent RAM/CPU footprint, percentage
+of features passing the disconnected test, time to first managed patch from a
+bare Proxmox host, restore time after a simulated bad patch.
+
+## Phase 0 — Trust rails and real-host truth (first)
+
+Goal: every later feature can be shipped safely to already-enrolled endpoints,
+and the cross-platform claims are true.
+
+- [ ] **T0.1 Release trust** (S)
+  - Add `govulncheck` job to CI for the Go server and agent.
+  - Emit a CycloneDX SBOM per release (server, agents, web deps) and attach it
+    to the GitHub release with `SHA256SUMS`.
+  - Sign release artifacts and `SHA256SUMS` (cosign with GitHub OIDC or
+    minisign key documented in SECURITY.md).
+  - Document data-feed licenses (OSV, CISA KEV, EPSS, NVD) in `docs/` and
+    keep the build reproducible (`-trimpath`, pinned toolchains).
+  - Verify: release workflow produces artifacts + `SHA256SUMS.sig` + SBOM;
+    `cosign verify` / `minisign -V` succeeds; CI job green.
+
+- [ ] **T0.2 Agent self-update** (M)
+  - Heartbeat already sends `agent_version`; add `arch` and `os` if missing.
+  - Server publishes a signed agent release manifest (version, os, arch, url,
+    sha256, signature). New task kind `UPDATE_AGENT` with the manifest entry.
+  - Agent downloads to a temp file, verifies sha256 and signature against the
+    embedded release public key, swaps atomically, restarts the service
+    (systemd unit on Linux, launchd on macOS, Windows service via a helper),
+    keeps the old binary as fallback, reports new version on next heartbeat.
+  - Windows/macOS restart paths must be exercised in T0.3 before claiming
+    support.
+  - Verify: push `UPDATE_AGENT` to CT139 (Linux) and the enrolled phone APK
+    path stays separate; heartbeat shows new version; failed signature leaves
+    the old binary running and reports failure.
+
+- [ ] **T0.3 Real-host verification: Windows and macOS** (L)
+  - Create a Windows 11 VM (PVE or workstation) and a macOS host/VM.
+  - Enroll both, inventory, install a safe OS update through rings, verify
+    ledger exit 0 and package/KB state from inside the guest; exercise rollback
+    where the platform supports it.
+  - Fix whatever breaks (agent paths, installer, service account, paths with
+    spaces, TLS trust for the internal CA).
+  - Update `docs/audit.md` and README claims only after this passes.
+
+- [ ] **T0.4 Scoped API tokens and OpenAPI** (M)
+  - API tokens with role scope (`read-only`, `patch-operator`), optional expiry,
+    revocation, last-used timestamp; audit log entry on use.
+  - Generate an OpenAPI 3 document from the router and serve it at
+    `/api/v1/openapi.json`; link from docs and add request/response examples for
+    the agent and operator flows.
+  - Retire the shared admin token from daily operator use in docs.
+
+- [ ] **T0.5 Agent sync protocol v2** (M)
+  - Replace separate heartbeat + task-poll + config requests with one
+    `POST /api/v1/agents/sync` per interval: agent sends presence, version,
+    arch and queued task results; server replies with tasks, config and agent
+    release info. Backwards compatible with v1 endpoints during rollout.
+  - Per-node deterministic jitter (hash(node_id)) on intervals and on
+    maintenance-window starts so a fleet does not stampede at boot or 02:00.
+  - Optional long-poll: server holds the sync connection up to 25 s and returns
+    immediately when a task is enqueued (Redis pub/sub wakeup), so task
+    dispatch is near-instant without shortening the poll interval. Fall back to
+    plain polling after 429/5xx.
+  - Request gzip/deflate support alongside the current JSON both ways; 429 with
+    `Retry-After` on limit and explicit per-agent token bucket in Redis.
+  - Verify: synthetic fleet of 200 agents shows one sync per 60 s ± jitter and
+    task dispatch under 1 s via long-poll.
+
+- [ ] **T0.6 Presence fast path and batched writes** (M)
+  - Keep ephemeral presence (`online`, last_seen) in Redis with TTL; flush to
+    Postgres `nodes.last_seen` in bulk once per 5-15 s with unnest-batched
+    UPDATEs instead of one row write per heartbeat. Queries tolerate bounded
+    lag (stale threshold is minutes, not seconds).
+  - Buffer task-result handling: one transaction per result, but heavy derived
+    work (patch status, ring counters, findings reconcile, SSE publish) runs in
+    a worker pool, never inline in the HTTP handler; heartbeat handler does no
+    joins and no writes to hot tables other than the bulk presence flush.
+  - Per-route and per-token limits in Redis so one misbehaving endpoint cannot
+    starve a fleet; audit-log and node-presence counters are metrics, not
+    per-request `count(*)`.
+  - Verify: Postgres TPS and p99 sync latency under a 5,000-agent synthetic
+    run; heartbeat path writes zero new rows per request.
+
+Exit criteria for Phase 0: signed releases + SBOM in CI, self-update proven on
+Linux (and paths verified on Windows/macOS), Windows and macOS agents verified
+on real hosts, scoped tokens and OpenAPI published, sync v2 and presence fast
+path proven against a synthetic fleet.
+
+## Scale and throughput architecture (100 -> 5,000 -> 50,000 nodes)
+
+Math first. With sync every 60 s, 5,000 nodes is ~83 requests/s; 50,000 nodes
+is ~833 req/s. Each sync is tiny JSON (a few KB). Inventory every 6 h is ~0.23
+per second at 5,000 nodes, and gzip makes each payload tens of KB. A single Go
+server + Postgres handles those rates comfortably if three rules hold: no
+per-heartbeat row writes, no heavy joins per request, and all expensive work
+(VA matching, rollouts, feeds, notifications, reports) is done by bounded
+worker pools or Redis Streams consumers, not in request handlers.
+
+How Wazuh does it, and what not to copy. Wazuh agents push events over a
+persistent TCP connection to a manager; the manager runs analysis/decoders and
+bulk-indexes alerts into OpenSearch. Scale comes from a manager cluster (agents
+configure multiple managers) plus OpenSearch shards, at the cost of a heavy
+JVM/Java-family indexer fleet and log-volume-driven storage. OpenPatch stores
+relational state, not event streams, so copying OpenSearch would be slower and
+heavier than what we have. We take the good ideas and skip the indexer:
+- persistent/push-friendly agent connection (long-poll sync, near-instant
+  task dispatch, no fixed 30-60 s latency), like Wazuh's push channel but
+  stateless HTTP so it passes proxies and needs no inbound port;
+- buffered, batched writes (bulk presence flush, multi-row inserts, COPY for
+  findings) the way Wazuh bulk-indexes;
+- horizontal managers behind a load balancer with leader election, rather than
+  a bigger machine;
+- dedicated worker processes/roles for heavy pipelines.
+
+Our faster/different design:
+- Redis owns hot ephemeral state (presence, token buckets, task wakeups, feed
+  and VA dedupe cache). Postgres owns durable state and is written in batches.
+- Inventory deltas: agent hashes its package/checks data; sends full inventory
+  only on change (hourly max) and a compact diff otherwise. Server dedupes OSV
+  lookups across the fleet by `package@version` so 5,000 identical Debian hosts
+  cost one lookup, not 5,000.
+- Partitioned tables: `node_vulnerabilities`, `agent_tasks`, `audit_logs`,
+  evidence records partitioned by month; indexes on `(node_id,status)` and
+  `(ring_id,status)`; no dashboard query scans whole partitions.
+- Materialized dashboard views refreshed on a timer or SSE invalidation, cached
+  in Redis for a few seconds; the dashboard never triggers fleet-wide `count(*)`.
+- Keep one binary but allow roles via flags/env (`--worker=va,feeds,dispatch`)
+  so CPU-heavy sync work and feed/VA workers scale independently; any number of
+  API replicas can run behind a load balancer with Redis leader locks for
+  singletons (feed sync, scheduler).
+- Durable queue on Redis Streams with consumer groups and idempotent claiming,
+  so a server restart mid-rollout loses nothing.
+- Capacity targets to publish from the load harness: 5,000 nodes on 4 vCPU / 8
+  GB; 20,000-50,000 nodes with separate worker replicas, Postgres read replica
+  and tuning; p99 sync < 150 ms, DB writes < 50/s steady state at 5,000 nodes.
+
+## Phase 0 follow-ups for scale
+
+- [ ] **T0.7 Synthetic fleet load harness** (M)
+  - Go/vegeta-style generator that spawns N fake agents (real enroll, sync,
+    inventory gz, result reporting) against a disposable server; reports p50/
+    p99 latency, RPS, Postgres TPS/locks, memory and CPU.
+  - Baseline today vs after T0.5/T0.6; publish in `docs/benchmarks.md`; run at
+    200, 1,000 and 5,000 nodes in CI-nightly or on demand.
+
+
+
+## Phase 1 — Transactional, health-gated patching (Linux first)
+
+Goal: the signature capability. Ship it on Linux where the lab can prove it,
+then extend to Windows VSS and macOS APFS in Phase 3.
+
+- [ ] **T1.1 Data model and policy** (M)
+  - Migration: `node_snapshots` (id, node_id, kind, reference, size_bytes,
+    status, created_at, expires_at), `patch_transactions` (id, task_id,
+    node_id, snapshot_id, phase, outcome, rollback_reason, started_at,
+    finished_at), `health_probes` (id, scope node/ring/global, name, kind,
+    target, expected, timeout_s, retries, enabled) or equivalent JSON policy on
+    ring/node.
+  - Ring policy fields: `transactional` (bool), `auto_rollback` (bool), probe
+    policy reference. API + dashboard controls on the rings screen.
+  - Existing pipeline self-test remains the safe probe path.
+
+- [ ] **T1.2 Agent snapshot providers** (L)
+  - Go interfaces: `Snapshotter { Create() (ref, error); Restore(ref) error; Delete(ref) error }`.
+  - Linux providers: BTRFS subvolume snapshot, ZFS snapshot, LVM thin snapshot,
+    and an APT/package-level checkpoint fallback (record installed versions and
+    keep the .deb cache so `apt-get install pkg=version` can restore).
+  - Report provider availability in inventory; fail closed (refuse
+    transactional task) if no provider and policy requires one.
+  - Retention/cleanup policy driven by server-side expiry.
+
+- [ ] **T1.3 Health probes** (M)
+  - Probe kinds: `systemd-active`, `tcp-port`, `http-get` (expect status/body
+    substring), `command` (exit code, timeout), `process-alive`.
+  - Run after install before marking the task succeeded; retries with delay to
+    survive service restarts. Record each probe result in the task ledger
+    (name, target, pass/fail, latency, output snippet).
+  - Never accept arbitrary remote shell text from the network without the
+    operator's role allowed `patches:write`; probes are configured by operators
+    and stored in the DB with audit entries.
+
+- [ ] **T1.4 Automatic rollback orchestration** (L)
+  - Agent-side transaction flow for `INSTALL_PATCH` when ring policy is
+    transactional: Create snapshot/checkpoint -> install -> probes -> on probe
+    failure or nonzero exit, restore snapshot/checkpoint and report
+    `rolled_back` with both outputs.
+  - Server: current task becomes `rolled_back`; ring failure budget counts it;
+    ledger/evidence shows install output, probe output and rollback output.
+  - Manual `restore` action from the node drawer (creates a RESTORE task,
+    records who/why in audit log). Limit to one active restore per node.
+
+- [ ] **T1.5 Lab proof** (S)
+  - Disposable Debian 13 guest on the PVE host (or a VM with block storage);
+    install a real package with a deliberately failing probe (e.g. stop a test
+    service), verify automatic rollback restores the package version and the
+    service, and paste the ledger row into the PR.
+  - Add `scripts/lab-transactional-patch.sh` that repeats the proof.
+
+Exit criteria: a real Linux endpoint rolls back automatically after a failed
+health probe, the ledger and dashboard show install/probe/rollback output, and
+the lab script is reproducible.
+
+## Phase 2 — Proof-carrying patching and operator workflows
+
+Goal: evidence a third party can verify, and the day-to-day operator loop.
+
+- [ ] **T2.1 Evidence record per task** (M)
+  - Store a signed evidence document for every task: node identity, task and
+    patch ids, actor, timestamps, pre/post package versions, artifact SHA-256,
+    exit code, output digest, probe results, rollback outcome, previous
+    audit-log hash entry.
+  - Signature with a server Ed25519 key (separate from mTLS CA key), public key
+    published at `/api/v1/pki/evidence.pem`.
+
+- [ ] **T2.2 Offline verifier** (S)
+  - `openpatch-verify` CLI (and repo script) that checks an evidence bundle's
+    signature and internal hash chain without contacting the server.
+
+- [ ] **T2.3 Export and scheduled report delivery** (M)
+  - JSON and print-to-PDF evidence pack per node/task/date range from the UI
+    and API; scheduled email/webhook delivery of patch and vulnerability
+    summaries; retention policy for evidence and audit rows.
+
+- [ ] **T2.4 Integration events** (M)
+  - Notification channels beyond webhooks: SMTP email, Slack and Microsoft
+    Teams templates, PagerDuty-compatible payload; event catalog including
+    `patch.failed`, `rollout.paused`, `new_kev_finding`,
+    `certificate.expiring`, `cache.pressure`, `backup.failed`, `probe.failed`.
+    Signed HMAC headers on every event, retries and delivery log preserved.
+  - Jira/GLPI/ServiceNow ticket creation as a channel or export action.
+
+- [ ] **T2.5 Vulnerability workflow** (M)
+  - SLA policy per severity, "accept risk" with expiry, justification and
+    approval (audited), auto-remediate rules (auto-approve and push for KEV or
+    EPSS above threshold, restricted to configured rings), and a one-click
+    "remediate" action on a finding that maps to the fixing package version.
+
+Exit criteria: export and verify an evidence bundle offline; failed probe
+triggers a signed alert to Slack/email; a KEV finding auto-creates an approved
+push under policy; accept-risk expires back into open state.
+
+## Phase 3 — Air-gap parity and cross-platform breadth
+
+- [ ] **T3.1 Windows offline updates** (L)
+  - Server worker downloads/refreshes `wsusscn2.cab`; cache stores `.msu`/`.cab`
+    with checksums; Windows agent scans offline via `AddScanPackageService`
+    (ICertifiedUpdate / WUApi) and installs through `wusa.exe`/DISM.
+  - Operator-visible warning when the catalog is older than the cache; proof on
+    a disconnected Windows 11 VM.
+
+- [ ] **T3.2 Linux repository mirroring** (XL)
+  - Selective APT/RPM metadata mirror on the server with dependency closure
+    (download-only chroot/container resolver), served through the local cache
+    and mTLS; agent points package manager at server when configured.
+  - Proof: isolated Debian 13 guest updates without internet.
+
+- [ ] **T3.3 macOS packaging** (L)
+  - `.pkg`/`.dmg` cache flow, Installomator recipes imported as package
+    recipes, `softwareupdate` verified, exported PPPC profile, signed and
+    notarized agent installer.
+
+- [ ] **T3.4 Third-party application patching** (L)
+  - Windows: `winget` manifest sync and silent install, MSI/MSIX custom
+    packages with recipes, operator-uploaded installers with checksum and
+    version detection.
+  - macOS: Homebrew formula/cask version tracking and upgrades via recipes.
+  - Linux: vendor repos + operator recipes; no giant curated catalog — build the
+    recipe format, ship a small first-party set, let the community contribute.
+
+- [ ] **T3.5 Reboot orchestration** (M)
+  - Reboot request task with user deferral dialog/notification (Windows and
+    Linux desktop, macOS), per-ring reboot policy (`prompt_user_deferrable`,
+    `auto_if_required`, `never`), maintenance-window awareness, pending-reboot
+    state already reported.
+
+- [ ] **T3.6 Disconnected contract test** (M)
+  - Scripted lab run with network namespace/firewall blocking internet: enroll,
+    inventory, patch, scan VA, export evidence; assert all pass. Publish the
+    percentage of features covered.
+
+Exit criteria: Windows offline scan + cached .msu install works disconnected;
+Linux isolated host updates from the mirror; reboot deferral shown on a real
+desktop; third-party recipes install and detect versions; disconnected lab test
+green.
+
+## Phase 4 — Vulnerability assessment depth and coverage
+
+- [ ] **T4.1 Feed coverage** (M)
+  - Windows KB-to-CVE mapping (MSRC/CVRF/vendor data) to match installed KBs and
+    remaining updates; Homebrew/winget package vulnerability lookups; NVD/CVE
+    fallback for packages OSV does not cover; document feed licenses and refresh
+    cadence.
+
+- [ ] **T4.2 SBOM and containers** (L)
+  - CycloneDX/SPDX SBOM per node, exportable and diffable; container endpoint
+    type scanning image layers against OSV/Trivy DB (verify third-party
+    licenses first); scan summary in dashboard and findings linked to upgrades.
+
+- [ ] **T4.3 Risk context** (M)
+  - Asset criticality, exposure tags (internet-facing), business groups, risk
+    score combining CVSS, KEV, EPSS, exposure and asset criticality; sortable
+    and exportable.
+
+- [ ] **T4.4 Compliance packs** (L)
+  - CIS profiles as data packs (Linux + Windows), STIG-style checks where
+    feasible, compliance evidence reports (patch SLAs, hardening, exceptions)
+    for PDF/JSON export.
+
+- [ ] **T4.5 Network discovery and agentless scan** (L)
+  - nmap-based sweep for unmanaged hosts, optional authenticated SSH/WinRM scan
+    with sealed credentials and audit entries; discovered devices listed as
+    unmanaged with an install-agent action.
+
+- [ ] **T4.6 More OS coverage** (S)
+  - Confirm OSV package mapping for remaining distros; handle unfixed CVEs with
+    explicit state; improve EPSS joins for DEBIAN-CVE ids.
+
+Exit criteria: a Windows endpoint shows KB-based findings and a container image
+scan produces findings with a fixing upgrade; risk score reflects KEV/EPSS/
+exposure; compliance pack exports for an audited node.
+
+## Phase 5 — Android Device Owner and mobile management
+
+- [ ] **T5.1 Device Owner provisioning** (M)
+  - Document and script QR provisioning and `adb shell dpm set-device-owner`
+    for test devices; detect device-owner state in the agent and inventory.
+
+- [ ] **T5.2 Silent managed installs and self-update** (M)
+  - As Device Owner, install/update APKs without the on-device confirmation
+    (`USER_ACTION_NOT_REQUIRED` session intent or equivalent), keep the
+    notification confirmation path for non-DO devices. Agent self-update via
+    `UPDATE_AGENT` task on Android.
+  - Verify on the phone and the MiTV.
+
+- [ ] **T5.3 Policies and hardening actions** (L)
+  - Password/lock policy, kiosk mode, disable camera/ADB (opt-in per device),
+    policy compliance checks; surface in dashboard with explicit opt-in and
+    reversibility. Remote lock/wipe wired behind the existing device-admin
+    grant as an opt-in task kind.
+
+- [ ] **T5.4 Android VA** (M)
+  - Map installed package versions against OSV's Android/ecosystem data where
+    available (or maintain a small advisory mapping); report unsupported
+    coverage honestly.
+
+Exit criteria: a Device Owner phone receives a silent APK update with ledger
+exit 0; kiosk/policy toggles verified; TV/phone non-DO path unchanged.
+
+## Phase 6 — Platform, ecosystem, scale
+
+- [ ] **T6.1 Identity** (M)
+  - OIDC/SAML SSO (authorization code + PKCE), service accounts, SCIM optional;
+    keep local + LDAP + TOTP working.
+
+- [ ] **T6.2 Durability and HA** (L)
+  - Durable job queue on Redis Streams, worker pool, idempotent task claiming,
+    multi-instance-safe sessions/rate limits, backup scheduler in UI, HA and
+    restore docs.
+
+- [ ] **T6.3 Scale** (L)
+  - Streaming inventory diffs, dashboard pagination/virtualized tables beyond
+    500, load-test harness at 5,000 endpoints / 50,000 findings (see "Scale and
+    throughput architecture" above and T0.7), table partitioning and indexes,
+    read replica support, worker roles (`--worker=`) and Redis Streams
+    consumers, dashboard caching, results published in `docs/benchmarks.md`.
+
+- [ ] **T6.4 Extensibility** (M)
+  - Signed agent plugin/script framework with scoped execution and a community
+    check library; event catalog docs; Terraform provider; Ansible collection;
+    public OpenAPI SDK generation.
+
+- [ ] **T6.5 Multi-tenant / MSP mode** (XL)
+  - Tenant scoping across nodes, rings, users, reports and API keys; per-tenant
+    branding/reports; documented isolation model.
+
+- [ ] **T6.6 Notifications and integrations breadth** (M)
+  - Full event catalog with email/Slack/Teams/PagerDuty/ITSM receivers, digest
+    scheduling, per-tenant channels.
+
+Exit criteria: SSO login with a real OIDC provider; server restart during a
+rollout loses no tasks (Redis Streams); 5,000-node synthetic load reported;
+plugin check installed and executed; two tenants isolated in one deployment.
+
+## Phase 7 — Proof, community, distribution (continuous)
+
+- [ ] **T7.1 Benchmark and proof page** (M)
+  - Implement metrics above in a repeatable lab harness and publish results with
+    methodology and scripts (`docs/benchmarks.md`), updated each minor release.
+
+- [ ] **T7.2 Community and docs** (continuous)
+  - Five-minute Proxmox/LXC demo script that creates server + disposable
+    endpoints; demo GIFs/screenshots; monthly release cadence; "good first
+    issue" labels for checks and recipes; submit to Proxmox community-scripts,
+    awesome-selfhosted/awesome-sysadmin lists, self-hosted communities.
+
+- [ ] **T7.3 Trust program** (continuous)
+  - Threat model, SECURITY.md disclosure process, signed releases + SBOM
+    badge, feed licensing notes, dependency/governance docs, external audit when
+    the project can fund it.
+
+- [ ] **T7.4 Sustainability** (late)
+  - Paid support/hosting/training/appliance offerings around the MIT codebase
+    without gating features; public roadmap and release notes.
+
+## Recommended execution order (start here)
+
+1. **T0.1 Release trust** — smallest item, protects everything after it.
+2. **T0.2 Agent self-update** — needed to field-test every new agent feature on
+   enrolled hosts (CT139, phones, TV) without manual reinstalls.
+3. **T0.3 Windows/macOS real-host verification** — converts the biggest claim
+   gap into fact; run in parallel with T0.2 where hardware is available.
+4. **T0.5 / T0.6 / T0.7 Sync v2, presence fast path, load harness** — make the
+   platform hold 5,000 nodes before adding more per-node features; run T0.7
+   first to capture the baseline.
+5. **T1.1 -> T1.5 Transactional patching (Linux)** — the differentiated bet,
+   provable on the Proxmox lab within one phase.
+6. **T2.x Proof-carrying patching** — makes the transactional results auditable.
+7. Then Phase 3 air-gap parity and cross-platform breadth; Phase 5 Android
+   Device Owner can be pulled forward earlier if the phone/TV demo matters most.
