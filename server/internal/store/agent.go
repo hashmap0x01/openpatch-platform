@@ -404,8 +404,11 @@ func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID stri
 }
 
 // MatchVulnerabilities compares the installed SBOM with the local CVE catalog.
-// CPE product tokens are intentionally used instead of fuzzy description text:
-// a wrong match is worse than a missed one in a patch console.
+// Only rows that actually carry version data may create a finding: 'imported'
+// advisories with a fixed_version, matched on an exact CPE vendor+product and
+// a real version comparison. KEV rows are exploitation context with no version
+// data, so they never generate a finding here; OSV rows are recorded straight
+// from an exact package@version query in the feed syncer.
 func (s *Store) MatchVulnerabilities(ctx context.Context, nodeID string) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -425,7 +428,10 @@ func (s *Store) MatchVulnerabilities(ctx context.Context, nodeID string) (int, e
 		       v.cve_id, COALESCE(v.affected_cpe,''), COALESCE(v.fixed_version,'')
 		FROM installed_apps ia
 		CROSS JOIN vulnerabilities v
-		WHERE ia.node_id = $1::uuid AND COALESCE(v.affected_cpe,'') <> ''`, nodeID)
+		WHERE ia.node_id = $1::uuid
+		  AND COALESCE(v.affected_cpe,'') <> ''
+		  AND COALESCE(v.fixed_version,'') <> ''
+		  AND v.source = 'imported'`, nodeID)
 	if err != nil {
 		return 0, err
 	}
@@ -460,7 +466,8 @@ func (s *Store) MatchVulnerabilities(ctx context.Context, nodeID string) (int, e
 	openRows, err := tx.Query(ctx, `
 		SELECT cve_id, COALESCE(installed_app_id::text,'')
 		FROM node_vulnerabilities
-		WHERE node_id = $1::uuid AND status = 'open' AND installed_app_id IS NOT NULL`, nodeID)
+		WHERE node_id = $1::uuid AND status = 'open'
+		  AND installed_app_id IS NOT NULL AND match_source = 'cpe-exact'`, nodeID)
 	if err != nil {
 		return 0, err
 	}
@@ -482,7 +489,8 @@ func (s *Store) MatchVulnerabilities(ctx context.Context, nodeID string) (int, e
 	for _, item := range stale {
 		if _, err := tx.Exec(ctx, `
 			UPDATE node_vulnerabilities SET status = 'remediated', remediated_at = now()
-			WHERE node_id = $1::uuid AND cve_id = $2 AND installed_app_id = $3::uuid AND status = 'open'`,
+			WHERE node_id = $1::uuid AND cve_id = $2 AND installed_app_id = $3::uuid AND status = 'open'
+			  AND match_source = 'cpe-exact'`,
 			nodeID, item[0], item[1]); err != nil {
 			return 0, err
 		}
@@ -491,18 +499,21 @@ func (s *Store) MatchVulnerabilities(ctx context.Context, nodeID string) (int, e
 	inserted := 0
 	for _, h := range hits {
 		// Older inventory writes could leave a finding without its app link.
-		// Attach it now so a later upgrade can remediate the finding.
+		// Attach it now so a later upgrade can remediate the finding. OSV
+		// findings are owned by the feed syncer and must not be rewritten here.
 		if _, err := tx.Exec(ctx, `
 			UPDATE node_vulnerabilities SET installed_app_id = $3::uuid, status = 'open', remediated_at = NULL,
-			       detected_at = CASE WHEN status = 'remediated' THEN now() ELSE detected_at END
+			       detected_at = CASE WHEN status = 'remediated' THEN now() ELSE detected_at END,
+			       match_source = 'cpe-exact'
 			WHERE node_id = $1::uuid AND cve_id = $2
+			  AND match_source <> 'osv-version'
 			  AND (status = 'remediated' OR (status = 'open' AND installed_app_id IS NULL))`,
 			nodeID, h.cve, h.appID); err != nil {
 			return inserted, err
 		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO node_vulnerabilities (node_id, cve_id, installed_app_id, status)
-			SELECT $1::uuid, $2, $3::uuid, 'open'
+			INSERT INTO node_vulnerabilities (node_id, cve_id, installed_app_id, status, match_source)
+			SELECT $1::uuid, $2, $3::uuid, 'open', 'cpe-exact'
 			WHERE NOT EXISTS (
 				SELECT 1 FROM node_vulnerabilities
 				WHERE node_id = $1::uuid AND cve_id = $2 AND status = 'open'
@@ -625,18 +636,48 @@ func (s *Store) MatchAllVulnerabilities(ctx context.Context) (int, int, error) {
 	return total, len(ids), nil
 }
 
+// cpeProductMatches reports whether an installed app is the exact product a
+// CPE entry names. Substring matching is deliberately not used: "openssl"
+// contains "nss", "kwindowsystem" contains "windows" and "tftp_hpa" contains
+// "php", and each of those substring rules produced hundreds of false
+// findings. The vendor must agree too, unless the advisory is vendor-less.
 func cpeProductMatches(appName, appCPE, vulnCPE string) bool {
 	appProduct := cpeProduct(appCPE)
 	if appProduct == "" {
-		appProduct = normaliseName(appName)
+		name := appName
+		if idx := strings.Index(name, ":"); idx > 0 {
+			// A Debian-style "name:amd64" qualifier is not part of the product.
+			name = name[:idx]
+		}
+		appProduct = normaliseName(name)
 	}
 	vulnProduct := cpeProduct(vulnCPE)
 	if len(appProduct) < 3 || len(vulnProduct) < 3 {
 		return false
 	}
-	return appProduct == vulnProduct ||
-		strings.Contains(appProduct, vulnProduct) ||
-		strings.Contains(vulnProduct, appProduct)
+	if appProduct != vulnProduct {
+		return false
+	}
+	vulnVendor := cpeVendor(vulnCPE)
+	if vulnVendor == "" || vulnVendor == "*" {
+		return true
+	}
+	// The agent synthesises a package's CPE as <name>:<name>, so a vendor that
+	// equals the product is not real vendor evidence. Only a distinct vendor is
+	// compared against the advisory's.
+	appVendor := cpeVendor(appCPE)
+	if appVendor == "" || appVendor == appProduct {
+		return true
+	}
+	return appVendor == vulnVendor
+}
+
+func cpeVendor(cpe string) string {
+	parts := strings.Split(cpe, ":")
+	if len(parts) < 5 {
+		return ""
+	}
+	return normaliseName(parts[3])
 }
 
 func normaliseName(value string) string {

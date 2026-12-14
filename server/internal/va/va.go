@@ -148,15 +148,16 @@ func (s *Syncer) syncKEV(ctx context.Context) Result {
 			description += " Known ransomware campaign use."
 		}
 		cpe := cpeFor(item.Vendor, item.Product)
-		v := model.Vulnerability{
+		record := model.Vulnerability{
 			CVEID:       cve,
 			Severity:    "high",
 			Description: truncate(description, 1800),
 			AffectedCPE: cpe,
 			IsCisaKEV:   true,
+			Source:      "cisa_kev",
 			PublishedAt: timePtr(published),
 		}
-		if err := s.store.UpsertVulnerability(ctx, v); err != nil {
+		if err := s.store.UpsertVulnerability(ctx, record); err != nil {
 			result.Error = err.Error()
 			return result
 		}
@@ -244,7 +245,40 @@ type osvVuln struct {
 	DatabaseSpecific struct {
 		Severity string `json:"severity"`
 	} `json:"database_specific"`
+	Affected []struct {
+		Package struct {
+			Name      string `json:"name"`
+			Ecosystem string `json:"ecosystem"`
+		} `json:"package"`
+		Ranges []struct {
+			Events []struct {
+				Fixed string `json:"fixed"`
+			} `json:"events"`
+		} `json:"ranges"`
+	} `json:"affected"`
 	Published string `json:"published"`
+}
+
+// osvFixedVersion returns the first fixed version OSV lists for the queried
+// package, so a catalog row carries real version guidance for the UI.
+func osvFixedVersion(v *osvVuln, name, ecosystem string) string {
+	for _, affected := range v.Affected {
+		if !strings.EqualFold(strings.TrimSpace(affected.Package.Name), strings.TrimSpace(name)) {
+			continue
+		}
+		if ecosystem != "" && affected.Package.Ecosystem != "" &&
+			!strings.EqualFold(affected.Package.Ecosystem, ecosystem) {
+			continue
+		}
+		for _, r := range affected.Ranges {
+			for _, e := range r.Events {
+				if fixed := strings.TrimSpace(e.Fixed); fixed != "" {
+					return fixed
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Syncer) syncOSV(ctx context.Context) Result {
@@ -345,29 +379,41 @@ func (s *Syncer) syncOSV(ctx context.Context) Result {
 			details[summary.ID] = vuln
 			result.Records++
 		}
-		for id := range details {
-			_ = id
-		}
+		// Only reconcile when every CVE OSV returned for this package resolved;
+		// a failed detail fetch must never close a real finding.
+		allResolved := true
+		cves := make([]string, 0, len(item.Vulns))
 		for _, summary := range item.Vulns {
 			vuln := details[summary.ID]
 			if vuln == nil {
+				allResolved = false
 				continue
 			}
 			cve := osvCVE(vuln)
+			cves = append(cves, cve)
 			record := model.Vulnerability{
-				CVEID:       cve,
-				Severity:    osvSeverity(vuln),
-				Description: truncate(strings.TrimSpace(vuln.Summary+" "+vuln.Details), 1800),
-				AffectedCPE: cpeFor("", keys[i].name),
-				PublishedAt: parseOSVTime(vuln.Published),
+				CVEID:        cve,
+				Severity:     osvSeverity(vuln),
+				Description:  truncate(strings.TrimSpace(vuln.Summary+" "+vuln.Details), 1800),
+				AffectedCPE:  cpeFor("", keys[i].name),
+				FixedVersion: osvFixedVersion(vuln, keys[i].name, keys[i].ecosystem),
+				Source:       "osv",
+				PublishedAt:  parseOSVTime(vuln.Published),
 			}
 			if err := s.store.UpsertVulnerability(ctx, record); err != nil {
 				s.log.Warn("osv upsert failed", "id", cve, "error", err)
 				continue
 			}
 			for _, app := range queries[keys[i]] {
-				if err := s.store.RecordNodeFinding(ctx, app.NodeID, cve, app.ID); err != nil {
+				if err := s.store.RecordOSVFinding(ctx, app.NodeID, cve, app.ID); err != nil {
 					s.log.Warn("osv finding failed", "cve", cve, "node", app.NodeID, "error", err)
+				}
+			}
+		}
+		if allResolved {
+			for _, app := range queries[keys[i]] {
+				if err := s.store.ReconcileOSVFindings(ctx, app.NodeID, app.ID, cves); err != nil {
+					s.log.Warn("osv reconcile failed", "node", app.NodeID, "app", app.Name, "error", err)
 				}
 			}
 		}

@@ -51,10 +51,14 @@ func (s *Store) ListFeedStates(ctx context.Context) ([]model.FeedState, error) {
 // UpsertVulnerability keeps the local feed catalog current without deleting
 // the operator's own findings or the seeded offline baseline.
 func (s *Store) UpsertVulnerability(ctx context.Context, v model.Vulnerability) error {
+	source := strings.TrimSpace(v.Source)
+	if source == "" {
+		source = "imported"
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO vulnerabilities (cve_id, cvss_v3_score, epss_score, severity, description,
-		                             affected_cpe, fixed_version, is_cisa_kev, published_at)
-		VALUES ($1, NULLIF($2,0), NULLIF($3,0), $4, $5, NULLIF($6,''), NULLIF($7,''), $8, $9)
+		                             affected_cpe, fixed_version, is_cisa_kev, published_at, source)
+		VALUES ($1, NULLIF($2,0), NULLIF($3,0), $4, $5, NULLIF($6,''), NULLIF($7,''), $8, $9, $10)
 		ON CONFLICT (cve_id) DO UPDATE SET
 			cvss_v3_score = COALESCE(EXCLUDED.cvss_v3_score, vulnerabilities.cvss_v3_score),
 			epss_score = COALESCE(EXCLUDED.epss_score, vulnerabilities.epss_score),
@@ -64,9 +68,14 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.Vulnerability) 
 			fixed_version = COALESCE(EXCLUDED.fixed_version, vulnerabilities.fixed_version),
 			is_cisa_kev = vulnerabilities.is_cisa_kev OR EXCLUDED.is_cisa_kev,
 			published_at = COALESCE(EXCLUDED.published_at, vulnerabilities.published_at),
+			source = CASE
+				WHEN vulnerabilities.source = 'osv' OR EXCLUDED.source = 'osv' THEN 'osv'
+				WHEN vulnerabilities.source = 'cisa_kev' OR EXCLUDED.source = 'cisa_kev' THEN 'cisa_kev'
+				ELSE 'imported'
+			END,
 			updated_at = now()`,
 		v.CVEID, v.CVSSV3Score, v.EPSSScore, v.Severity, v.Description, v.AffectedCPE,
-		v.FixedVersion, v.IsCisaKEV, v.PublishedAt)
+		v.FixedVersion, v.IsCisaKEV, v.PublishedAt, source)
 	return err
 }
 
@@ -96,12 +105,40 @@ func (s *Store) ApplyEPSSBatch(ctx context.Context, cves []string, scores []floa
 	return int(tag.RowsAffected()), nil
 }
 
-func (s *Store) RecordNodeFinding(ctx context.Context, nodeID, cveID, appID string) error {
+// RecordOSVFinding upserts a finding that OSV itself confirmed for this exact
+// package@version. Re-finding a previously remediated pair reopens it.
+func (s *Store) RecordOSVFinding(ctx context.Context, nodeID, cveID, appID string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO node_vulnerabilities (node_id, cve_id, installed_app_id, status)
-		SELECT $1::uuid, $2, NULLIF($3,'')::uuid, 'open'
-		WHERE NOT EXISTS (SELECT 1 FROM node_vulnerabilities WHERE node_id = $1::uuid AND cve_id = $2)`,
-		nodeID, cveID, appID)
+		UPDATE node_vulnerabilities
+		   SET status = 'open', remediated_at = NULL,
+		       installed_app_id = COALESCE(NULLIF($3,'')::uuid, installed_app_id),
+		       match_source = 'osv-version'
+		 WHERE node_id = $1::uuid AND cve_id = $2`, nodeID, cveID, appID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO node_vulnerabilities (node_id, cve_id, installed_app_id, status, match_source)
+		SELECT $1::uuid, $2, NULLIF($3,'')::uuid, 'open', 'osv-version'
+		WHERE NOT EXISTS (
+			SELECT 1 FROM node_vulnerabilities WHERE node_id = $1::uuid AND cve_id = $2
+		)`, nodeID, cveID, appID)
+	return err
+}
+
+// ReconcileOSVFindings closes OSV findings for one installed app that the
+// latest OSV query for that package@version no longer reports. It never
+// touches findings produced by the CPE path for the same app.
+func (s *Store) ReconcileOSVFindings(ctx context.Context, nodeID, appID string, keepCVEs []string) error {
+	if keepCVEs == nil {
+		keepCVEs = []string{}
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE node_vulnerabilities
+		   SET status = 'remediated', remediated_at = now()
+		 WHERE node_id = $1::uuid AND installed_app_id = $2::uuid
+		   AND status = 'open' AND match_source = 'osv-version'
+		   AND NOT (cve_id = ANY($3::text[]))`, nodeID, appID, keepCVEs)
 	return err
 }
 
