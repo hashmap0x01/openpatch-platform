@@ -758,12 +758,31 @@ func (a *API) listFeeds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"feeds": feeds, "total": len(feeds)})
 }
 
+// syncFeeds kicks a feed sync off in the background. A full sync (KEV, the
+// ~300k-row EPSS file and up to 800 OSV detail documents) takes longer than the
+// server's 60s write timeout, so doing it inline drops the response; the feeds
+// view refreshes over SSE when it finishes.
 func (a *API) syncFeeds(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
-	results := a.syncer.SyncAll(ctx)
-	a.publish("feeds.changed", map[string]any{"feeds": len(results)})
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	if !a.feedSync.CompareAndSwap(false, true) {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":  "already_running",
+			"message": "A feed sync is already running; the view updates when it finishes.",
+		})
+		return
+	}
+	actor, _ := a.actor(r)
+	_ = a.store.RecordAudit(r.Context(), actor, "user", "feeds.sync", "feeds", "", clientIP(r), nil)
+	go func() {
+		defer a.feedSync.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		results := a.syncer.SyncAll(ctx)
+		a.publish("feeds.changed", map[string]any{"feeds": len(results)})
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":  "started",
+		"message": "Feed sync started; the feeds view updates when it finishes.",
+	})
 }
 
 func (a *API) getDirectory(w http.ResponseWriter, r *http.Request) {
