@@ -31,7 +31,9 @@ class AgentService : Service() {
         const val ACTION_STOP = "dev.openpatch.agent.STOP"
         const val ACTION_SYNC = "dev.openpatch.agent.SYNC"
         private const val CHANNEL = "openpatch-agent"
+        private const val INSTALL_CHANNEL = "openpatch-install"
         private const val NOTIFICATION_ID = 4101
+        private const val INSTALL_NOTIFICATION_ID = 4102
         private const val INSTALL_RESULT = "dev.openpatch.agent.INSTALL_RESULT"
         private const val POLL_SECONDS = 60L
         private const val INVENTORY_INTERVAL_MS = 30L * 60L * 1000L
@@ -59,9 +61,13 @@ class AgentService : Service() {
                 }
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Android 10+ rejects activity starts from a background
+                    // service (even a foreground one), so this only opens the
+                    // confirmation when the app is visible or on older
+                    // releases. The notification below is the allowed path.
                     runCatching { startActivity(confirm) }
-                        .onSuccess { AgentConfig.note(this@AgentService, "Waiting for the install confirmation on screen") }
-                        .onFailure { AgentConfig.note(this@AgentService, "Open the app to confirm the install: ${it.message}") }
+                    notifyInstallConfirmation(taskId, confirm)
+                    AgentConfig.note(this@AgentService, "Waiting for the install confirmation (notification or installer screen)")
                 }
                 return
             }
@@ -286,6 +292,32 @@ class AgentService : Service() {
     private fun timestamp(): String =
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
+    // A notification PendingIntent is a user-initiated launch, so it is not
+    // subject to the background activity start block that stops a foreground
+    // service from opening the system installer confirmation itself.
+    private fun notifyInstallConfirmation(taskId: String, confirm: Intent) {
+        val pending = PendingIntent.getActivity(
+            this, taskId.hashCode(), confirm,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, INSTALL_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Confirm app install")
+            .setContentText("Tap to approve the managed APK install")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(INSTALL_NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java)
@@ -294,6 +326,10 @@ class AgentService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        val install = NotificationChannel(INSTALL_CHANNEL, "Install confirmation", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Asks you to approve a managed APK update."
+        }
+        manager.createNotificationChannel(install)
     }
 
     private fun notification(text: String): Notification {
