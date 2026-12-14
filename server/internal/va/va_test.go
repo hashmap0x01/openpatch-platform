@@ -60,3 +60,21 @@ func TestOSVFixedVersionPicksMatchingPackage(t *testing.T) {
 		t.Fatalf("osvFixedVersion for another ecosystem = %q, want empty", got)
 	}
 }
+
+func TestOSVFixedVersionUsesDistroHint(t *testing.T) {
+	raw := `{"affected":[
+		{"package":{"name":"perl","ecosystem":"Debian:12"},"ranges":[{"events":[{"fixed":"5.36.0-7+deb12u4"}]}]},
+		{"package":{"name":"perl","ecosystem":"Debian:13"},"ranges":[{"events":[{"fixed":"5.40.1-6+deb13u2"}]}]}]}`
+	var vuln osvVuln
+	if err := json.Unmarshal([]byte(raw), &vuln); err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	// The installed version's "deb13" suffix must select the Debian:13 entry
+	// even when the record does not list the exact installed version.
+	if got := osvFixedVersion(&vuln, "perl", "Debian", "5.40.1-6+deb13u1"); got != "5.40.1-6+deb13u2" {
+		t.Fatalf("osvFixedVersion = %q, want the Debian:13 fix", got)
+	}
+	if got := osvFixedVersion(&vuln, "perl", "Debian", "5.36.0-7+deb12u3"); got != "5.36.0-7+deb12u4" {
+		t.Fatalf("osvFixedVersion = %q, want the Debian:12 fix", got)
+	}
+}
