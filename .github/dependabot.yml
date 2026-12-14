@@ -30,7 +30,7 @@ updates:
     labels: [dependencies, rust]
 
   - package-ecosystem: docker
-    directory: /
+    directory: /server
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
