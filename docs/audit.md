@@ -22,7 +22,7 @@ next changes.
 | Area | Status | Notes |
 | --- | --- | --- |
 | Browser dashboard + API on one origin | **Done** | React 18 + TypeScript + Vite + Tailwind, embedded in the Go binary |
-| PostgreSQL schema and migrations | **Done** | 12 versioned migrations, append-only audit triggers |
+| PostgreSQL schema and migrations | **Done** | 14 versioned migrations, append-only audit triggers |
 | Enrollment tokens, internal CA, mTLS | **Done** | One-use tokens, per-agent certificates, CRL, rotation |
 | Local patch cache with checksums and LRU | **Done** | Local disk instead of MinIO (see deviations) |
 | Patch rings, maintenance windows, failure budget | **Done** | Per-ring timezone, pause/resume/retry, live task ledger |
@@ -43,8 +43,12 @@ next changes.
 | macOS `.pkg` cache / Installomator / PPPC export | **Missing** | See priority 2 |
 | Winget manifest sync and silent install | **Missing** | Inventory via `winget export` only |
 | Automatic reboot / user deferral dialog | **Missing** | Policy is stored and reboot state reported; reboot stays manual |
-| MFA/TOTP and OIDC/SAML SSO | **Missing** | Local password + LDAP only |
-| Email/Slack/webhook notifications | **Missing** | Dashboard is the only alert surface |
+| MFA/TOTP | **Added in 0.4.0** | RFC 6238, recovery codes, login challenges, sealed secrets |
+| Signed outbound webhooks | **Added in 0.4.0** | `patch.failed` and `rollout.paused`, HMAC-SHA256, retries, delivery log |
+| OIDC/SAML SSO | **Missing** | Local password, LDAP and TOTP are available |
+| Android endpoint agent | **Added in 0.4.0, with limits** | Inventory and VA; managed APK installs; OS updates are guided, not silent |
+| Proxmox / VM one-command install | **Done, tested (package path)** | Unattended `.deb` install verified on PVE 9.3.1 + Debian 13; Docker path inside LXC not yet run |
+| Debian package (`make deb`) | **Done, tested** | Server, dashboard, migrations, agents, PostgreSQL/Redis setup and systemd unit |
 | Scoped API tokens | **Missing** | One admin token, or a user session |
 | Agent self-update | **Missing** | Reinstall or push a new binary |
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
@@ -77,9 +81,9 @@ dependency closure.
 
 ## Priority 2 — product gaps operators notice
 
-- **Notifications.** Failed patches, an automatically paused ring and new KEV
-  findings only appear in the dashboard. Add a webhook channel (generic JSON
-  with an HMAC signature, plus Slack/Teams formatting) and a test button.
+- **Notifications.** Signed webhooks now cover failed patches and paused
+  rollouts. KEV findings, certificate expiry and cache pressure are the next
+  events to add; Slack/Teams formatting can sit in the receiver.
 - **macOS packaging.** `softwareupdate` and Homebrew inventory work, but there
   is no `.pkg`/`.dmg` cache flow, Installomator integration or exported PPPC
   profile.
@@ -87,9 +91,8 @@ dependency closure.
   reported, but nothing schedules a reboot or shows a deferral dialog. Keep
   automatic reboot opt-in; a "request reboot" task with an explicit operator
   confirmation is the safer next step.
-- **MFA and SSO.** Local passwords use bcrypt and login is rate-limited.
-  TOTP enrolment and OIDC/SAML would remove the shared admin token from daily
-  use.
+- **SSO.** TOTP now removes the shared admin token from daily use. OIDC/SAML
+  and scoped API tokens are the remaining identity work.
 - **Scoped API tokens.** Automation currently needs the full admin token.
   Read-only and patch-operator tokens with an expiry would reduce blast radius.
 - **Agent self-update.** The server already ships six agent binaries. An agent

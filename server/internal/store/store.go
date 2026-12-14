@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,8 @@ var (
 type Store struct {
 	pool       *pgxpool.Pool
 	staleAfter time.Duration
+	alerts     AlertSink
+	alertsMu   sync.RWMutex
 }
 
 func New(ctx context.Context, databaseURL string, staleAfter time.Duration) (*Store, error) {
@@ -854,7 +857,7 @@ func (s *Store) RecordAudit(ctx context.Context, actorID, actorType, action, tar
 
 func normaliseOSType(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "windows", "linux", "macos":
+	case "windows", "linux", "macos", "android":
 		return strings.ToLower(strings.TrimSpace(value))
 	case "darwin", "osx", "mac":
 		return "macos"

@@ -20,7 +20,7 @@ RUN go mod download
 COPY server/ ./
 # Embed the compiled dashboard under the `webui` build tag.
 COPY --from=web /web/dist ./internal/webui/dist
-ARG VERSION=0.3.0
+ARG VERSION=0.4.0
 RUN CGO_ENABLED=0 go build -tags webui -trimpath \
     -ldflags="-s -w -X github.com/openpatch/server/internal/version.Version=${VERSION}" \
     -o /out/openpatch-server ./cmd/server

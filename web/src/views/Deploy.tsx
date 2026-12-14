@@ -64,6 +64,7 @@ const OS_TABS = [
   { id: "linux", label: "Linux" },
   { id: "windows", label: "Windows" },
   { id: "macos", label: "macOS" },
+  { id: "android", label: "Android" },
 ];
 
 export function Deploy() {
@@ -106,6 +107,14 @@ iwr ${enrollBase}/api/v1/agents/install.ps1 -UseBasicParsing | iex`,
     macos: `# Installs a root LaunchDaemon (asks for sudo if needed)
 curl -fsSL ${enrollBase}/api/v1/agents/install.sh | \\
   sudo OPENPATCH_TOKEN=${previewToken} OPENPATCH_RING=${installRing} bash`,
+    android: `# Build the native Android agent, then sideload it on the device.
+cd android && ./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+# Open OpenPatch Agent and enroll with:
+#   server  ${enrollBase}
+#   token   ${previewToken}
+# The agent reports apps, patch level and hardening checks.`,
   };
 
   const newToken = async (note: string, uses: number, ttl: number) => {

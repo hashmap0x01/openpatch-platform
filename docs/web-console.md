@@ -21,7 +21,8 @@ deployment needs no CORS settings and no nginx tier.
 | Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs and AD/LDAP discovery |
-| Security & access | Internal CA, agent certificates, revocation, users, roles, active sessions and CRL download |
+| Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, users, roles, active sessions and CRL download |
+| Alerts | Signed webhook channels, event subscriptions, test delivery and the last 50 delivery attempts |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |
 | AI copilot | Saved OpenAI-compatible endpoint, model and sealed API key, live chat, fleet and endpoint briefs, root-cause analysis and recipe generation |
 
@@ -116,14 +117,32 @@ as a PNG for docs or CI:
 ./openpatch-server --screenshot docs/dashboard.png
 ```
 
-It launches the installed Chrome/Chromium headlessly (set `OPENPATCH_CHROME` if
-it is not on `PATH`) and needs no database. If no bundle is available, the
-server still starts and `/` explains the one command that builds it; the API and
-agents keep working.
+Set `OPENPATCH_SCREENSHOT_PATH='/#/alerts'` (or any sidebar hash) to capture a
+specific view instead of the overview. It launches the installed
+Chrome/Chromium headlessly (set `OPENPATCH_CHROME` if it is not on `PATH`) and
+needs no database. If no bundle is available, the server still starts and `/`
+explains the one command that builds it; the API and agents keep working.
 
 The build also produces a small `openpatch-check` helper for automated
 screenshot checks in this repository. It is not a desktop client and is not
 shipped to operators; it only starts the server and forwards `--screenshot`.
+
+## Two-step sign-in and alerts
+
+**Two-step sign-in** lives under Security & access. Sign in with your own user
+account (not the shared admin token), open the card, and add the setup key to
+any TOTP authenticator. Confirm one code, then store the ten recovery codes.
+Later sign-ins ask for the password and the current code. Turning it off needs a
+current code as well. The admin token remains a break-glass credential and
+cannot hold a second factor.
+
+**Alerts** sends a signed POST for `patch.failed` and `rollout.paused`. Add a
+channel with a name, URL and optional signing secret; when the secret is left
+blank the server generates one and shows it once. The receiver verifies
+`X-OpenPatch-Signature: sha256=HMAC-SHA256(secret, timestamp + "." + raw body)`
+against `X-OpenPatch-Timestamp`. Failed deliveries retry twice and every attempt
+is visible in the delivery log. Channel settings are stored in PostgreSQL and
+the signing secret is sealed with the server master key.
 
 ## Exports
 

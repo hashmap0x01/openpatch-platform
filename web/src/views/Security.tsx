@@ -22,6 +22,7 @@ import { fmtDate, fmtDateTime, humanStatus, relTime, statusTone } from "@/lib/fo
 import type { CertificateRecord, RoleRecord, UserRecord } from "@/lib/types";
 import { Badge, Card, EmptyState, KeyValue, Modal, ProgressBar } from "@/components/ui";
 import { PageHeader } from "@/components/Layout";
+import { MfaCard } from "@/components/MfaCard";
 import { useToast } from "@/components/Toast";
 
 const FALLBACK_ROLES: RoleRecord[] = [];
@@ -129,7 +130,7 @@ export function Security() {
     <>
       <PageHeader
         title="Security & access"
-        subtitle="Internal CA, agent certificates, roles and sessions"
+        subtitle="Internal CA, agent certificates, two-step sign-in, roles and sessions"
         badges={<Badge tone={certificates.length ? "accent" : "blue"} dot>{certificates.length ? "LIVE" : "NO CERTIFICATES YET"}</Badge>}
         actions={
           <button className="btn" onClick={downloadCrl}>
@@ -159,6 +160,10 @@ export function Security() {
           <div className="mt-1 text-[24px] font-semibold text-ink tabular">{sessions.length}</div>
           <div className="mt-1 text-[10.5px] text-muted">{sessions.filter((session) => session.current).length} current browser</div>
         </div>
+      </div>
+
+      <div className="mb-3">
+        <MfaCard />
       </div>
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">

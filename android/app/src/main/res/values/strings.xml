@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">OpenPatch Agent</string>
+    <string name="device_admin_label">OpenPatch endpoint protection</string>
+    <string name="device_admin_description">Lets OpenPatch enforce a device lock screen and wipe a lost managed device.</string>
+</resources>

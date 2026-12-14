@@ -20,6 +20,7 @@ import (
 	"github.com/openpatch/server/internal/health"
 	"github.com/openpatch/server/internal/metrics"
 	"github.com/openpatch/server/internal/model"
+	"github.com/openpatch/server/internal/notify"
 	"github.com/openpatch/server/internal/pki"
 	"github.com/openpatch/server/internal/secret"
 	"github.com/openpatch/server/internal/store"
@@ -44,6 +45,7 @@ type API struct {
 	events        *events.Hub
 	metrics       *metrics.Registry
 	metricsOnce   sync.Once
+	notifier      *notify.Dispatcher
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
@@ -107,6 +109,10 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		metrics:       metrics.New(),
 	}
 	api.syncer = va.New(cfg, st, logger)
+	api.notifier = notify.New(st, box, logger)
+	st.SetAlertSink(func(event, subject string, payload map[string]any) {
+		go api.notifier.Notify(context.Background(), event, subject, payload)
+	})
 	return api, nil
 }
 
@@ -169,6 +175,7 @@ func (a *API) Routes() http.Handler {
 	// unsigned data about serials only and is safe for agents to poll.
 	mux.HandleFunc("GET /api/v1/pki/crl.pem", a.crl)
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.HandleFunc("POST /api/v1/auth/mfa/verify", a.verifyMFA)
 	// The dashboard served on this machine's loopback address asks for a
 	// console token so it opens already connected. A request that arrives
 	// through a LAN address or a public host name is refused.
@@ -178,6 +185,10 @@ func (a *API) Routes() http.Handler {
 	// patch operator cannot change access control and an auditor cannot deploy.
 	mux.Handle("POST /api/v1/auth/logout", a.requirePerm("", http.HandlerFunc(a.logout)))
 	mux.Handle("GET /api/v1/auth/me", a.requirePerm("", http.HandlerFunc(a.me)))
+	mux.Handle("GET /api/v1/auth/mfa", a.requirePerm("", http.HandlerFunc(a.mfaStatus)))
+	mux.Handle("POST /api/v1/auth/mfa/enroll", a.requirePerm("", http.HandlerFunc(a.enrollMFA)))
+	mux.Handle("POST /api/v1/auth/mfa/confirm", a.requirePerm("", http.HandlerFunc(a.confirmMFA)))
+	mux.Handle("POST /api/v1/auth/mfa/disable", a.requirePerm("", http.HandlerFunc(a.disableMFA)))
 	mux.Handle("GET /api/v1/auth/sessions", a.requirePerm("", http.HandlerFunc(a.listMySessions)))
 
 	mux.Handle("GET /api/v1/users", a.requirePerm("users:read", http.HandlerFunc(a.listUsers)))
@@ -246,6 +257,13 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("GET /api/v1/airgap/bundles/{id}/download", a.requirePerm("cache:read", http.HandlerFunc(a.downloadAirgapBundle)))
 	mux.Handle("GET /api/v1/reports/export", a.requirePerm("reports:read", http.HandlerFunc(a.exportReport)))
 	mux.Handle("GET /api/v1/reports/gpo", a.requirePerm("reports:read", http.HandlerFunc(a.exportGPO)))
+
+	mux.Handle("GET /api/v1/notifications", a.requirePerm("*", http.HandlerFunc(a.listNotificationChannels)))
+	mux.Handle("POST /api/v1/notifications/channels", a.requirePerm("*", http.HandlerFunc(a.createNotificationChannel)))
+	mux.Handle("PATCH /api/v1/notifications/channels/{id}", a.requirePerm("*", http.HandlerFunc(a.updateNotificationChannel)))
+	mux.Handle("DELETE /api/v1/notifications/channels/{id}", a.requirePerm("*", http.HandlerFunc(a.deleteNotificationChannel)))
+	mux.Handle("POST /api/v1/notifications/channels/{id}/test", a.requirePerm("*", http.HandlerFunc(a.testNotificationChannel)))
+	mux.Handle("GET /api/v1/notifications/deliveries", a.requirePerm("*", http.HandlerFunc(a.listNotificationDeliveries)))
 
 	mux.Handle("GET /api/v1/keygen", a.requirePerm("*", http.HandlerFunc(a.generateKey)))
 
@@ -549,9 +567,9 @@ func (a *API) registerAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch strings.ToLower(req.OSType) {
-	case "windows", "linux", "macos", "darwin", "osx", "mac", "unknown", "":
+	case "windows", "linux", "macos", "android", "darwin", "osx", "mac", "unknown", "":
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_os_type", "os_type must be windows, linux or macos")
+		writeError(w, http.StatusBadRequest, "invalid_os_type", "os_type must be windows, linux, macos or android")
 		return
 	}
 

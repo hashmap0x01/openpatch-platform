@@ -1,9 +1,9 @@
 # OpenPatch developer shortcuts. Run from the repository root.
-VERSION ?= 0.3.0
+VERSION ?= 0.4.0
 LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast
+.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -17,6 +17,7 @@ help:
 	@echo "agent-root install this machine's agent as a root systemd/launchd service (asks sudo)"
 	@echo "web        build the React dashboard into web/dist"
 	@echo "web-dev    run the Vite dev server on :5173 (proxies /api to :3000)"
+	@echo "deb        build an installable Debian package in dist/"
 	@echo "check      run the full release guard (builds, tests, secrets)"
 	@echo "check-fast build and test the dashboard, server and agent"
 
@@ -80,6 +81,9 @@ web:
 	cd web && (test -d node_modules || npm ci --no-audit --no-fund) && npm run build
 
 web-build: web
+
+deb:
+	./packaging/build-deb.sh
 
 web-dev:
 	npm --prefix web run dev

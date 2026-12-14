@@ -15,6 +15,13 @@ import type {
   RoleRecord,
   SessionInfo,
   TrendPoint,
+  MfaStatus,
+  MfaEnrollment,
+  MfaConfirmResult,
+  AlertSettings,
+  AlertChannelInput,
+  AlertChannelCreateResult,
+  NotificationTestResult,
   UserRecord,
   Vulnerability,
 } from "@/lib/types";
@@ -284,7 +291,11 @@ export async function validateConnection(base: string, token: string): Promise<v
   }
 }
 
-export async function login(base: string, email: string, password: string): Promise<{ token: string }> {
+export async function login(
+  base: string,
+  email: string,
+  password: string,
+): Promise<{ token?: string; mfaRequired?: boolean; challenge?: string }> {
   const clean = base.trim().replace(/\/+$/, "");
   let response: Response;
   try {
@@ -306,9 +317,99 @@ export async function login(base: string, email: string, password: string): Prom
       "unauthorized",
     );
   }
+  const data = (await response.json()) as { token?: string; mfa_required?: boolean; challenge?: string };
+  if (data.mfa_required && data.challenge) {
+    return { mfaRequired: true, challenge: data.challenge };
+  }
+  if (!data.token) throw new ApiError("The server did not return a session token.", 500, "invalid_response");
+  return { token: data.token };
+}
+
+/**
+ * Second step of sign-in: exchange the short-lived challenge plus an
+ * authenticator (or recovery) code for a session token.
+ */
+export async function verifyMfa(base: string, challenge: string, code: string): Promise<{ token: string }> {
+  const clean = base.trim().replace(/\/+$/, "");
+  let response: Response;
+  try {
+    response = await fetch(`${clean}/api/v1/auth/mfa/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge, code }),
+    });
+  } catch {
+    throw new ApiError("The control plane could not be reached.", 0, "unreachable");
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new ApiError(
+      response.status === 401
+        ? "That code was not accepted. Use the current six-digit code or an unused recovery code."
+        : `Verification failed (${response.status}). ${body.slice(0, 160)}`,
+      response.status,
+      "unauthorized",
+    );
+  }
   const data = (await response.json()) as { token?: string };
   if (!data.token) throw new ApiError("The server did not return a session token.", 500, "invalid_response");
   return { token: data.token };
+}
+
+export async function loadMfaStatus(): Promise<MfaStatus> {
+  return request<MfaStatus>("/api/v1/auth/mfa");
+}
+
+export async function startMfaEnrollment(): Promise<MfaEnrollment> {
+  return request<MfaEnrollment>("/api/v1/auth/mfa/enroll", { method: "POST", body: "{}" });
+}
+
+export async function confirmMfaEnrollment(code: string): Promise<MfaConfirmResult> {
+  return request<MfaConfirmResult>("/api/v1/auth/mfa/confirm", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function disableMfa(code: string): Promise<{ enabled: boolean }> {
+  return request<{ enabled: boolean }>("/api/v1/auth/mfa/disable", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function loadAlertSettings(): Promise<AlertSettings> {
+  return request<AlertSettings>("/api/v1/notifications");
+}
+
+export async function createAlertChannel(input: AlertChannelInput): Promise<AlertChannelCreateResult> {
+  return request<AlertChannelCreateResult>("/api/v1/notifications/channels", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateAlertChannel(
+  id: string,
+  input: AlertChannelInput,
+): Promise<{ channel: AlertSettings["channels"][number] }> {
+  return request<{ channel: AlertSettings["channels"][number] }>(
+    `/api/v1/notifications/channels/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export async function deleteAlertChannel(id: string): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/api/v1/notifications/channels/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function testAlertChannel(id: string): Promise<NotificationTestResult> {
+  return request<NotificationTestResult>(
+    `/api/v1/notifications/channels/${encodeURIComponent(id)}/test`,
+    { method: "POST", body: "{}" },
+  );
 }
 
 export async function loadSnapshot(): Promise<FleetSnapshot> {

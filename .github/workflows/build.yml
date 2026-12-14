@@ -76,6 +76,26 @@ jobs:
       - name: Validate the Compose file
         run: docker compose config --quiet
 
+  android:
+    name: Android agent
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build the agent APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Check the APK exists
+        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+
   release-guard:
     name: No tracked secrets
     runs-on: ubuntu-latest

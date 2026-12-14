@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.OpenPatch" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0b1220</item>
+        <item name="android:colorAccent">#34d399</item>
+        <item name="android:statusBarColor">#0b1220</item>
+        <item name="android:navigationBarColor">#0b1220</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">#e6edf7</item>
+        <item name="android:textColorSecondary">#93a4bd</item>
+    </style>
+</resources>

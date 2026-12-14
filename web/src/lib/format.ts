@@ -99,6 +99,8 @@ export function osLabel(os?: string | null): string {
     case "macos":
     case "darwin":
       return "macOS";
+    case "android":
+      return "Android";
     default:
       return os || "Unknown";
   }

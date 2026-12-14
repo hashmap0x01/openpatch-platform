@@ -125,6 +125,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if a.startMFAChallenge(w, r, user, via) {
+		succeeded = true
+		return
+	}
+
 	token, expires, err := a.store.CreateSession(r.Context(), user.ID, clientIP(r), r.UserAgent(), a.cfg.SessionTTL)
 	if err != nil {
 		a.log.Error("create session", "error", err)

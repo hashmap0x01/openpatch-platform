@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bell,
+  BellRing,
   BookOpen,
   ChevronRight,
   Command,
@@ -29,7 +30,7 @@ import {
 } from "lucide-react";
 import type { ViewId } from "@/lib/types";
 import { useFleet } from "@/lib/fleet";
-import { login } from "@/lib/api";
+import { login, verifyMfa } from "@/lib/api";
 import { useShell } from "@/lib/shell";
 import { fmtDateTime, relTime } from "@/lib/format";
 import { Badge, Modal } from "@/components/ui";
@@ -48,7 +49,8 @@ const NAV: Array<{
   { id: "rings", label: "Patch rings", icon: Layers3, hint: "Staged rollouts and windows" },
   { id: "cache", label: "Patch cache", icon: HardDrive, hint: "Local binaries and air-gap" },
   { id: "deploy", label: "Deploy & directory", icon: Rocket, hint: "Tokens, installers, AD sync" },
-  { id: "security", label: "Security & access", icon: ShieldCheck, hint: "CA, certificates and roles" },
+  { id: "security", label: "Security & access", icon: ShieldCheck, hint: "CA, certificates, MFA and roles" },
+  { id: "alerts", label: "Alerts", icon: BellRing, hint: "Signed webhooks and delivery log" },
   { id: "audit", label: "Audit & reports", icon: ScrollText, hint: "Immutable trail and exports" },
   { id: "copilot", label: "AI copilot", icon: Sparkles, hint: "Optional local model help" },
 ];
@@ -61,7 +63,8 @@ const PAGE_META: Record<ViewId, { title: string; subtitle: string }> = {
   rings: { title: "Patch rings", subtitle: "Staged rollout rings, maintenance windows and failure budgets" },
   cache: { title: "Patch cache", subtitle: "Checksum-verified binaries held locally and air-gap transfers" },
   deploy: { title: "Deploy & directory", subtitle: "Enrollment tokens, installers, push jobs and AD discovery" },
-  security: { title: "Security & access", subtitle: "Internal CA, agent certificates, roles and sessions" },
+  security: { title: "Security & access", subtitle: "Internal CA, certificates, two-step sign-in, roles and sessions" },
+  alerts: { title: "Alerts", subtitle: "Signed webhook notifications for failed patches and paused rollouts" },
   audit: { title: "Audit & reports", subtitle: "Append-only activity trail and compliance exports" },
   copilot: { title: "AI copilot", subtitle: "Optional local model assistance for triage and recipes" },
 };
@@ -504,6 +507,8 @@ function ConnectModal({
   const [mode, setMode] = useState<"token" | "password">("token");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [healthy, setHealthy] = useState<boolean | null>(null);
@@ -518,6 +523,8 @@ function ConnectModal({
     );
     setError("");
     setHealthy(null);
+    setMfaChallenge("");
+    setMfaCode("");
   }, [open, fleet.base]);
 
   const test = async () => {
@@ -540,10 +547,25 @@ function ConnectModal({
     setBusy(true);
     setError("");
     try {
-      const sessionToken = mode === "password" ? (await login(base, email, password)).token : token;
+      let sessionToken = token;
+      if (mode === "password") {
+        if (mfaChallenge) {
+          sessionToken = (await verifyMfa(base, mfaChallenge, mfaCode)).token;
+        } else {
+          const result = await login(base, email, password);
+          if (result.mfaRequired && result.challenge) {
+            setMfaChallenge(result.challenge);
+            setMfaCode("");
+            return;
+          }
+          sessionToken = result.token ?? "";
+        }
+      }
       await fleet.connect(base, sessionToken);
       setToken("");
       setPassword("");
+      setMfaChallenge("");
+      setMfaCode("");
       onConnected();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -551,7 +573,12 @@ function ConnectModal({
       setBusy(false);
     }
   };
-  const canConnect = mode === "password" ? Boolean(email.trim() && password) : Boolean(token.trim());
+  const canConnect =
+    mode === "password"
+      ? mfaChallenge
+        ? mfaCode.trim().length >= 6
+        : Boolean(email.trim() && password)
+      : Boolean(token.trim());
 
   return (
     <Modal
@@ -566,7 +593,7 @@ function ConnectModal({
           </button>
           <button className="btn-primary" onClick={connect} disabled={busy || !canConnect}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
-            Connect
+            {mfaChallenge ? "Verify code" : "Connect"}
           </button>
         </>
       }
@@ -629,6 +656,34 @@ function ConnectModal({
               The token is chosen by whoever runs the server, not issued by this page. It is kept in this
               browser only and sent as a bearer token.
             </p>
+          </div>
+        ) : mfaChallenge ? (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 rounded-lg border border-accent/25 bg-accent/[0.06] px-3 py-2 text-[11px] text-soft">
+              <ShieldCheck className="h-4 w-4 text-accent" />
+              Two-step sign-in is on for this account. Enter the current six-digit code from your
+              authenticator, or one unused recovery code.
+            </div>
+            <div>
+              <label className="label" htmlFor="connect-mfa">Authenticator code</label>
+              <input
+                id="connect-mfa"
+                className="input mt-1 font-mono tracking-[0.3em]"
+                value={mfaCode}
+                onChange={(event) => setMfaCode(event.target.value)}
+                placeholder="123456"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+              />
+            </div>
+            <button
+              type="button"
+              className="text-[10.5px] text-muted hover:text-soft"
+              onClick={() => { setMfaChallenge(""); setMfaCode(""); setError(""); }}
+            >
+              Use a different account
+            </button>
           </div>
         ) : (
           <div className="space-y-2">

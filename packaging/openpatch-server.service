@@ -1,0 +1,29 @@
+[Unit]
+Description=OpenPatch patch management and vulnerability server
+Documentation=https://github.com/hashmap0x01/openpatch-platform
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=openpatch
+Group=openpatch
+WorkingDirectory=/var/lib/openpatch
+EnvironmentFile=/etc/openpatch/openpatch.env
+ExecStart=/usr/bin/openpatch-server
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=30s
+LimitNOFILE=65536
+
+# The server only needs to read its configuration and write its own state.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/openpatch
+ReadOnlyPaths=/usr/lib/openpatch /etc/openpatch
+
+[Install]
+WantedBy=multi-user.target

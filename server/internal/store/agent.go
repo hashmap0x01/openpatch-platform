@@ -843,6 +843,11 @@ func (s *Store) CompleteTask(ctx context.Context, secret, taskID string, result 
 		"kind": kind, "exit_code": result.ExitCode,
 	})
 	if status == "failed" {
+		s.emitAlert("patch.failed", "Patch failed on "+node.Hostname, map[string]any{
+			"node_id": node.ID, "hostname": node.Hostname, "task_id": taskID,
+			"kind": kind, "patch_id": patchID, "exit_code": result.ExitCode,
+			"output": truncate(output, 400),
+		})
 		s.evaluateFailureBudget(ctx, node.ID)
 	} else if kind == "INSTALL_PATCH" {
 		s.maybeCompleteRing(ctx, node.ID)
@@ -860,11 +865,11 @@ func (s *Store) evaluateFailureBudget(ctx context.Context, nodeID string) {
 		return
 	}
 	var threshold float64
-	var state string
+	var state, ringName string
 	if err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(ro.state,'scheduled'), r.max_failure_percent_threshold::float8
+		SELECT COALESCE(ro.state,'scheduled'), r.max_failure_percent_threshold::float8, r.name
 		FROM patch_rings r LEFT JOIN ring_rollouts ro ON ro.ring_id = r.id
-		WHERE r.id = $1`, ringID).Scan(&state, &threshold); err != nil || state != "in_progress" {
+		WHERE r.id = $1`, ringID).Scan(&state, &threshold, &ringName); err != nil || state != "in_progress" {
 		return
 	}
 	var total, failures int
@@ -880,13 +885,18 @@ func (s *Store) evaluateFailureBudget(ctx context.Context, nodeID string) {
 		return
 	}
 	reason := fmt.Sprintf("automatic pause: %d of %d tasks failed (budget %.1f%%)", failures, total, threshold)
-	if _, err := s.pool.Exec(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE ring_rollouts SET state = 'paused', pause_reason = $2, updated_at = now()
-		WHERE ring_id = $1 AND state = 'in_progress'`, ringID, reason); err != nil {
+		WHERE ring_id = $1 AND state = 'in_progress'`, ringID, reason)
+	if err != nil || tag.RowsAffected() == 0 {
 		return
 	}
 	_ = s.RecordAudit(ctx, "system", "system", "rings.auto_paused", "patch_ring", ringID, "",
 		map[string]any{"failures": failures, "total": total, "threshold": threshold, "reason": reason})
+	s.emitAlert("rollout.paused", "Rollout paused: "+ringName, map[string]any{
+		"ring_id": ringID, "ring": ringName, "failures": failures, "total": total,
+		"failure_budget_percent": threshold, "reason": reason,
+	})
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Self-hosted servers on a LAN are commonly reached over plain HTTP. The
+         agent still supports HTTPS and private CAs; this only allows cleartext
+         when the operator types an http:// URL. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -63,7 +63,7 @@ import {
 import { PageHeader } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
-const OS_FILTERS = ["all", "windows", "linux", "macos"] as const;
+const OS_FILTERS = ["all", "windows", "linux", "macos", "android"] as const;
 
 export function Endpoints() {
   const fleet = useFleet();
@@ -1185,5 +1185,6 @@ function OsIcon({ os }: { os: string }) {
   if (os === "windows") return <Monitor className="h-3.5 w-3.5" />;
   if (os === "linux") return <Terminal className="h-3.5 w-3.5" />;
   if (os === "macos") return <Laptop className="h-3.5 w-3.5" />;
+  if (os === "android") return <Smartphone className="h-3.5 w-3.5" />;
   return <Cpu className="h-3.5 w-3.5" />;
 }

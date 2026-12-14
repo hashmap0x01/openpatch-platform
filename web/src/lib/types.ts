@@ -7,6 +7,7 @@ export type ViewId =
   | "cache"
   | "deploy"
   | "security"
+  | "alerts"
   | "audit"
   | "copilot";
 
@@ -377,6 +378,85 @@ export interface RoleRecord {
   description: string;
   permissions: string[];
   user_count: number;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  pending?: boolean;
+  can_enroll?: boolean;
+  reason?: string;
+  confirmed_at?: string | null;
+  last_used_at?: string | null;
+  recovery_codes_remaining?: number;
+}
+
+export interface MfaEnrollment {
+  secret: string;
+  otpauth_url: string;
+  digits: number;
+  period: number;
+  issuer: string;
+}
+
+export interface MfaConfirmResult {
+  enabled: boolean;
+  recovery_codes: string[];
+  notice: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  kind: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  secret_set: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationDelivery {
+  id: number;
+  channel_id?: string;
+  channel_name: string;
+  event: string;
+  subject: string;
+  status: "delivered" | "failed";
+  attempts: number;
+  response_code?: number | null;
+  error: string;
+  payload: unknown;
+  created_at: string;
+  delivered_at?: string | null;
+}
+
+export interface AlertSettings {
+  channels: NotificationChannel[];
+  deliveries: NotificationDelivery[];
+  events: string[];
+}
+
+export interface AlertChannelInput {
+  name: string;
+  url: string;
+  secret?: string;
+  events: string[];
+  enabled?: boolean;
+}
+
+export interface AlertChannelCreateResult {
+  channel: NotificationChannel;
+  signing_secret?: string;
+  notice?: string;
+}
+
+export interface NotificationTestResult {
+  delivered: boolean;
+  status_code?: number;
+  attempts: number;
+  duration_ms?: number;
+  error?: string;
 }
 
 export interface TrendPoint {

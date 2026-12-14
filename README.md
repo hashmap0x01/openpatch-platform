@@ -41,13 +41,20 @@ account. The project is MIT licensed and free to self-host.
   binaries between a connected staging server and an isolated site.
 - **Deployment helpers.** Windows GPO/MSI export, WinRM/SSH/Ansible job
   archives and AD/LDAP computer discovery.
-- **A live dashboard.** Fleet overview, endpoints, vulnerabilities, rings,
-  cache, deploy, security, audit and AI views. Live updates arrive over
-  server-sent events; the theme follows your choice and every page prints or
-  exports to CSV.
+- **Android endpoints.** A native Android agent reports installed apps, the
+  security patch level and device hardening, handles managed APK installs with
+  user approval, and opens the system updater for OS patches.
+- **One-command Proxmox install.** A community script creates a dedicated LXC
+  and installs either a prebuilt Debian package (no Docker) or the Docker
+  Compose stack, unattended, on a fixed or DHCP LAN address.
+- **A live dashboard.** Fleet overview, a start-to-end runbook, endpoints,
+  vulnerabilities, rings, cache, deploy, security, alerts, audit and AI views.
+  Live updates arrive over server-sent events; the theme follows your choice,
+  and fleet tables export to CSV or print from the browser.
 - **Operator safety.** RBAC (`super_admin`, `patch_operator`,
-  `security_auditor`), an append-only audit log, sealed directory passwords
-  and a rate-limited sign-in.
+  `security_auditor`), an append-only audit log, sealed directory passwords,
+  a rate-limited sign-in, authenticator-based two-step sign-in with one-time
+  recovery codes, and signed webhooks for failed patches and paused rollouts.
 - **Optional AI copilot.** Point it at Ollama, vLLM or any OpenAI-compatible
   gateway. The key is sealed with AES-256-GCM on the server and never returned
   to the browser; with no model configured the same buttons return a
@@ -74,6 +81,10 @@ fleet data is included.
 | --- | --- |
 | ![Security and access](docs/screenshots/web-security.png) | ![Audit and reports](docs/screenshots/web-audit.png) |
 
+| Start-to-end runbook | Alerts |
+| --- | --- |
+| ![Runbook](docs/screenshots/web-runbook.png) | ![Alerts](docs/screenshots/web-alerts.png) |
+
 ## Five-minute start (Docker)
 
 **You need:** Docker with Compose v2, a Linux/macOS host (WSL2 works), about
@@ -96,7 +107,7 @@ curl -s http://localhost:3000/api/v1/health
 A healthy answer looks like this:
 
 ```json
-{"status":"ok","version":"0.3.0","database":"ok","redis":"ok","cache":"ok"}
+{"status":"ok","version":"0.4.0","database":"ok","redis":"ok","cache":"ok"}
 ```
 
 Open **http://localhost:3000**. Because the browser is on the same machine as
@@ -127,6 +138,64 @@ Open `http://<server-address>:3000` and choose **Connection**. Use either:
 
 Automatic sign-in is deliberately refused for LAN and public host names, so the
 token is never handed to a remote browser.
+
+### Two-step sign-in and webhook alerts
+
+Both are optional and set up from the dashboard.
+
+- **Two-step sign-in.** Sign in with your own account, open **Security &
+  access**, and add the setup key to any TOTP authenticator app. Confirm one
+  code and store the ten one-time recovery codes. Later sign-ins ask for the
+  password and the current code. Turning it off also needs a current code. The
+  shared admin token cannot hold a second factor and stays a break-glass
+  credential. `OPENPATCH_MASTER_KEY` must be set before enrollment; it seals the
+  authenticator secret and the recovery-code hashes.
+- **Alerts.** Open **Alerts**, add a webhook URL and optionally a signing
+  secret. The server signs `patch.failed` and `rollout.paused` events with
+  HMAC-SHA256 and retries a failed delivery twice. The view shows the last 50
+  attempts and has a test button. With no secret set, the server generates one
+  and shows it once.
+
+The web-console guide walks through both screens and the exact signature
+headers: **[docs/web-console.md](docs/web-console.md#two-step-sign-in-and-alerts)**.
+
+## One-command Proxmox install
+
+On a Proxmox VE 8/9 host, as root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/hashmap0x01/openpatch-platform/main/proxmox/openpatch.sh)"
+```
+
+It creates a dedicated unprivileged Debian LXC and installs one of two ways:
+
+- **Package mode (fast, no Docker).** Build the package with `make deb`, copy
+  the `.deb` to the Proxmox host and pass it with `--package-file`. The package
+  installs the Go server with the embedded dashboard, PostgreSQL and Redis from
+  Debian, all endpoint agents, and a systemd service.
+- **Docker mode (public default).** The script clones the repository and builds
+  the Compose stack inside the container.
+
+Both are unattended with `--unattended`, print the dashboard URL, and keep all
+data in the container. The generated dashboard password is stored in a
+root-only file and is printed once. See **[proxmox/README.md](proxmox/README.md)**
+for sizing, static addressing, package hosting, updates, backups and air-gapped
+notes. The same `proxmox/openpatch-inside.sh` installs the Docker path into any
+Debian 12/13 VM or LXC.
+
+```bash
+# Build and copy the package, then run a hands-off test install.
+make deb
+scp dist/openpatch-server_*_amd64.deb root@<pve-host>:/root/
+ssh root@<pve-host> -- bash openpatch.sh --unattended --ctid 130 \
+  --package-file /root/openpatch-server_0.4.0-3_amd64.deb
+```
+
+> **Test status:** the package path and the unattended script were exercised on
+> a real PVE 9.3 host with a Debian 13 container: install, dashboard health,
+> database, Redis, agent files, administrator sign-in and systemd services all
+> answered. The Docker path inside a Proxmox container has not been run on a
+> live host yet. Try either on a spare node first.
 
 ## Install your first agent
 
@@ -159,10 +228,37 @@ To test the whole pipeline without changing a package, open an endpoint's
 harmless marker file through the real cache, task, download, execute and report
 path, then removes it on rollback.
 
+### Android endpoints
+
+The Android agent is a separate native app in `android/`, not a Go binary. It
+enrolls with the same one-use token and server URL and appears under
+**Endpoints** as an Android host.
+
+```bash
+cd android
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Open the app, enter the server address and a one-use token, confirm the device
+name and tap **Enroll this device**. The Android tab on **Deploy & directory**
+shows the same steps next to your token. It reports installed apps, the OS
+security patch level and ten device hardening checks, and polls for tasks in a
+foreground service. Approved APK artifacts are handed to Android's package
+installer for the user to confirm; OS patch tasks open the system updater
+instead of installing silently. A release build needs your own signing key. See
+**[android/README.md](android/README.md)** for permissions, the device
+administrator and the current limits.
+
+> **Test status:** the Android app builds a debug APK, but it has not yet been
+> installed on a physical phone. Test the enrollment and inventory flow on a
+> spare device before wider use.
+
 ## Run without Docker
 
 Useful for development or a single small server. PostgreSQL 18 and Redis 7 must
-be reachable.
+be reachable. For a production single host, the Debian package (`make deb`)
+installs PostgreSQL, Redis, the server and the agents as one systemd service.
 
 ```bash
 # Terminal 1: data services (skip if you already run them)
@@ -184,6 +280,7 @@ Common development commands:
 make server      # dashboard + server on :3000
 make web-dev     # Vite on :5173, proxies /api to :3000
 make agents      # cross-build all six agent binaries into dist/agent
+make deb         # build an installable Debian package in dist/
 make check       # full release guard: secrets, builds, tests, Compose
 ```
 
@@ -192,11 +289,14 @@ make check       # full release guard: secrets, builds, tests, Compose
 | I want to… | Where |
 | --- | --- |
 | See fleet health and exposure | **Fleet overview** |
+| Follow the rollout model end to end | **Runbook** |
 | Inspect one machine, its software and CVEs | **Endpoints** → click a host |
 | Approve, cache, push or roll back a patch | Endpoint drawer → **Missing patches** |
 | Change a maintenance window or pause a ring | **Patch rings** |
 | Upload an installer or move an air-gap bundle | **Patch cache** |
-| Issue an enrollment token or GPO package | **Deploy & directory** |
+| Issue an enrollment token, GPO package or Android install steps | **Deploy & directory** |
+| Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
+| Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |
 | Ask the optional model for a risk brief | **AI copilot** |
@@ -221,6 +321,11 @@ most deployments touch:
 | `OPENPATCH_FEED_SYNC` | Turn off for a fully air-gapped server |
 | `OPENPATCH_OLLAMA_URL`, `_MODEL`, `_API_KEY` | Defaults for the AI copilot |
 | `OPENPATCH_TLS_CERT_FILE`, `OPENPATCH_TLS_KEY_FILE` | Optional HTTPS in the server process |
+
+Authenticator secrets, recovery-code hashes and webhook signing secrets are all
+sealed with `OPENPATCH_MASTER_KEY`. Set it before enrolling an authenticator or
+saving a channel; changing it later makes those stored secrets unreadable, so
+re-enroll and re-enter the channel secret.
 
 The full reference, including TLS, reverse proxy, backups and upgrades, is in
 **[docs/deployment.md](docs/deployment.md)**.
@@ -264,6 +369,11 @@ stream drops, the dashboard falls back to polling automatically.
 | Agent appears but cannot patch | The service is not privileged: reinstall with sudo/Administrator and look for **no root** |
 | A push is queued and nothing happens | The ring is outside its maintenance window, paused, or has exhausted its failure budget; check **Patch rings** |
 | Directory test fails | Use a read-only bind account; anonymous discovery is refused by most AD domains; check port 389/636 and TLS mode |
+| An authenticator code is rejected | Check the phone's automatic time sync, then use an unused recovery code; five wrong codes end that sign-in attempt |
+| Recovery codes are lost | Sign in with the break-glass admin token and create a replacement operator account; there is no self-service MFA reset |
+| An alert test fails | The receiver must accept a POST and answer 2xx; read the response code and error in the delivery log, and check the URL is reachable from the server |
+| Android will not enroll | Use the server's LAN address, not `localhost`; issue a fresh one-use token; a private CA needs a trusted certificate or HTTP on a trusted LAN |
+| Android cannot install an OS update | Expected: Android reserves silent OS updates for device-owner apps; the agent opens **Settings → System update** |
 | Certificate or CA errors | Keep `data/ca` mounted and back it up; check the certificate expiry and CRL |
 
 Logs: `docker compose logs -f server`, or
@@ -280,11 +390,20 @@ tested. The following are **not** in this version:
 - macOS `.pkg`/Installomator/MDM PPPC packaging;
 - winget manifest sync with silent install;
 - automatic reboots or a user deferral dialog;
-- MFA/TOTP, OIDC/SAML, scoped API tokens and outbound notifications.
+- silent Android system updates (Android requires device-owner provisioning; the
+  agent reports the patch level and opens the updater instead);
+- OIDC/SAML and scoped API tokens (TOTP two-step sign-in and signed webhooks are
+  included);
+- a signed Android release APK (the source builds a debug APK; add your own
+  signing key for distribution).
 
 See **[docs/audit.md](docs/audit.md)** for the full table, why each gap exists
 and the suggested order to close it. Windows and macOS agents compile, but only
-Linux agents have been exercised on real hardware here.
+Linux agents have been exercised on real hardware here. The Proxmox package
+path has been exercised on a live PVE 9.3 host and a Debian 13 container; the
+Docker path inside a container still has not, and the Android APK has not yet
+been installed on a physical phone. Those limits are named here rather than
+claimed as tested.
 
 ## Project layout
 
@@ -294,6 +413,9 @@ openpatch-platform/
 │   ├── cmd/server/  Server entrypoint and screenshot helper
 │   └── internal/    HTTP API, store, events, metrics, CA, feeds, AI
 ├── agent/           Cross-platform Go endpoint daemon
+├── android/         Native Android endpoint agent (Kotlin)
+├── proxmox/         Unattended Proxmox VE / Debian installer
+├── packaging/       Debian package build and systemd unit
 ├── web/             React 18 + TypeScript + Vite dashboard source
 ├── migrations/      Versioned PostgreSQL schema
 ├── scripts/         Bootstrap, agent install and release guard
@@ -316,6 +438,10 @@ or step by step:
 docker compose config --quiet
 ```
 
+For a Docker-free host install, `make deb` builds
+`dist/openpatch-server_<version>_<arch>.deb` with the dashboard, migrations,
+agents and a systemd unit. See [packaging/README.md](packaging/README.md).
+
 `make` produces the self-contained server, six cross-built agents and the
 `openpatch-check` helper used by automated screenshot checks. The server can
 save its own dashboard picture without a database:
@@ -337,8 +463,10 @@ GitHub Actions.
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
 | [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
-| [Dashboard](docs/web-console.md) | Views, first-run and live mode, connecting, hosting |
+| [Dashboard](docs/web-console.md) | Views, two-step sign-in, alerts, first-run and live mode, connecting, hosting |
 | [Runbook](docs/runbook.md) | Canary → Pilot → Production and an end-to-end test plan |
+| [Proxmox](proxmox/README.md) | One-command LXC/VM install, updates, backup, air-gapped notes |
+| [Android agent](android/README.md) | Build, enroll, what it reports and Android patch limits |
 | [Audit & roadmap](docs/audit.md) | What works, known gaps and the next priorities |
 | [Security](SECURITY.md) | Internal CA, agent certificates, RBAC and audit |
 
@@ -348,8 +476,9 @@ GitHub Actions.
   `data/`, `certs/` and build output are ignored by git.
 - Example domains, IP addresses and account names are placeholders. Replace
   `example.com`, `192.0.2.10` and `svc-openpatch` with your own values.
-- Set `OPENPATCH_MASTER_KEY` before saving a directory bind password. Changing
-  the key invalidates previously sealed secrets.
+- Set `OPENPATCH_MASTER_KEY` before saving a directory bind password, enrolling
+  an authenticator or saving a webhook secret. Changing the key invalidates
+  previously sealed values. Recovery codes are stored as hashes, not plain text.
 - Keep the stack on localhost or put TLS in front of it before exposing it to a
   network. Serving the dashboard and API on one origin means one TLS endpoint.
 - The public health endpoint returns only service state, never raw errors.

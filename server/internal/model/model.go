@@ -504,11 +504,14 @@ type LoginRequest struct {
 }
 
 type LoginResult struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
-	User      User      `json:"user"`
-	Role      string    `json:"role"`
-	Via       string    `json:"via"`
+	Token       string    `json:"token,omitempty"`
+	ExpiresAt   time.Time `json:"expires_at,omitzero"`
+	User        User      `json:"user,omitzero"`
+	Role        string    `json:"role,omitempty"`
+	Via         string    `json:"via,omitempty"`
+	MfaRequired bool      `json:"mfa_required,omitempty"`
+	Challenge   string    `json:"challenge,omitempty"`
+	ChallengeAt time.Time `json:"challenge_expires_at,omitzero"`
 }
 
 type SessionInfo struct {

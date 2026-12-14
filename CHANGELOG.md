@@ -4,6 +4,56 @@ All notable changes to OpenPatch are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Debian package build (`make deb`) containing the Go server with the embedded
+  dashboard, SQL migrations, all six endpoint agents and a systemd unit. It
+  creates a UTF-8 PostgreSQL database, Redis dependency and first
+  administrator, so a test install needs no Docker.
+- Unattended package mode for the Proxmox installer (`--package-file`,
+  `--package-url`, `--sha256`, `--unattended`), with host-architecture template
+  selection and a health wait.
+- Proxmox package install verified on a live PVE 9.3.1 host and Debian 13
+  container, including dashboard, database, Redis, administrator sign-in and
+  service state.
+
+## [0.4.0] — 2026-12-14
+
+### Added
+
+- Two-step sign-in with RFC 6238 TOTP for local and directory accounts:
+  enrollment with a setup key, ten single-use recovery codes, a five-minute
+  login challenge, replay protection and code-or-recovery-code verification.
+  Secrets are sealed with `OPENPATCH_MASTER_KEY`; the shared admin token stays a
+  break-glass credential.
+- Signed outbound webhooks for `patch.failed` and `rollout.paused`, with
+  HMAC-SHA256 signatures over the timestamp and body, two retries, a delivery
+  log, a test button and sealed signing secrets.
+- Native Android endpoint agent (Kotlin): enrollment, app and OS inventory,
+  ten device hardening checks, foreground sync, boot restart, managed APK
+  installs through PackageInstaller, a guided system updater and an optional
+  device administrator.
+- One-command Proxmox VE community installer plus a Debian/VM installer, with
+  static IP support, generated dashboard administrator, update path and docs.
+- Android added to the server OS model, node filters, deploy instructions and
+  schema constraints.
+
+### Changed
+
+- Version 0.4.0.
+- The Security view gains a two-step sign-in card; the dashboard gains an Alerts
+  view and an Android install tab.
+
+### Notes
+
+- Android cannot install OS updates silently for a normal app. The agent reports
+  the patch level and opens the system update screen; silent OS updates need
+  Android Enterprise device-owner provisioning.
+- The Proxmox installer is written for PVE 8/9 and Debian 12/13 but is not run
+  by the project's automated checks, which cover the application build.
+
 ## [0.3.0] — 2026-12-14
 
 ### Added

@@ -1,7 +1,7 @@
 {
   "name": "openpatch-web",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "OpenPatch web console — fleet, patch and vulnerability management",
   "scripts": {

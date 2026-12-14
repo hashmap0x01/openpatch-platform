@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = "purge" ]; then
+    systemctl disable openpatch-server.service >/dev/null 2>&1 || true
+    rm -rf /etc/openpatch /var/lib/openpatch
+    if getent passwd openpatch >/dev/null 2>&1; then
+        deluser --system openpatch >/dev/null 2>&1 || true
+    fi
+    if getent group openpatch >/dev/null 2>&1; then
+        delgroup --system openpatch >/dev/null 2>&1 || true
+    fi
+fi
+
+systemctl daemon-reload >/dev/null 2>&1 || true
