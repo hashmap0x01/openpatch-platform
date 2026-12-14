@@ -131,8 +131,9 @@ Fixed in this review:
   says `unavailable` and logs the detail server-side.
 - The runtime image was on Alpine 3.20; it is now on a supported 3.23.
 - Live updates and Prometheus metrics were absent; both are implemented.
-- The repository had no tags or releases; `v0.3.0` is now tagged with release
-  notes, and the build, CodeQL and Dependabot runs on `main` are green.
+- The repository had no tags or releases. `v0.4.0` is now published with both
+  architecture packages, all six agent binaries and a `SHA256SUMS` file, and
+  the build, CodeQL and Dependabot runs on `main` are green.
 
 Still worth doing:
 
