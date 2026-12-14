@@ -1,5 +1,9 @@
 version: 2
 
+# Keep routine minor and patch updates flowing. Major upgrades (React 19,
+# TypeScript 7, a new TanStack major, a new Node base image) change APIs and
+# need a migration branch, so they are reviewed deliberately rather than opened
+# as one-click PRs.
 updates:
   - package-ecosystem: gomod
     directory: /server
@@ -7,6 +11,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, go]
+    groups:
+      go-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: gomod
     directory: /agent
@@ -14,6 +25,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, go]
+    groups:
+      go-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /web
@@ -21,6 +39,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, javascript]
+    groups:
+      web-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /
@@ -28,6 +53,9 @@ updates:
       interval: weekly
     open-pull-requests-limit: 3
     labels: [dependencies, rust]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /server
@@ -35,6 +63,9 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, docker]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -42,3 +73,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     labels: [dependencies, ci]
+    groups:
+      actions-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
