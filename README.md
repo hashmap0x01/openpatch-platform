@@ -197,6 +197,12 @@ ssh root@<pve-host> -- bash openpatch.sh --unattended --ctid 130 \
 > answered. The Docker path inside a Proxmox container has not been run on a
 > live host yet. Try either on a spare node first.
 
+For the community-scripts catalogue, a DevScripts-ready `ct/`, `install/` and
+`json/` trio plus the submission steps live in
+**[proxmox/community-scripts/README.md](proxmox/community-scripts/README.md)**.
+New applications are submitted to DevScripts, not directly to ProxmoxVE, and
+must meet that project's age and star requirements first.
+
 ## Install your first agent
 
 1. Open **Deploy & directory** and press **New token**. Copy the one-use token.

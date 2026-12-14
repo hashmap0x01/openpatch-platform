@@ -148,10 +148,19 @@ else
 fi
 
 # --- services --------------------------------------------------------------
+# Enabling units works in systemd's offline mode; starting them does not. The
+# community-scripts package helper installs with SYSTEMD_OFFLINE=1 inside an
+# unprivileged LXC, then starts the units that are enabled. Waiting for health
+# here would fail because systemctl cannot reach the container's init.
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable redis-server.service >/dev/null 2>&1 || true
-systemctl start redis-server.service >/dev/null 2>&1 || true
 systemctl enable openpatch-server.service >/dev/null 2>&1 || true
+if [ "${SYSTEMD_OFFLINE:-0}" = "1" ]; then
+    log "service start deferred to the package manager (SYSTEMD_OFFLINE=1)"
+    exit 0
+fi
+
+systemctl start redis-server.service >/dev/null 2>&1 || true
 systemctl restart openpatch-server.service >/dev/null 2>&1 || warn "could not start openpatch-server.service"
 
 healthy=0

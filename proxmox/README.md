@@ -19,6 +19,10 @@ run on a live host yet. Try either on a spare node first.
 This is an independent community script, not an official Proxmox product. Read
 it before running it; it is MIT licensed.
 
+The files for the official community-scripts catalogue (the `ct/`, `install/`
+and `json/` trio, with the DevScripts submission steps) are in
+[`community-scripts/`](community-scripts/README.md).
+
 ## What it creates
 
 - One unprivileged Debian 12/13 LXC with `nesting=1` and `keyctl=1`, 2 vCPU,

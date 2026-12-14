@@ -18,6 +18,16 @@ semantic versioning.
 - Proxmox package install verified on a live PVE 9.3.1 host and Debian 13
   container, including dashboard, database, Redis, administrator sign-in and
   service state.
+- A community-scripts submission kit in `proxmox/community-scripts/`: a
+  DevScripts `ct/openpatch.sh`, `install/openpatch-install.sh` and
+  `json/openpatch.json`, plus the review and testing steps.
+- arm64 Debian package build alongside amd64.
+
+### Fixed
+
+- The package post-install step now defers service startup when the
+  community-scripts helper installs with `SYSTEMD_OFFLINE=1`, so an
+  unprivileged LXC install no longer fails its health wait.
 
 ## [0.4.0] — 2026-12-14
 

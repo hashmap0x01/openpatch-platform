@@ -1,0 +1,65 @@
+{
+  "name": "OpenPatch",
+  "slug": "openpatch",
+  "categories": [6, 9],
+  "date_created": "2026-12-14",
+  "type": "ct",
+  "updateable": true,
+  "privileged": false,
+  "interface_port": 3000,
+  "documentation": "https://github.com/hashmap0x01/openpatch-platform#readme",
+  "website": "https://github.com/hashmap0x01/openpatch-platform",
+  "repository": "https://github.com/hashmap0x01/openpatch-platform",
+  "architectures": ["amd64"],
+  "platforms": ["pve"],
+  "logo": "https://cdn.jsdelivr.net/gh/hashmap0x01/openpatch-platform@main/docs/openpatch-logo.svg",
+  "description": "OpenPatch is a self-hosted patch management, local patch cache and live vulnerability assessment server for Windows, Linux, macOS and Android fleets. It serves approved updates from local storage to outbound-only agents and keeps working on networks that never reach the internet.",
+  "install_methods": [
+    {
+      "type": "default",
+      "script": "ct/openpatch.sh",
+      "config_path": "/etc/openpatch/openpatch.env",
+      "resources": {
+        "cpu": 2,
+        "ram": 2048,
+        "hdd": 16,
+        "os": "Debian",
+        "version": "13"
+      }
+    }
+  ],
+  "default_credentials": {
+    "username": null,
+    "password": null
+  },
+  "notes": [
+    {
+      "text": "Open http://<container-ip>:3000 and sign in with the administrator email. The generated password is stored in /etc/openpatch/admin-password and is readable as root only.",
+      "type": "info"
+    },
+    {
+      "text": "Managed endpoints only need outbound access to this container on port 3000; they do not need internet access.",
+      "type": "info"
+    },
+    {
+      "text": "Change the generated administrator password after the first sign-in.",
+      "type": "warning"
+    }
+  ],
+  "app_vars": [
+    {
+      "name": "var_admin_email",
+      "label": "Administrator Email",
+      "type": "text",
+      "default": "admin@openpatch.local",
+      "help": "The first dashboard account. It becomes the super administrator."
+    },
+    {
+      "name": "var_admin_password",
+      "label": "Administrator Password",
+      "type": "password",
+      "secret": true,
+      "help": "Leave empty to generate a random password in /etc/openpatch/admin-password."
+    }
+  ]
+}
