@@ -219,7 +219,9 @@ class AgentService : Service() {
             AgentApi.download(this, downloadUrl, target)
             val installer = packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            params.setAppPackageName("")
+            // Leave appPackageName unset: the package is read from the APK
+            // manifest, and an empty string is not a valid package name on
+            // newer Android releases.
             val sessionId = installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 target.inputStream().use { input ->

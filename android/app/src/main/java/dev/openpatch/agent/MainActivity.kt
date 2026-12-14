@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var form: LinearLayout
     private lateinit var enrollButton: Button
     private lateinit var logView: TextView
+    private lateinit var contentRoot: LinearLayout
+    private lateinit var scrollRoot: ScrollView
     private lateinit var reEnrollButton: Button
     private lateinit var syncButton: Button
     private val handler = Handler(Looper.getMainLooper())
@@ -55,6 +58,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         }
         setContentView(buildUi())
+        applySystemBarInsets()
         serverInput.setText(AgentConfig.serverUrl(this))
         hostnameInput.setText(AgentConfig.hostname(this).ifBlank { DeviceScan.hostname(this) })
         if (AgentConfig.enrolled(this)) startAgent()
@@ -76,6 +80,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(24), dp(20), dp(28))
             setBackgroundColor(Color.parseColor("#0b1220"))
         }
+        contentRoot = root
 
         root.addView(TextView(this).apply {
             text = "OpenPatch Agent"
@@ -186,11 +191,21 @@ class MainActivity : Activity() {
             textSize = 10.5f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
-            setBackgroundResource(R.drawable.card_bg)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            minHeight = dp(120)
         }
-        root.addView(logView)
+        // Recent activity gets its own fixed-height scroll box so a long log
+        // scrolls inside the card instead of stretching the whole page.
+        val logBox = ScrollView(this).apply {
+            setBackgroundResource(R.drawable.card_bg)
+            isVerticalScrollBarEnabled = true
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(170),
+            )
+            addView(logView)
+        }
+        root.addView(logBox)
 
         root.addView(TextView(this).apply {
             text = "Android limits silent system updates. The agent reports the security patch level and " +
@@ -202,7 +217,41 @@ class MainActivity : Activity() {
             setPadding(0, dp(14), 0, 0)
         })
 
-        return ScrollView(this).apply { addView(root) }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0b1220"))
+            isFillViewport = true
+            addView(root)
+        }
+        scrollRoot = scroll
+        return scroll
+    }
+
+    /**
+     * Android 15+ draws app content edge-to-edge for targetSdk 35, so the
+     * status bar and the navigation/IME area overlap the content unless the
+     * root padding accounts for the window insets. Older releases report zero
+     * insets here and keep their normal layout.
+     */
+    private fun applySystemBarInsets() {
+        scrollRoot.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
+                )
+                top = bars.top
+                bottom = bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            contentRoot.setPadding(dp(20), dp(24) + top, dp(20), dp(28) + bottom)
+            insets
+        }
+        scrollRoot.requestApplyInsets()
     }
 
     private fun label(text: String) = TextView(this).apply {
