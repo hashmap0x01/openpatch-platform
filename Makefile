@@ -3,7 +3,7 @@ VERSION ?= 0.4.0
 LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb
+.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -18,6 +18,8 @@ help:
 	@echo "web        build the React dashboard into web/dist"
 	@echo "web-dev    run the Vite dev server on :5173 (proxies /api to :3000)"
 	@echo "deb        build an installable Debian package in dist/"
+	@echo "vulncheck  scan server and agent Go dependencies with govulncheck"
+	@echo "sbom       write a CycloneDX SBOM of the repository to dist/ (needs syft)"
 	@echo "check      run the full release guard (builds, tests, secrets)"
 	@echo "check-fast build and test the dashboard, server and agent"
 
@@ -84,6 +86,20 @@ web-build: web
 
 deb:
 	./packaging/build-deb.sh
+
+vulncheck:
+	@command -v govulncheck >/dev/null 2>&1 || { echo "govulncheck not found: go install golang.org/x/vuln/cmd/govulncheck@latest" >&2; exit 1; }
+	cd server && govulncheck ./...
+	cd agent && govulncheck ./...
+
+sbom:
+	@command -v syft >/dev/null 2>&1 || { echo "syft not found: https://github.com/anchore/syft" >&2; exit 1; }
+	mkdir -p dist
+	syft scan dir:. --exclude './dist/**' --exclude './web/node_modules/**' \
+		--exclude './server/internal/webui/dist/**' --exclude './.git/**' \
+		--source-name openpatch-platform --source-version "$(VERSION)" \
+		-o cyclonedx-json=dist/openpatch-sbom.cdx.json
+	@echo "wrote dist/openpatch-sbom.cdx.json"
 
 web-dev:
 	npm --prefix web run dev

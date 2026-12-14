@@ -99,7 +99,7 @@ bare Proxmox host, restore time after a simulated bad patch.
 Goal: every later feature can be shipped safely to already-enrolled endpoints,
 and the cross-platform claims are true.
 
-- [ ] **T0.1 Release trust** (S)
+- [~] **T0.1 Release trust** (S)
   - Add `govulncheck` job to CI for the Go server and agent.
   - Emit a CycloneDX SBOM per release (server, agents, web deps) and attach it
     to the GitHub release with `SHA256SUMS`.
@@ -107,8 +107,13 @@ and the cross-platform claims are true.
     minisign key documented in SECURITY.md).
   - Document data-feed licenses (OSV, CISA KEV, EPSS, NVD) in `docs/` and
     keep the build reproducible (`-trimpath`, pinned toolchains).
-  - Verify: release workflow produces artifacts + `SHA256SUMS.sig` + SBOM;
-    `cosign verify` / `minisign -V` succeeds; CI job green.
+  - Verify: release workflow produces artifacts + `SHA256SUMS.sigstore.json` +
+    SBOM; `cosign verify-blob` succeeds; CI job green.
+  - Status: implemented (`build.yml` vulncheck, `release.yml` SBOM + cosign
+    signing, `docs/releases.md`, `docs/feeds.md`, govulncheck fix
+    klauspost/compress v1.21.0). Signed release verification completes on the
+    next tagged release (push a `v*` tag and run the verify command in
+    docs/releases.md); roadmap checkbox closes then.
 
 - [ ] **T0.2 Agent self-update** (M)
   - Heartbeat already sends `agent_version`; add `arch` and `os` if missing.

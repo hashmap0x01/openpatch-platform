@@ -13,7 +13,10 @@ internet.
 
 One Go server process serves both the browser dashboard and the API on port
 **3000**. There is no desktop app to install, no second web tier and no vendor
-account. The project is MIT licensed and free to self-host.
+account. The project is MIT licensed and free to self-host. Releases are built
+by CI with a CycloneDX SBOM and a Sigstore-signed `SHA256SUMS`
+([docs/releases.md](docs/releases.md)); third-party vulnerability feeds and
+their licenses are listed in [docs/feeds.md](docs/feeds.md).
 
 > **New here?** Follow [Five-minute start](#five-minute-start-docker). If
 > something does not match, read [Troubleshooting](#troubleshooting), the

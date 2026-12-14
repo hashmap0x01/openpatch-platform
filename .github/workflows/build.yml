@@ -76,6 +76,29 @@ jobs:
       - name: Validate the Compose file
         run: docker compose config --quiet
 
+  vulncheck:
+    name: Dependency vulnerability check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: Scan the server and agent
+        run: |
+          cd server
+          govulncheck ./...
+          cd ../agent
+          govulncheck ./...
+
   android:
     name: Android agent
     runs-on: ubuntu-latest

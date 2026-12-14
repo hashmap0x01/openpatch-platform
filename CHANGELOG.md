@@ -8,6 +8,15 @@ semantic versioning.
 
 ### Added
 
+- Release trust rails (roadmap T0.1): a `release` workflow on `v*` tags builds
+  the agents and both Debian packages, emits a CycloneDX SBOM, writes
+  `SHA256SUMS`, signs it with Sigstore keyless (cosign OIDC), verifies the
+  signature and publishes the GitHub release; CI now runs `govulncheck` over
+  the server and agent (`build.yml`); `make sbom` and `make vulncheck` targets;
+  `docs/releases.md` documents assets, verification and reproducibility,
+  `docs/feeds.md` documents OSV/KEV/EPSS/Arch feed licenses.
+- Upgraded `github.com/klauspost/compress` to v1.21.0 to fix reachable
+  GO-2026-6865 (zstd panic on two-block frames) found by govulncheck.
 - Phased roadmap and execution plan (`docs/roadmap.md`): market position and
   differentiated bets, trust rails (SBOM, govulncheck, signed releases, agent
   self-update), agent sync protocol v2 and presence fast path with load
