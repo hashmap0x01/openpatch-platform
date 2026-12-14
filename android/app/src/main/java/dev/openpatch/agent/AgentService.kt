@@ -72,6 +72,7 @@ class AgentService : Service() {
                 return
             }
             val installed = status == PackageInstaller.STATUS_SUCCESS
+            AgentConfig.clearPendingInstall(this@AgentService)
             Thread {
                 runCatching {
                     AgentApi.report(
@@ -132,6 +133,7 @@ class AgentService : Service() {
     private fun loop() {
         var first = true
         while (running && AgentConfig.enrolled(this) && !AgentConfig.stopRequested(this)) {
+            reconcilePendingInstall()
             syncOnce()
             handleTasks()
             if (first) {
@@ -209,7 +211,7 @@ class AgentService : Service() {
                 }
                 "INSTALL_PATCH" -> {
                     if (downloadUrl.isNotEmpty() && fileName.endsWith(".apk", ignoreCase = true)) {
-                        installApk(id, downloadUrl, fileName)
+                        installApk(id, packageName, downloadUrl, fileName)
                     } else {
                         openSystemUpdate()
                         runCatching {
@@ -230,7 +232,42 @@ class AgentService : Service() {
         }
     }
 
-    private fun installApk(taskId: String, downloadUrl: String, fileName: String) {
+    // Android kills the agent process when it replaces its own package, so the
+    // PackageInstaller result broadcast can be lost. Reconcile from the marker
+    // the install left behind: if the package was updated after it was set,
+    // report success; if nothing happened for long enough, report failure.
+    private fun reconcilePendingInstall() {
+        val taskId = AgentConfig.pendingInstallTask(this)
+        if (taskId.isEmpty()) return
+        val pkg = AgentConfig.pendingInstallPackage(this)
+        val at = AgentConfig.pendingInstallAt(this)
+        val updated = runCatching {
+            packageManager.getPackageInfo(pkg, 0).lastUpdateTime >= at
+        }.getOrDefault(false)
+        if (updated) {
+            AgentConfig.clearPendingInstall(this)
+            runCatching {
+                AgentApi.report(
+                    this, taskId, "succeeded", 0,
+                    "APK installed through PackageInstaller (confirmed after the agent restarted)",
+                )
+                AgentConfig.note(this, "Managed APK installed")
+            }.onFailure { AgentConfig.note(this, "Could not report install result: ${it.message}") }
+            return
+        }
+        if (at > 0 && System.currentTimeMillis() - at > 15 * 60 * 1000L) {
+            AgentConfig.clearPendingInstall(this)
+            runCatching {
+                AgentApi.report(
+                    this, taskId, "failed", 24,
+                    "Install did not complete: no confirmation was received and $pkg was not updated",
+                )
+                AgentConfig.note(this, "Managed APK install was not confirmed")
+            }.onFailure { AgentConfig.note(this, "Could not report install result: ${it.message}") }
+        }
+    }
+
+    private fun installApk(taskId: String, packageName: String, downloadUrl: String, fileName: String) {
         if (!packageManager.canRequestPackageInstalls()) {
             openUnknownSourcesSettings()
             runCatching {
@@ -261,10 +298,14 @@ class AgentService : Service() {
                 val intent = Intent(INSTALL_RESULT).setPackage(packageName).putExtra("task_id", taskId)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 val pending = PendingIntent.getBroadcast(this, taskId.hashCode(), intent, flags)
+                if (packageName.isNotEmpty()) {
+                    AgentConfig.setPendingInstall(this, taskId, packageName, System.currentTimeMillis())
+                }
                 session.commit(pending.intentSender)
             }
             AgentConfig.note(this, "Asked Android to install ${target.name}")
         } catch (error: Exception) {
+            AgentConfig.clearPendingInstall(this)
             runCatching { AgentApi.report(this, taskId, "failed", 23, "APK install failed: ${error.message}") }
             AgentConfig.note(this, "APK install failed: ${error.message}")
         }

@@ -68,4 +68,27 @@ object AgentConfig {
     fun lastActivity(context: Context): Long = prefs(context).getLong("last_activity", 0)
     fun lastError(context: Context): String = prefs(context).getString("last_error", "").orEmpty()
     fun log(context: Context): String = prefs(context).getString("last_log", "").orEmpty()
+
+    // Marker for an APK install handed to PackageInstaller and not yet reported.
+    // If the agent updates itself, Android kills this process before the result
+    // broadcast arrives, so the next process start reconciles it from here.
+    fun setPendingInstall(context: Context, taskId: String, packageName: String, at: Long) {
+        prefs(context).edit()
+            .putString("pending_install_task", taskId)
+            .putString("pending_install_package", packageName)
+            .putLong("pending_install_at", at)
+            .apply()
+    }
+
+    fun clearPendingInstall(context: Context) {
+        prefs(context).edit()
+            .remove("pending_install_task")
+            .remove("pending_install_package")
+            .remove("pending_install_at")
+            .apply()
+    }
+
+    fun pendingInstallTask(context: Context): String = prefs(context).getString("pending_install_task", "").orEmpty()
+    fun pendingInstallPackage(context: Context): String = prefs(context).getString("pending_install_package", "").orEmpty()
+    fun pendingInstallAt(context: Context): Long = prefs(context).getLong("pending_install_at", 0)
 }
