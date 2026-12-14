@@ -28,7 +28,7 @@ fetch_and_deploy_gh_release "openpatch" "hashmap0x01/openpatch-platform" "binary
 
 msg_info "Starting Services"
 systemctl enable --now redis-server >/dev/null 2>&1 || true
-systemctl enable --now openpatch-server >/dev/null 2>&1 || true
+systemctl restart openpatch-server >/dev/null 2>&1 || true
 msg_ok "Started Services"
 
 msg_info "Waiting for OpenPatch"

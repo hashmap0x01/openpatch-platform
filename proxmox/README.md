@@ -95,14 +95,18 @@ bash openpatch.sh --unattended --ctid 130 --hostname patches \
 `--package-url` is meant for a small internal file server or a published release
 asset. The URL must be reachable from inside the new container.
 
+The project publishes both architectures on the
+[0.4.0 release](https://github.com/hashmap0x01/openpatch-platform/releases/tag/v0.4.0):
+
 ```bash
 bash openpatch.sh --unattended \
-  --package-url https://downloads.example.internal/openpatch-server_0.4.0-3_amd64.deb \
-  --sha256 <sha256-from-the-build>
+  --package-url https://github.com/hashmap0x01/openpatch-platform/releases/download/v0.4.0/openpatch-server_0.4.0-3_amd64.deb \
+  --sha256 a45d83c2b1aadf2a407fb05da9bc339e9ddd0c723d40bb2f32f907f5a70e3c11
 ```
 
-The build prints the checksum. Passing it makes a tampered or truncated
-download fail before installation.
+The build and the release both print the checksum. Passing it makes a tampered
+or truncated download fail before installation. The `SHA256SUMS` asset covers
+both packages and all six agent binaries.
 
 ## One-command Docker install
 
