@@ -108,7 +108,9 @@ dependency closure.
 - High availability: the current design is one server process; sessions and
   rate limits are in-process.
 - Audit retention policy and export to cold storage (the trail is append-only).
-- SBOM and signed release artifacts in CI.
+- SBOM and signed release artifacts in CI — done in the roadmap's T0.1
+  (release workflow with CycloneDX SBOM, Sigstore-signed `SHA256SUMS`, see
+  [releases.md](releases.md)); first signed release is the next `v*` tag.
 - Load test at 5,000 endpoints and 100,000 findings.
 
 ## Deliberate differences from the specification
@@ -142,6 +144,8 @@ Still worth doing:
 - Keep Dependabot enabled for Go, npm, Cargo, Docker and Actions (it is now
   configured; semver-major bumps are left for a reviewed migration branch).
 - Add a `govulncheck` job once the dependency surface is stable.
+  (Added with the roadmap T0.1 trust rails; it found and fixed a reachable
+  klauspost/compress zstd panic, GO-2026-6865.)
 - Run the Windows and macOS agents on real hardware before claiming full
   cross-platform patch coverage.
 

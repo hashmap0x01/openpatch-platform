@@ -52,6 +52,14 @@ section "server checks"
     go test ./...
 )
 
+section "go dependency vulnerability check"
+if command -v govulncheck >/dev/null 2>&1; then
+    (cd server && govulncheck ./...)
+    (cd agent && govulncheck ./...)
+else
+    echo "skipped: govulncheck is not installed (go install golang.org/x/vuln/cmd/govulncheck@latest)"
+fi
+
 section "embedded dashboard build"
 rm -rf server/internal/webui/dist
 cp -R web/dist server/internal/webui/dist
