@@ -10,6 +10,11 @@ semantic versioning.
 
 ### Added
 
+- Synthetic fleet load generator (`loadtest/`) and the v0.4.1 capacity
+  baseline in `docs/benchmarks.md` (roadmap T0.7): 200 / 1,000 / 5,000
+  nodes on a 4 vCPU host, with latency percentiles, throughput, errors,
+  Postgres CPU/locks and container memory; `make loadtest` and
+  `scripts/benchmark-sampler.sh`; CI vets and tests the harness.
 - Release trust rails (roadmap T0.1): a `release` workflow on `v*` tags builds
   the agents and both Debian packages, emits a CycloneDX SBOM, writes
   `SHA256SUMS`, signs it with Sigstore keyless (cosign OIDC), verifies the
