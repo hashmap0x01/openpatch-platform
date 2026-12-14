@@ -31,7 +31,9 @@ class AgentService : Service() {
         const val ACTION_STOP = "dev.openpatch.agent.STOP"
         const val ACTION_SYNC = "dev.openpatch.agent.SYNC"
         private const val CHANNEL = "openpatch-agent"
+        private const val INSTALL_CHANNEL = "openpatch-install"
         private const val NOTIFICATION_ID = 4101
+        private const val INSTALL_NOTIFICATION_ID = 4102
         private const val INSTALL_RESULT = "dev.openpatch.agent.INSTALL_RESULT"
         private const val POLL_SECONDS = 60L
         private const val INVENTORY_INTERVAL_MS = 30L * 60L * 1000L
@@ -44,9 +46,33 @@ class AgentService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             val taskId = intent.getStringExtra("task_id").orEmpty()
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-            val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+            val message = (intent.getCharSequenceExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.toString()
+                ?: intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)).orEmpty()
             if (taskId.isBlank()) return
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                // -1 is not a failure: PackageInstaller hands back the
+                // confirmation Intent the device user has to accept. Launch it
+                // and wait; the final SUCCESS/FAILURE arrives on this receiver.
+                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                }
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Android 10+ rejects activity starts from a background
+                    // service (even a foreground one), so this only opens the
+                    // confirmation when the app is visible or on older
+                    // releases. The notification below is the allowed path.
+                    runCatching { startActivity(confirm) }
+                    notifyInstallConfirmation(taskId, confirm)
+                    AgentConfig.note(this@AgentService, "Waiting for the install confirmation (notification or installer screen)")
+                }
+                return
+            }
             val installed = status == PackageInstaller.STATUS_SUCCESS
+            AgentConfig.clearPendingInstall(this@AgentService)
             Thread {
                 runCatching {
                     AgentApi.report(
@@ -70,7 +96,10 @@ class AgentService : Service() {
         createChannel()
         val filter = IntentFilter(INSTALL_RESULT)
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(installReceiver, filter, RECEIVER_NOT_EXPORTED)
+            // PackageInstaller and the system installer UI send the result
+            // broadcast, so the receiver must accept other apps' broadcasts;
+            // the PendingIntent targets this package explicitly.
+            registerReceiver(installReceiver, filter, RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(installReceiver, filter)
@@ -104,6 +133,7 @@ class AgentService : Service() {
     private fun loop() {
         var first = true
         while (running && AgentConfig.enrolled(this) && !AgentConfig.stopRequested(this)) {
+            reconcilePendingInstall()
             syncOnce()
             handleTasks()
             if (first) {
@@ -181,7 +211,7 @@ class AgentService : Service() {
                 }
                 "INSTALL_PATCH" -> {
                     if (downloadUrl.isNotEmpty() && fileName.endsWith(".apk", ignoreCase = true)) {
-                        installApk(id, downloadUrl, fileName)
+                        installApk(id, packageName, downloadUrl, fileName)
                     } else {
                         openSystemUpdate()
                         runCatching {
@@ -202,7 +232,42 @@ class AgentService : Service() {
         }
     }
 
-    private fun installApk(taskId: String, downloadUrl: String, fileName: String) {
+    // Android kills the agent process when it replaces its own package, so the
+    // PackageInstaller result broadcast can be lost. Reconcile from the marker
+    // the install left behind: if the package was updated after it was set,
+    // report success; if nothing happened for long enough, report failure.
+    private fun reconcilePendingInstall() {
+        val taskId = AgentConfig.pendingInstallTask(this)
+        if (taskId.isEmpty()) return
+        val pkg = AgentConfig.pendingInstallPackage(this)
+        val at = AgentConfig.pendingInstallAt(this)
+        val updated = runCatching {
+            packageManager.getPackageInfo(pkg, 0).lastUpdateTime >= at
+        }.getOrDefault(false)
+        if (updated) {
+            AgentConfig.clearPendingInstall(this)
+            runCatching {
+                AgentApi.report(
+                    this, taskId, "succeeded", 0,
+                    "APK installed through PackageInstaller (confirmed after the agent restarted)",
+                )
+                AgentConfig.note(this, "Managed APK installed")
+            }.onFailure { AgentConfig.note(this, "Could not report install result: ${it.message}") }
+            return
+        }
+        if (at > 0 && System.currentTimeMillis() - at > 15 * 60 * 1000L) {
+            AgentConfig.clearPendingInstall(this)
+            runCatching {
+                AgentApi.report(
+                    this, taskId, "failed", 24,
+                    "Install did not complete: no confirmation was received and $pkg was not updated",
+                )
+                AgentConfig.note(this, "Managed APK install was not confirmed")
+            }.onFailure { AgentConfig.note(this, "Could not report install result: ${it.message}") }
+        }
+    }
+
+    private fun installApk(taskId: String, packageName: String, downloadUrl: String, fileName: String) {
         if (!packageManager.canRequestPackageInstalls()) {
             openUnknownSourcesSettings()
             runCatching {
@@ -233,10 +298,14 @@ class AgentService : Service() {
                 val intent = Intent(INSTALL_RESULT).setPackage(packageName).putExtra("task_id", taskId)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 val pending = PendingIntent.getBroadcast(this, taskId.hashCode(), intent, flags)
+                if (packageName.isNotEmpty()) {
+                    AgentConfig.setPendingInstall(this, taskId, packageName, System.currentTimeMillis())
+                }
                 session.commit(pending.intentSender)
             }
             AgentConfig.note(this, "Asked Android to install ${target.name}")
         } catch (error: Exception) {
+            AgentConfig.clearPendingInstall(this)
             runCatching { AgentApi.report(this, taskId, "failed", 23, "APK install failed: ${error.message}") }
             AgentConfig.note(this, "APK install failed: ${error.message}")
         }
@@ -264,6 +333,32 @@ class AgentService : Service() {
     private fun timestamp(): String =
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
+    // A notification PendingIntent is a user-initiated launch, so it is not
+    // subject to the background activity start block that stops a foreground
+    // service from opening the system installer confirmation itself.
+    private fun notifyInstallConfirmation(taskId: String, confirm: Intent) {
+        val pending = PendingIntent.getActivity(
+            this, taskId.hashCode(), confirm,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, INSTALL_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Confirm app install")
+            .setContentText("Tap to approve the managed APK install")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(INSTALL_NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java)
@@ -272,6 +367,10 @@ class AgentService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        val install = NotificationChannel(INSTALL_CHANNEL, "Install confirmation", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Asks you to approve a managed APK update."
+        }
+        manager.createNotificationChannel(install)
     }
 
     private fun notification(text: String): Notification {
