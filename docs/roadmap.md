@@ -174,6 +174,12 @@ and the cross-platform claims are true.
   - Per-route and per-token limits in Redis so one misbehaving endpoint cannot
     starve a fleet; audit-log and node-presence counters are metrics, not
     per-request `count(*)`.
+  - Treat request-context cancellation as a quiet client cancel (499/aborted)
+    instead of HTTP 500 + ERROR log: the 5,000-node baseline showed thousands
+    of such 500s when clients disconnected mid-cycle.
+  - Make `/healthz` independent of slow database paths and fast under load;
+    two probes hit the 2 s timeout and returned 503 during a 5k synchronized
+    cycle in the baseline.
   - Verify: Postgres TPS and p99 sync latency under a 5,000-agent synthetic
     run; heartbeat path writes zero new rows per request.
 
@@ -232,12 +238,19 @@ Our faster/different design:
 
 ## Phase 0 follow-ups for scale
 
-- [ ] **T0.7 Synthetic fleet load harness** (M)
+- [x] **T0.7 Synthetic fleet load harness** (M)
   - Go/vegeta-style generator that spawns N fake agents (real enroll, sync,
     inventory gz, result reporting) against a disposable server; reports p50/
     p99 latency, RPS, Postgres TPS/locks, memory and CPU.
   - Baseline today vs after T0.5/T0.6; publish in `docs/benchmarks.md`; run at
     200, 1,000 and 5,000 nodes in CI-nightly or on demand.
+  - Done 2026-12-15: `loadtest/` Go harness (stdlib only), `make loadtest`,
+    `scripts/benchmark-sampler.sh`, CI vet/test step, and the v0.4.1 baseline
+    in `docs/benchmarks.md`. On a 4 vCPU dev host: 200/1,000/5,000 nodes
+    enrolled in 8 / 34 / 161 s; steady RPS 11.7 / 58.3 / 291; heartbeat p50
+    156 ms / 1.28 s / 6.64 s; Postgres peaked at ~510% CPU (3-5 cores) with
+    max 7 blocked locks; 19 transport resets out of 40,050 requests at 5,000
+    nodes; two `/healthz` 503s. Targets for T0.5/T0.6 are in the doc.
 
 
 

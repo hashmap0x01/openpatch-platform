@@ -3,7 +3,7 @@ VERSION ?= 0.4.1
 LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom
+.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom loadtest
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -20,6 +20,7 @@ help:
 	@echo "deb        build an installable Debian package in dist/"
 	@echo "vulncheck  scan server and agent Go dependencies with govulncheck"
 	@echo "sbom       write a CycloneDX SBOM of the repository to dist/ (needs syft)"
+	@echo "loadtest   build the synthetic fleet load generator (./openpatch-loadtest)"
 	@echo "check      run the full release guard (builds, tests, secrets)"
 	@echo "check-fast build and test the dashboard, server and agent"
 
@@ -101,6 +102,9 @@ sbom:
 		-o cyclonedx-json=dist/openpatch-sbom.cdx.json
 	@echo "wrote dist/openpatch-sbom.cdx.json"
 
+loadtest:
+	cd loadtest && go build -o ../openpatch-loadtest .
+
 web-dev:
 	npm --prefix web run dev
 
@@ -112,3 +116,4 @@ check-fast:
 	npm --prefix web run build
 	cd server && go vet ./... && go test ./...
 	cd agent && go vet ./... && go build ./...
+	cd loadtest && go vet ./... && go test ./...
