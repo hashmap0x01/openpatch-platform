@@ -46,11 +46,10 @@ func New(ctx context.Context, databaseURL string, staleAfter time.Duration, maxC
 	}
 	cfg.MaxConns = 40
 	if len(maxConns) > 0 && maxConns[0] > 0 {
-		requested := maxConns[0]
-		if requested > 10_000 {
-			requested = 10_000
+		if maxConns[0] > 10_000 {
+			return nil, fmt.Errorf("database max connections %d exceeds the supported limit 10000", maxConns[0])
 		}
-		cfg.MaxConns = int32(requested)
+		cfg.MaxConns = int32(maxConns[0])
 	}
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
