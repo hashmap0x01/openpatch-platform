@@ -54,8 +54,8 @@ semantic versioning.
 
 - Queued rollout tasks are retimed when a ring window or timezone changes.
 - Maintenance-window cron is evaluated in the ring's own timezone.
-- Windows and macOS inventory, update and hardening paths compile and are
-  covered by the agent package.
+- Windows and macOS inventory, update and hardening paths compile; live testing
+  on those platforms remains pending.
 
 ## [0.1.0] — 2026-12-09
 

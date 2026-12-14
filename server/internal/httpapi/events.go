@@ -41,6 +41,10 @@ func (a *API) eventsStream(w http.ResponseWriter, r *http.Request) {
 			"this server cannot stream events to this client")
 		return
 	}
+	// The server has a 60-second WriteTimeout for ordinary API calls. An SSE
+	// connection is intentionally long-lived, so clear the write deadline for
+	// this response; the client still reconnects after a network failure.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	events, cancel := a.events.Subscribe(eventStreamBuffer)
 	defer cancel()
 

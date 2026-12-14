@@ -283,8 +283,8 @@ tested. The following are **not** in this version:
 - MFA/TOTP, OIDC/SAML, scoped API tokens and outbound notifications.
 
 See **[docs/audit.md](docs/audit.md)** for the full table, why each gap exists
-and the suggested order to close it. Windows and macOS agents compile and have
-unit coverage, but only Linux agents have been exercised on real hardware here.
+and the suggested order to close it. Windows and macOS agents compile, but only
+Linux agents have been exercised on real hardware here.
 
 ## Project layout
 
