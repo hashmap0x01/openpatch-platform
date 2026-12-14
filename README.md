@@ -32,18 +32,21 @@ account. The project is MIT licensed and free to self-host.
 - **Local patch cache.** Installers are checksum-verified, stored on local
   disk, served with resumable downloads and evicted by LRU when the cache
   fills.
-- **Live vulnerability assessment.** Installed software and OS builds are
-  matched against OSV, CISA KEV and EPSS data, alongside CIS-aligned hardening
-  checks.
+- **Live vulnerability assessment.** Installed packages are matched against
+  OSV (Debian, Ubuntu, Alpine, RHEL-family, Homebrew) and the Arch Linux
+  security advisories at exact installed versions, with CVSS, CISA KEV and EPSS
+  context; CIS-aligned hardening checks cover the rest.
 - **Outbound-only endpoints.** One-use enrollment tokens, an internal CA and
   mTLS mean no inbound port is opened on a managed machine.
 - **Air-gapped transfers.** Signed `tar.zst` bundles carry catalogs and cached
   binaries between a connected staging server and an isolated site.
 - **Deployment helpers.** Windows GPO/MSI export, WinRM/SSH/Ansible job
   archives and AD/LDAP computer discovery.
-- **Android endpoints.** A native Android agent reports installed apps, the
-  security patch level and device hardening, handles managed APK installs with
-  user approval, and opens the system updater for OS patches.
+- **Android inventory and hardening.** A native Android agent reports installed
+  apps, the OS security patch level and eleven device hardening checks, and can
+  receive APK builds uploaded to the cache; Android's installer asks the device
+  user to confirm each install. OS updates open the system updater because
+  Android reserves silent updates for device-owner apps.
 - **One-command Proxmox install.** A community script creates a dedicated LXC
   and installs either a prebuilt Debian package (no Docker) or the Docker
   Compose stack, unattended, on a fixed or DHCP LAN address.
@@ -249,16 +252,35 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Open the app, enter the server address and a one-use token, confirm the device
 name and tap **Enroll this device**. The Android tab on **Deploy & directory**
 shows the same steps next to your token. It reports installed apps, the OS
-security patch level and ten device hardening checks, and polls for tasks in a
-foreground service. Approved APK artifacts are handed to Android's package
-installer for the user to confirm; OS patch tasks open the system updater
-instead of installing silently. A release build needs your own signing key. See
-**[android/README.md](android/README.md)** for permissions, the device
+security patch level and eleven device hardening checks, and polls for tasks in
+a foreground service.
+
+What Android can and cannot do without device-owner provisioning:
+
+- **Inventory and hardening:** reported fully with no root (apps, versions, OS
+  build, patch level, encryption, lock screen, ADB, developer options, unknown
+  sources, device admin and more). Android app packages are not indexed by OSV,
+  so Android endpoints show no CVE findings — the hardening checks are their
+  security signal.
+- **APK delivery:** upload an `.apk` to **Local patch cache** with
+  `os_type=android`, the package id and version. The server creates a pending
+  patch for every enrolled Android endpoint; approve and push it and the agent
+  downloads the file with its own secret and hands it to Android's
+  PackageInstaller. The device user confirms the install dialog (and, once,
+  allows installs from OpenPatch Agent). A release build needs your own signing
+  key.
+- **OS updates:** Android does not let an ordinary app install system updates.
+  OS patch tasks open **Settings → System update** and are reported as failed
+  with an explanation; there is no silent update path without Android
+  Enterprise device-owner provisioning.
+
+See **[android/README.md](android/README.md)** for permissions, the device
 administrator and the current limits.
 
-> **Test status:** the Android app builds a debug APK, but it has not yet been
-> installed on a physical phone. Test the enrollment and inventory flow on a
-> spare device before wider use.
+> **Test status:** the Android agent has been exercised on a OnePlus phone
+> (Android 16) and a Xiaomi Mi TV (Android 9): enrollment, inventory (577 and
+> 116 packages), hardening checks (9/11 and 4/11 passing) and the APK install
+> dialog. Silent OS updates remain out of scope for a normal app.
 
 ## Run without Docker
 
@@ -397,7 +419,8 @@ tested. The following are **not** in this version:
 - winget manifest sync with silent install;
 - automatic reboots or a user deferral dialog;
 - silent Android system updates (Android requires device-owner provisioning; the
-  agent reports the patch level and opens the updater instead);
+  agent reports the patch level and opens the updater instead), and Android app
+  CVE scanning (OSV has no Android package feed);
 - OIDC/SAML and scoped API tokens (TOTP two-step sign-in and signed webhooks are
   included);
 - a signed Android release APK (the source builds a debug APK; add your own
@@ -405,11 +428,10 @@ tested. The following are **not** in this version:
 
 See **[docs/audit.md](docs/audit.md)** for the full table, why each gap exists
 and the suggested order to close it. Windows and macOS agents compile, but only
-Linux agents have been exercised on real hardware here. The Proxmox package
-path has been exercised on a live PVE 9.3 host and a Debian 13 container; the
-Docker path inside a container still has not, and the Android APK has not yet
-been installed on a physical phone. Those limits are named here rather than
-claimed as tested.
+Linux and Android agents have been exercised on real hardware here. The Proxmox
+package path has been exercised on a live PVE 9.3 host and a Debian 13
+container; the Docker path inside a container still has not. Those limits are
+named here rather than claimed as tested.
 
 ## Project layout
 

@@ -1277,6 +1277,45 @@ func (s *Store) UpsertCachedPatch(ctx context.Context, item model.PatchCache) (s
 	return id, nil
 }
 
+// CreateAndroidAPKPatch creates one pending patch per enrolled Android node for
+// an uploaded APK. Android has no package-manager update feed, so an operator
+// uploads the APK and the agent installs it through PackageInstaller with the
+// device user's confirmation. Nodes that already hold a pending or installed
+// row for the same package and version are left alone.
+func (s *Store) CreateAndroidAPKPatch(ctx context.Context, cacheID, packageName, version, advisory string) (int, error) {
+	packageName = strings.TrimSpace(packageName)
+	version = strings.TrimSpace(version)
+	if packageName == "" || version == "" {
+		return 0, nil
+	}
+	if strings.TrimSpace(advisory) == "" {
+		advisory = "APK:" + packageName
+	}
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO available_patches (
+			node_id, patch_cache_id, package_name, current_version, target_version,
+			severity, advisory_id, is_security, status
+		)
+		SELECT n.id, $1::uuid, $2,
+		       COALESCE((SELECT ia.version FROM installed_apps ia
+		                  WHERE ia.node_id = n.id
+		                    AND (ia.publisher = $2 OR lower(ia.name) = lower($2))
+		                  ORDER BY ia.last_scanned DESC NULLS LAST LIMIT 1), 'not installed'),
+		       $3, 'medium', $4, false, 'pending'
+		FROM nodes n
+		WHERE n.os_type = 'android'
+		  AND COALESCE(n.agent_secret_hash, '') <> ''
+		  AND NOT EXISTS (
+		      SELECT 1 FROM available_patches p
+		      WHERE p.node_id = n.id AND p.package_name = $2 AND p.target_version = $3
+		        AND p.status IN ('pending','approved','cached_ready','scheduled','installed')
+		  )`, cacheID, packageName, version, advisory)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (s *Store) PatchCacheForDownload(ctx context.Context, cacheID string, nodeID string) (*model.PatchCache, error) {
 	var item model.PatchCache
 	err := s.pool.QueryRow(ctx, `

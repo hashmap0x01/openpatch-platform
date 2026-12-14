@@ -152,8 +152,11 @@ export function Endpoints() {
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[12px] font-medium text-ink">{node.hostname}</span>
                   {!node.enrolled && <Badge tone="amber">pending</Badge>}
-                  {node.enrolled && node.agent_privilege === "user" && <Badge tone="amber">no root</Badge>}
-                  {node.enrolled && (node.agent_privilege === "root" || node.agent_privilege === "admin") && (
+                  {node.enrolled && node.os_type !== "android" && node.agent_privilege === "user" && (
+                    <Badge tone="amber">no root</Badge>
+                  )}
+                  {node.enrolled && node.os_type === "android" && <Badge tone="cyan">hardening</Badge>}
+                  {node.enrolled && node.os_type !== "android" && (node.agent_privilege === "root" || node.agent_privilege === "admin") && (
                     <Badge tone="accent">privileged</Badge>
                   )}
                 </div>
@@ -738,7 +741,7 @@ function EndpointDrawer({
                 </div>
               </div>
             )}
-            {node.enrolled && node.agent_privilege === "user" && (
+            {node.enrolled && node.os_type !== "android" && node.agent_privilege === "user" && (
               <div className="flex items-start gap-2.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2.5">
                 <ShieldAlert className="mt-0.5 h-4 w-4 text-amber" />
                 <div className="text-[11.5px] leading-relaxed text-soft">
@@ -767,13 +770,16 @@ function EndpointDrawer({
                   { label: "Agent version", value: node.agent_version || "Not enrolled", mono: true },
                   {
                     label: "Agent privilege",
-                    value: !node.enrolled
-                      ? "Not installed"
-                      : node.agent_privilege === "root" || node.agent_privilege === "admin"
-                        ? "Administrator (can install system patches)"
-                        : node.agent_privilege === "user"
-                          ? "User only (system patches will fail)"
-                          : "Unknown (older agent)",
+                    value:
+                      node.os_type === "android"
+                        ? "Android app (no root; APK installs need on-device approval, OS updates are manual)"
+                        : !node.enrolled
+                          ? "Not installed"
+                          : node.agent_privilege === "root" || node.agent_privilege === "admin"
+                            ? "Administrator (can install system patches)"
+                            : node.agent_privilege === "user"
+                              ? "User only (system patches will fail)"
+                              : "Unknown (older agent)",
                     mono: false,
                   },
                   { label: "Network mode", value: node.network_mode === "offline_lan" ? "Offline LAN (outbound only)" : node.network_mode },
