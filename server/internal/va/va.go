@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -271,11 +272,12 @@ type osvVuln struct {
 
 // osvFixedVersion returns the fixed version OSV lists for the queried package.
 // Debian records name a release ("Debian:13") while inventory only knows the
-// family ("Debian"), so the ecosystem test is a prefix match; when several
-// releases are listed, the one whose affected versions include the installed
-// version wins.
+// family ("Debian"). The right entry is chosen by: the affected versions list
+// containing the installed version, then a distro hint in the installed
+// version ("deb13" -> Debian:13), then the first fixed version listed.
 func osvFixedVersion(v *osvVuln, name, ecosystem, installed string) string {
-	fallback := ""
+	hint := releaseHint(installed)
+	fallback, hintFixed := "", ""
 	for _, affected := range v.Affected {
 		if !strings.EqualFold(strings.TrimSpace(affected.Package.Name), strings.TrimSpace(name)) {
 			continue
@@ -301,20 +303,35 @@ func osvFixedVersion(v *osvVuln, name, ecosystem, installed string) string {
 		if fixed == "" {
 			continue
 		}
-		if len(affected.Versions) > 0 && installed != "" {
+		if installed != "" {
 			for _, ver := range affected.Versions {
 				if strings.TrimSpace(ver) == strings.TrimSpace(installed) {
 					return fixed
 				}
 			}
-			if fallback == "" {
-				fallback = fixed
-			}
-			continue
 		}
-		return fixed
+		if hint != "" && hintFixed == "" && strings.EqualFold(ae, hint) {
+			hintFixed = fixed
+		}
+		if fallback == "" {
+			fallback = fixed
+		}
+	}
+	if hintFixed != "" {
+		return hintFixed
 	}
 	return fallback
+}
+
+var debReleaseHint = regexp.MustCompile(`deb(\d+)`)
+
+// releaseHint turns the Debian revision suffix of an installed version into the
+// OSV ecosystem name it implies ("5.40.1-6+deb13u1" -> "Debian:13").
+func releaseHint(installed string) string {
+	if m := debReleaseHint.FindStringSubmatch(strings.ToLower(installed)); len(m) == 2 {
+		return "Debian:" + m[1]
+	}
+	return ""
 }
 
 // osvQueryChunk is the number of queries OSV accepts in one querybatch call.
