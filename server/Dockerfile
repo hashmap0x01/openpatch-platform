@@ -38,7 +38,7 @@ RUN mkdir -p /out/agent && \
         -o "/out/agent/openpatch-agent-${os}-${arch}${suffix}" . || exit 1; \
     done
 
-FROM alpine:3.23
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 openpatch
 
