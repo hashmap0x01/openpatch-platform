@@ -89,7 +89,9 @@ leakage of build paths:
   version injection `-X .../internal/version.Version=<version>`);
 - Debian packages: archive members are written with fixed ownership (0:0) and
   mtime (`UTC 2020-01-01`), with sorted `md5sums`;
-- toolchains are pinned in CI (`go-version: "1.26"`, Node 22);
+- toolchains are pinned in CI (`go-version: "1.27"`, Node 22); Go 1.26.x was
+  rejected by govulncheck because its latest patch still carried five standard
+  library advisories fixed in 1.26.12/1.27;
 - there are no generated timestamps inside the binaries.
 
 Bit-identical output still requires the same Go toolchain, Node version and
