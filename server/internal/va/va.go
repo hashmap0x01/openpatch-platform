@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openpatch/server/internal/config"
@@ -250,7 +251,8 @@ type osvVuln struct {
 			Name      string `json:"name"`
 			Ecosystem string `json:"ecosystem"`
 		} `json:"package"`
-		Ranges []struct {
+		Versions []string `json:"versions"`
+		Ranges   []struct {
 			Events []struct {
 				Fixed string `json:"fixed"`
 			} `json:"events"`
@@ -259,27 +261,61 @@ type osvVuln struct {
 	Published string `json:"published"`
 }
 
-// osvFixedVersion returns the first fixed version OSV lists for the queried
-// package, so a catalog row carries real version guidance for the UI.
-func osvFixedVersion(v *osvVuln, name, ecosystem string) string {
+// osvFixedVersion returns the fixed version OSV lists for the queried package.
+// Debian records name a release ("Debian:13") while inventory only knows the
+// family ("Debian"), so the ecosystem test is a prefix match; when several
+// releases are listed, the one whose affected versions include the installed
+// version wins.
+func osvFixedVersion(v *osvVuln, name, ecosystem, installed string) string {
+	fallback := ""
 	for _, affected := range v.Affected {
 		if !strings.EqualFold(strings.TrimSpace(affected.Package.Name), strings.TrimSpace(name)) {
 			continue
 		}
-		if ecosystem != "" && affected.Package.Ecosystem != "" &&
-			!strings.EqualFold(affected.Package.Ecosystem, ecosystem) {
+		ae := strings.TrimSpace(affected.Package.Ecosystem)
+		qe := strings.TrimSpace(ecosystem)
+		if qe != "" && ae != "" && !strings.EqualFold(ae, qe) &&
+			!strings.HasPrefix(strings.ToLower(ae), strings.ToLower(qe)+":") {
 			continue
 		}
+		fixed := ""
 		for _, r := range affected.Ranges {
 			for _, e := range r.Events {
-				if fixed := strings.TrimSpace(e.Fixed); fixed != "" {
+				if f := strings.TrimSpace(e.Fixed); f != "" {
+					fixed = f
+					break
+				}
+			}
+			if fixed != "" {
+				break
+			}
+		}
+		if fixed == "" {
+			continue
+		}
+		if len(affected.Versions) > 0 && installed != "" {
+			for _, ver := range affected.Versions {
+				if strings.TrimSpace(ver) == strings.TrimSpace(installed) {
 					return fixed
 				}
 			}
+			if fallback == "" {
+				fallback = fixed
+			}
+			continue
 		}
+		return fixed
 	}
-	return ""
+	return fallback
 }
+
+// osvQueryChunk is the number of queries OSV accepts in one querybatch call.
+const osvQueryChunk = 1000
+
+// osvMaxDetailFetches bounds how many detail documents one sync downloads.
+// Findings are recorded from the querybatch answer either way; detail fetches
+// only enrich the catalog row (description, severity, fixed version).
+const osvMaxDetailFetches = 400
 
 func (s *Syncer) syncOSV(ctx context.Context) Result {
 	result := Result{Feed: "osv"}
@@ -320,98 +356,200 @@ func (s *Syncer) syncOSV(ctx context.Context) Result {
 		}
 		return keys[i].version < keys[j].version
 	})
-	if len(keys) > 250 {
-		keys = keys[:250]
+
+	// Every key gets queried, in chunks OSV accepts. idsByKey[i] holds all OSV
+	// ids returned for keys[i]; a nil entry means the key was not answered.
+	idsByKey := make([][]string, len(keys))
+	answered := make([]bool, len(keys))
+	for start := 0; start < len(keys); start += osvQueryChunk {
+		end := start + osvQueryChunk
+		if end > len(keys) {
+			end = len(keys)
+		}
+		payload := struct {
+			Queries []osvQuery `json:"queries"`
+		}{}
+		for _, key := range keys[start:end] {
+			q := osvQuery{Version: key.version}
+			q.Package.Name = key.name
+			q.Package.Ecosystem = key.ecosystem
+			payload.Queries = append(payload.Queries, q)
+		}
+		encoded, _ := json.Marshal(payload)
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			strings.TrimRight(s.cfg.OSVEndpoint, "/")+"/v1/querybatch", strings.NewReader(string(encoded)))
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("User-Agent", "OpenPatch/0.2 vulnerability-sync")
+		response, err := s.client.Do(request)
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		var batch struct {
+			Results []struct {
+				Vulns []struct {
+					ID string `json:"id"`
+				} `json:"vulns"`
+			} `json:"results"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&batch)
+		response.Body.Close()
+		if decodeErr != nil {
+			result.Error = decodeErr.Error()
+			return result
+		}
+		if response.StatusCode != http.StatusOK {
+			result.Error = fmt.Sprintf("OSV querybatch returned %d", response.StatusCode)
+			return result
+		}
+		for i, item := range batch.Results {
+			if start+i >= len(keys) {
+				break
+			}
+			answered[start+i] = true
+			for _, summary := range item.Vulns {
+				idsByKey[start+i] = append(idsByKey[start+i], summary.ID)
+			}
+		}
 	}
-	payload := struct {
-		Queries []osvQuery `json:"queries"`
-	}{}
-	for _, key := range keys {
-		q := osvQuery{Version: key.version}
-		q.Package.Name = key.name
-		q.Package.Ecosystem = key.ecosystem
-		payload.Queries = append(payload.Queries, q)
+
+	// CVE-backed OSV ids embed the CVE, so findings can be recorded without
+	// downloading the detail document for every id on every sync.
+	osvIDToCVE := func(id string) string {
+		id = strings.TrimSpace(id)
+		if strings.HasPrefix(id, "CVE-") {
+			return id
+		}
+		if rest, ok := strings.CutPrefix(id, "DEBIAN-CVE-"); ok && rest != "" {
+			return "CVE-" + rest
+		}
+		return ""
 	}
-	encoded, _ := json.Marshal(payload)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimRight(s.cfg.OSVEndpoint, "/")+"/v1/querybatch", strings.NewReader(string(encoded)))
-	if err != nil {
-		result.Error = err.Error()
-		return result
+
+	// Download details only for ids whose CVE is not in the catalog yet, so
+	// the enrichment backlog drains across syncs instead of re-fetching.
+	existing := map[string]bool{}
+	var lookup []string
+	seenCVE := map[string]bool{}
+	seenID := map[string]bool{}
+	var queue []string
+	for _, ids := range idsByKey {
+		for _, id := range ids {
+			if seenID[id] {
+				continue
+			}
+			seenID[id] = true
+			cve := osvIDToCVE(id)
+			if cve != "" {
+				if seenCVE[cve] {
+					continue
+				}
+				seenCVE[cve] = true
+				lookup = append(lookup, cve)
+			}
+			queue = append(queue, id)
+		}
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "OpenPatch/0.2 vulnerability-sync")
-	response, err := s.client.Do(request)
-	if err != nil {
-		result.Error = err.Error()
-		return result
+	if len(lookup) > 0 {
+		if found, err := s.store.ExistingVulnerabilityIDs(ctx, lookup); err == nil {
+			existing = found
+		} else {
+			s.log.Warn("osv existing lookup failed", "error", err)
+		}
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		result.Error = fmt.Sprintf("OSV querybatch returned %d", response.StatusCode)
-		return result
+	var fetch []string
+	for _, id := range queue {
+		cve := osvIDToCVE(id)
+		if cve != "" && existing[cve] {
+			continue
+		}
+		fetch = append(fetch, id)
 	}
-	var batch struct {
-		Results []struct {
-			Vulns []struct {
-				ID string `json:"id"`
-			} `json:"vulns"`
-		} `json:"results"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&batch); err != nil {
-		result.Error = err.Error()
-		return result
+	if len(fetch) > osvMaxDetailFetches {
+		fetch = fetch[:osvMaxDetailFetches]
 	}
 	details := map[string]*osvVuln{}
-	for i, item := range batch.Results {
-		if i >= len(keys) {
-			break
-		}
-		for _, summary := range item.Vulns {
-			if _, exists := details[summary.ID]; exists || len(details) >= 300 {
-				continue
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for _, id := range fetch {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
 			}
-			vuln, err := s.osvDetail(ctx, summary.ID)
+			vuln, err := s.osvDetail(ctx, id)
 			if err != nil {
-				s.log.Warn("osv detail failed", "id", summary.ID, "error", err)
+				s.log.Warn("osv detail failed", "id", id, "error", err)
+				return
+			}
+			mu.Lock()
+			details[id] = vuln
+			mu.Unlock()
+		}(id)
+	}
+	wg.Wait()
+	result.Records = len(details)
+
+	// Record findings per package@version and reconcile anything OSV no longer
+	// reports for that exact version.
+	for i, key := range keys {
+		appsForKey := queries[key]
+		cves := make([]string, 0, len(idsByKey[i]))
+		complete := answered[i]
+		seen := map[string]bool{}
+		for _, id := range idsByKey[i] {
+			vuln := details[id]
+			cve := ""
+			if vuln != nil {
+				cve = osvCVE(vuln)
+			} else {
+				cve = osvIDToCVE(id)
+			}
+			if cve == "" {
+				// An id we cannot map to a CVE (no detail fetched): the answer
+				// for this key is incomplete, so its findings are left alone.
+				complete = false
 				continue
 			}
-			details[summary.ID] = vuln
-			result.Records++
-		}
-		// Only reconcile when every CVE OSV returned for this package resolved;
-		// a failed detail fetch must never close a real finding.
-		allResolved := true
-		cves := make([]string, 0, len(item.Vulns))
-		for _, summary := range item.Vulns {
-			vuln := details[summary.ID]
-			if vuln == nil {
-				allResolved = false
+			if seen[cve] {
 				continue
 			}
-			cve := osvCVE(vuln)
+			seen[cve] = true
 			cves = append(cves, cve)
 			record := model.Vulnerability{
-				CVEID:        cve,
-				Severity:     osvSeverity(vuln),
-				Description:  truncate(strings.TrimSpace(vuln.Summary+" "+vuln.Details), 1800),
-				AffectedCPE:  cpeFor("", keys[i].name),
-				FixedVersion: osvFixedVersion(vuln, keys[i].name, keys[i].ecosystem),
-				Source:       "osv",
-				PublishedAt:  parseOSVTime(vuln.Published),
+				CVEID:       cve,
+				Severity:    "medium",
+				AffectedCPE: cpeFor("", key.name),
+				Source:      "osv",
+			}
+			if vuln != nil {
+				record.Severity = osvSeverity(vuln)
+				record.Description = truncate(strings.TrimSpace(vuln.Summary+" "+vuln.Details), 1800)
+				record.FixedVersion = osvFixedVersion(vuln, key.name, key.ecosystem, key.version)
+				record.PublishedAt = parseOSVTime(vuln.Published)
 			}
 			if err := s.store.UpsertVulnerability(ctx, record); err != nil {
 				s.log.Warn("osv upsert failed", "id", cve, "error", err)
+				complete = false
 				continue
 			}
-			for _, app := range queries[keys[i]] {
+			for _, app := range appsForKey {
 				if err := s.store.RecordOSVFinding(ctx, app.NodeID, cve, app.ID); err != nil {
 					s.log.Warn("osv finding failed", "cve", cve, "node", app.NodeID, "error", err)
 				}
 			}
 		}
-		if allResolved {
-			for _, app := range queries[keys[i]] {
+		if complete {
+			for _, app := range appsForKey {
 				if err := s.store.ReconcileOSVFindings(ctx, app.NodeID, app.ID, cves); err != nil {
 					s.log.Warn("osv reconcile failed", "node", app.NodeID, "app", app.Name, "error", err)
 				}

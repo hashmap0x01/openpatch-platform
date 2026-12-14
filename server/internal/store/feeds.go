@@ -79,6 +79,28 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.Vulnerability) 
 	return err
 }
 
+// ExistingVulnerabilityIDs reports which of the given CVE ids are already in
+// the catalog, so the OSV syncer only downloads detail documents it still needs.
+func (s *Store) ExistingVulnerabilityIDs(ctx context.Context, cves []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(cves) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT cve_id FROM vulnerabilities WHERE cve_id = ANY($1::text[])`, cves)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cve string
+		if err := rows.Scan(&cve); err != nil {
+			return nil, err
+		}
+		out[cve] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ApplyEPSS(ctx context.Context, cve string, score float64) error {
 	_, err := s.pool.Exec(ctx, `UPDATE vulnerabilities SET epss_score = $2, updated_at = now() WHERE cve_id = $1`, cve, score)
 	return err
