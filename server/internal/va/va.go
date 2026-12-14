@@ -212,7 +212,11 @@ func (s *Syncer) syncEPSS(ctx context.Context) Result {
 		}
 		cves = append(cves, cve)
 		scores = append(scores, score)
-		if len(cves) >= 50000 {
+		// The current EPSS file holds roughly 300k rows. Applying all of them
+		// (the batch only updates CVEs already in the catalog) keeps scores
+		// available for every finding instead of only the first slice of the
+		// file.
+		if len(cves) >= 400000 {
 			break
 		}
 	}
