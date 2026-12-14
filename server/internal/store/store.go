@@ -36,7 +36,7 @@ type Store struct {
 	alertsMu   sync.RWMutex
 }
 
-func New(ctx context.Context, databaseURL string, staleAfter time.Duration) (*Store, error) {
+func New(ctx context.Context, databaseURL string, staleAfter time.Duration, maxConns ...int) (*Store, error) {
 	if staleAfter <= 0 {
 		staleAfter = 5 * time.Minute
 	}
@@ -44,8 +44,11 @@ func New(ctx context.Context, databaseURL string, staleAfter time.Duration) (*St
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 20
-	cfg.MinConns = 1
+	cfg.MaxConns = 40
+	if len(maxConns) > 0 && maxConns[0] > 0 {
+		cfg.MaxConns = int32(maxConns[0])
+	}
+	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 15 * time.Minute
 

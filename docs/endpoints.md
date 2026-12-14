@@ -5,6 +5,15 @@ enrolls once, stores a client certificate and a secret, then polls the control
 plane for inventory and patch tasks. Every connection is outbound, so a managed
 machine needs no inbound port and works behind NAT.
 
+Current agents use protocol v2: one `POST /api/v1/agents/sync` per cycle carries
+presence, metadata and finished task results, returns newly claimed tasks in
+the same response, compresses request bodies with gzip and can long-poll for up
+to 25 s so a queued task is delivered immediately (woken over Redis pub/sub).
+Each node applies a deterministic jitter from its node id. The older
+`/api/v1/agents/heartbeat`, `/tasks` and `/tasks/{id}/result` endpoints remain
+for already-installed agents and Android builds; v2 falls back to them when the
+server answers 404/405.
+
 ## Build the agent binaries
 
 The Compose image cross-builds all six binaries into `/data/agent`, so the

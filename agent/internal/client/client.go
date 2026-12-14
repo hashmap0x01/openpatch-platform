@@ -4,6 +4,7 @@ package client
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -26,8 +27,45 @@ import (
 )
 
 type Client struct {
-	cfg  *config.Config
-	http *http.Client
+	cfg      *config.Config
+	http     *http.Client
+	compress bool
+}
+
+// SetCompress enables gzip request bodies for large payloads. It is turned on
+// after a v2 sync handshake confirms the server understands compressed bodies.
+func (c *Client) SetCompress(enabled bool) { c.compress = enabled }
+
+// HTTPError carries the status code so callers can decide to fall back to the
+// legacy protocol on 404/405 or back off on 429/5xx.
+type HTTPError struct {
+	Status  int
+	Method  string
+	Path    string
+	Message string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("%s %s returned %d: %s", e.Method, e.Path, e.Status, e.Message)
+}
+
+// SyncResult is one finished task included in a v2 sync request.
+type SyncResult struct {
+	TaskID   string `json:"task_id"`
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Output   string `json:"output,omitempty"`
+}
+
+// SyncResponse is the v2 sync reply.
+type SyncResponse struct {
+	Protocol                 string `json:"protocol"`
+	ServerTime               string `json:"server_time"`
+	Tasks                    []Task `json:"tasks"`
+	HeartbeatIntervalSeconds int    `json:"heartbeat_interval_seconds"`
+	JitterSeconds            int    `json:"jitter_seconds"`
+	LongPollSeconds          int    `json:"long_poll_seconds"`
+	ResultsAccepted          int    `json:"results_accepted"`
 }
 
 type Host struct {
@@ -259,7 +297,7 @@ func (c *Client) Inventory(ctx context.Context, host Host, apps []App, checks []
 	payload := map[string]any{
 		"node_id": c.cfg.NodeID, "host": host, "apps": apps, "checks": checks, "updates": updates,
 	}
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/inventory", c.cfg.AgentSecret, payload, nil)
+	return c.doJSONBody(ctx, http.MethodPost, "/api/v1/agents/inventory", c.cfg.AgentSecret, payload, nil, c.compress)
 }
 
 func (c *Client) Tasks(ctx context.Context) ([]Task, error) {
@@ -275,6 +313,33 @@ func (c *Client) Tasks(ctx context.Context) ([]Task, error) {
 func (c *Client) Complete(ctx context.Context, taskID, status string, exitCode *int, output string) error {
 	payload := map[string]any{"status": status, "exit_code": exitCode, "output": output}
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/tasks/"+url.PathEscape(taskID)+"/result", c.cfg.AgentSecret, payload, nil)
+}
+
+// Sync sends presence, metadata, finished task results and asks for new work
+// in one request (agent protocol v2). Bodies are gzip-compressed.
+func (c *Client) Sync(ctx context.Context, host Host, pendingReboot bool, results []SyncResult, longPoll bool) (*SyncResponse, error) {
+	payload := map[string]any{
+		"node_id":         c.cfg.NodeID,
+		"status":          "online",
+		"pending_reboot":  pendingReboot,
+		"arch":            host.Arch,
+		"ip_address":      host.IPAddress,
+		"os_build":        host.OSBuild,
+		"agent_version":   config.Version,
+		"kernel_version":  host.KernelVersion,
+		"agent_privilege": host.AgentPrivilege,
+		"network_mode":    host.NetworkMode,
+		"protocol":        "v2",
+		"long_poll":       longPoll,
+	}
+	if len(results) > 0 {
+		payload["results"] = results
+	}
+	var out SyncResponse
+	if err := c.doJSONBody(ctx, http.MethodPost, "/api/v1/agents/sync", c.cfg.AgentSecret, payload, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // Download streams a patch into the agent data directory, resuming from a
@@ -386,13 +451,29 @@ func safeFilename(value string) string {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path, secret string, payload, out any) error {
+	return c.doJSONBody(ctx, method, path, secret, payload, out, false)
+}
+
+func (c *Client) doJSONBody(ctx context.Context, method, path, secret string, payload, out any, compress bool) error {
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(encoded)
+		if compress && len(encoded) > 0 {
+			var buf bytes.Buffer
+			writer := gzip.NewWriter(&buf)
+			if _, err := writer.Write(encoded); err != nil {
+				return err
+			}
+			if err := writer.Close(); err != nil {
+				return err
+			}
+			body = &buf
+		} else {
+			body = bytes.NewReader(encoded)
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.cfg.ServerURL+path, body)
 	if err != nil {
@@ -400,6 +481,11 @@ func (c *Client) doJSON(ctx context.Context, method, path, secret string, payloa
 	}
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
+		if compress && body != nil {
+			if _, ok := body.(*bytes.Buffer); ok {
+				request.Header.Set("Content-Encoding", "gzip")
+			}
+		}
 	}
 	if secret != "" {
 		request.Header.Set("Authorization", "Bearer "+secret)
@@ -413,7 +499,7 @@ func (c *Client) doJSON(ctx context.Context, method, path, secret string, payloa
 	limited := io.LimitReader(response.Body, 8<<20)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		message, _ := io.ReadAll(io.LimitReader(limited, 4096))
-		return fmt.Errorf("%s %s returned %d: %s", method, path, response.StatusCode, strings.TrimSpace(string(message)))
+		return &HTTPError{Status: response.StatusCode, Method: method, Path: path, Message: strings.TrimSpace(string(message))}
 	}
 	if out == nil {
 		return nil

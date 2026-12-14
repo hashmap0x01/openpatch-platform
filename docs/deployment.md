@@ -124,6 +124,13 @@ development calls.
 | `OPENPATCH_CLIENT_CA_FILE` | empty | CA that verifies agent certificates |
 | `OPENPATCH_BUNDLE_TRUST_PEM` | empty | Extra signer root for air-gap imports |
 | `OPENPATCH_NODE_STALE_AFTER` | `5m` | Offline threshold for heartbeats |
+| `OPENPATCH_SYNC_LONGPOLL` | `25s` | Max hold time for agent sync v2 long-poll (0 disables) |
+| `OPENPATCH_SYNC_JITTER` | `15s` | Deterministic per-node sync phase offset (`hash(node_id)`) |
+| `OPENPATCH_WINDOW_JITTER` | `10m` | Deterministic per-node offset for maintenance-window starts |
+| `OPENPATCH_PRESENCE_FLUSH` | `5s` | Redis presence flush interval into PostgreSQL |
+| `OPENPATCH_AGENT_RATE_LIMIT` | `120` | Per-agent requests per minute (Redis token bucket; 0 disables) |
+| `OPENPATCH_AGENT_RATE_BURST` | `20` | Per-agent token bucket capacity |
+| `OPENPATCH_DB_MAX_CONNS` | `40` | PostgreSQL pool size |
 
 `OPENPATCH_NETWORK_MODE=offline_lan` (default) or `online` controls the mode an
 agent reports when it enrolls.
@@ -167,7 +174,8 @@ restore drill and record the recovery time, not just the backup success message.
 
 ## Monitoring and live events
 
-- `GET /healthz` is a minimal database probe for container health checks.
+- `GET /healthz` is a dependency-free liveness probe for the container health
+  check (it never talks to PostgreSQL or Redis, so it stays fast under load).
 - `GET /api/v1/health` returns the version and the state of PostgreSQL, Redis
   and the cache. It never returns raw driver errors.
 - `GET /metrics` exposes Prometheus text metrics. It requires the same admin
@@ -229,8 +237,9 @@ previous tag and rebuild; database migrations may need a matching restore.
 - **`internal CA: open /data/ca/ca.key: permission denied`.** The container
   user cannot read the bind-mounted CA key. Set `OPENPATCH_UID` and
   `OPENPATCH_GID` in `.env` to `id -u` and `id -g`.
-- **`/healthz` fails.** Check `docker compose logs server` and confirm
-  `DATABASE_URL` points at the Compose service name `postgres`.
+- **`/api/v1/health` fails.** Check `docker compose logs server` and confirm
+  `DATABASE_URL` points at the Compose service name `postgres`. `/healthz` only
+  proves the process is alive; `/api/v1/health` is the readiness probe.
 - **`checksum mismatch` on start.** An applied migration was edited. Restore
   the original file and add a new migration for the schema change.
 - **Push is queued.** The ring's maintenance window is closed; the response

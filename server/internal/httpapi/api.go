@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +26,7 @@ import (
 	"github.com/openpatch/server/internal/model"
 	"github.com/openpatch/server/internal/notify"
 	"github.com/openpatch/server/internal/pki"
+	"github.com/openpatch/server/internal/redisx"
 	"github.com/openpatch/server/internal/secret"
 	"github.com/openpatch/server/internal/store"
 	"github.com/openpatch/server/internal/va"
@@ -48,6 +52,11 @@ type API struct {
 	metricsOnce   sync.Once
 	notifier      *notify.Dispatcher
 	feedSync      atomic.Bool
+
+	rdb         *redisx.Client
+	waiters     *agentWaiters
+	resultQueue chan taskResultJob
+	runtimeOnce sync.Once
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
@@ -95,6 +104,14 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		}
 		trust = append(trust, fingerprints...)
 	}
+	var rdb *redisx.Client
+	if cfg.RedisAddr != "" {
+		if client, err := redisx.New(cfg.RedisAddr); err == nil {
+			rdb = client
+		} else {
+			logger.Warn("redis unavailable; presence batching, wakeups and agent rate limits fall back", "error", err)
+		}
+	}
 	api := &API{
 		cfg:           cfg,
 		store:         st,
@@ -109,6 +126,9 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		loginLimiter:  newLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginWindow),
 		events:        events.New(),
 		metrics:       metrics.New(),
+		rdb:           rdb,
+		waiters:       newAgentWaiters(),
+		resultQueue:   make(chan taskResultJob, agentResultsQueueSize),
 	}
 	api.syncer = va.New(cfg, st, logger)
 	api.notifier = notify.New(st, box, logger)
@@ -145,6 +165,7 @@ func (a *API) StartBackgroundWorkers(ctx context.Context) {
 		}
 	}()
 	go a.syncer.Run(ctx)
+	a.startAgentWorkers(ctx)
 }
 
 func (a *API) Routes() http.Handler {
@@ -164,6 +185,7 @@ func (a *API) Routes() http.Handler {
 	// agents never open an inbound listener.
 	mux.HandleFunc("POST /api/v1/agents/register", a.registerAgent)
 	mux.HandleFunc("POST /api/v1/agents/heartbeat", a.heartbeat)
+	mux.HandleFunc("POST /api/v1/agents/sync", a.agentSync)
 	mux.HandleFunc("POST /api/v1/agents/inventory", a.submitInventory)
 	mux.HandleFunc("GET /api/v1/agents/tasks", a.listAgentTasks)
 	mux.HandleFunc("POST /api/v1/agents/tasks/{id}/result", a.completeAgentTask)
@@ -374,8 +396,54 @@ func (a *API) middleware(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if err := decompressRequestBody(r); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_encoding", err.Error())
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// decompressRequestBody transparently decodes gzip or deflate request bodies
+// so agents can compress large inventory and sync payloads.
+func decompressRequestBody(r *http.Request) error {
+	encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
+	if encoding == "" || encoding == "identity" {
+		return nil
+	}
+	switch encoding {
+	case "gzip":
+		reader, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return fmt.Errorf("invalid gzip body: %w", err)
+		}
+		r.Body = &decompressedBody{Reader: reader, closer: reader, original: r.Body}
+		r.ContentLength = -1
+		r.Header.Del("Content-Encoding")
+		return nil
+	case "deflate":
+		reader, err := zlib.NewReader(r.Body)
+		if err != nil {
+			return fmt.Errorf("invalid deflate body: %w", err)
+		}
+		r.Body = &decompressedBody{Reader: reader, closer: reader, original: r.Body}
+		r.ContentLength = -1
+		r.Header.Del("Content-Encoding")
+		return nil
+	default:
+		return fmt.Errorf("unsupported Content-Encoding %q", encoding)
+	}
+}
+
+type decompressedBody struct {
+	io.Reader
+	closer   io.Closer
+	original io.ReadCloser
+}
+
+func (b *decompressedBody) Close() error {
+	_ = b.closer.Close()
+	return b.original.Close()
 }
 
 // ---------------------------------------------------------------------------
@@ -423,12 +491,9 @@ func (a *API) publicBaseURL(r *http.Request) string {
 // ---------------------------------------------------------------------------
 
 func (a *API) healthz(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	if err := a.store.Ping(ctx); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "database_unavailable", err.Error())
-		return
-	}
+	// Liveness only: never depend on PostgreSQL or Redis here. The container
+	// healthcheck runs this while the fleet is busy; readiness with dependency
+	// details is GET /api/v1/health.
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
@@ -611,6 +676,9 @@ func (a *API) registerAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		result.RootCA = certificate.RootCAPEM
 	}
+	if a.rdb != nil && result.AgentSecret != "" {
+		_ = a.rdb.CacheNodeID(r.Context(), agentSecretHash(result.AgentSecret), result.NodeID)
+	}
 	a.publish("nodes.changed", map[string]any{"node_id": result.NodeID, "hostname": req.Hostname, "action": "enrolled"})
 	writeJSON(w, http.StatusCreated, result)
 }
@@ -628,17 +696,64 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := a.store.Heartbeat(r.Context(), secret, req, a.cfg.HeartbeatEvery)
+	nodeID, err := a.resolveAgentNode(r.Context(), secret)
 	if err != nil {
+		if cancelledRequest(w, r) {
+			return
+		}
 		if errors.Is(err, store.ErrUnauthorized) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+			return
+		}
+		a.log.Error("heartbeat resolve agent", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not process heartbeat")
+		return
+	}
+	if req.NodeID != "" && req.NodeID != nodeID {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "node id does not match the agent credential")
+		return
+	}
+	if !a.allowAgentRate(r.Context(), w, nodeID) {
+		return
+	}
+	presence := model.NodePresence{
+		NodeID:         nodeID,
+		Status:         strings.TrimSpace(req.Status),
+		PendingReboot:  req.PendingReboot,
+		IPAddress:      stringValue(req.IPAddress),
+		OSBuild:        stringValue(req.OSBuild),
+		AgentVersion:   stringValue(req.AgentVersion),
+		KernelVersion:  stringValue(req.KernelVersion),
+		AgentPrivilege: stringValue(req.AgentPrivilege),
+		NetworkMode:    stringValue(req.NetworkMode),
+	}
+	if err := a.recordPresence(r.Context(), presence); err != nil {
+		if cancelledRequest(w, r) {
 			return
 		}
 		a.log.Error("heartbeat", "error", err)
 		writeError(w, http.StatusInternalServerError, "database_error", "could not process heartbeat")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	pending, reboot, err := a.store.NodeHeartbeatState(r.Context(), nodeID)
+	if err != nil {
+		if cancelledRequest(w, r) {
+			return
+		}
+		a.log.Error("heartbeat state", "error", err)
+		writeError(w, http.StatusInternalServerError, "database_error", "could not process heartbeat")
+		return
+	}
+	if req.PendingReboot != nil {
+		reboot = *req.PendingReboot
+	}
+	writeJSON(w, http.StatusOK, model.HeartbeatResult{
+		NodeID:               nodeID,
+		ServerTime:           time.Now().UTC(),
+		PendingPatches:       pending,
+		PendingReboot:        reboot,
+		NextHeartbeatSeconds: int(a.cfg.HeartbeatEvery.Seconds()),
+	})
 }
 
 // ---------------------------------------------------------------------------
