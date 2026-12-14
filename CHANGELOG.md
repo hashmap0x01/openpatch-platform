@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-15
+
 ### Added
 
 - Release trust rails (roadmap T0.1): a `release` workflow on `v*` tags builds
@@ -57,6 +59,11 @@ semantic versioning.
 
 ### Fixed
 
+- Android APK installs now launch the PackageInstaller confirmation, post a
+  high-importance notification when Android blocks a background activity start,
+  accept the exported result broadcast and reconcile self-update tasks after
+  the agent restarts, so a completed install is reported as exit 0 instead of
+  `Install status -1`.
 - Vulnerability matching now only creates findings from version-aware sources:
   exact CPE vendor+product for imported advisories, exact package@version for
   OSV, Arch advisories per version; KEV rows are context only. Substring

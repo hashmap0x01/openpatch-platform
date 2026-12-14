@@ -1,5 +1,5 @@
 # OpenPatch developer shortcuts. Run from the repository root.
-VERSION ?= 0.4.0
+VERSION ?= 0.4.1
 LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
