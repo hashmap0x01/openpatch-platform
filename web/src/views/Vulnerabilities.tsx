@@ -155,7 +155,7 @@ export function Vulnerabilities() {
         accessorKey: "fixed_version",
         header: "Fixed in",
         cell: ({ row }) => (
-          <span className="font-mono text-[10px] text-soft">{row.original.fixed_version || "—"}</span>
+          <span className="font-mono text-[10px] text-soft">{row.original.fixed_version || "no fix yet"}</span>
         ),
       },
       {

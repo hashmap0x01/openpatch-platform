@@ -79,6 +79,33 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.Vulnerability) 
 	return err
 }
 
+// InventoryByManager returns installed apps whose package manager matches the
+// supplied source_manager, for feeds that index a single package ecosystem.
+func (s *Store) InventoryByManager(ctx context.Context, manager string) ([]model.InstalledApp, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT ia.id::text, ia.node_id::text, ia.name, ia.version, COALESCE(ia.publisher,''),
+		       COALESCE(ia.source_manager,''), COALESCE(ia.cpe_string,''), COALESCE(ia.ecosystem,''),
+		       ia.install_date, ia.last_scanned
+		FROM installed_apps ia
+		WHERE COALESCE(ia.source_manager,'') = $1 AND ia.version <> ''
+		ORDER BY ia.name
+		LIMIT 10000`, manager)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	apps := []model.InstalledApp{}
+	for rows.Next() {
+		var app model.InstalledApp
+		if err := rows.Scan(&app.ID, &app.NodeID, &app.Name, &app.Version, &app.Publisher,
+			&app.SourceManager, &app.CPE, &app.Ecosystem, &app.InstallDate, &app.LastScanned); err != nil {
+			return nil, err
+		}
+		apps = append(apps, app)
+	}
+	return apps, rows.Err()
+}
+
 // EnrichedVulnerabilityIDs reports which of the given CVE ids already carry
 // fetched OSV detail (a description, a CVSS score or a fixed version). Rows
 // recorded from a bare querybatch answer have none of those, so the next sync
@@ -132,31 +159,32 @@ func (s *Store) ApplyEPSSBatch(ctx context.Context, cves []string, scores []floa
 	return int(tag.RowsAffected()), nil
 }
 
-// RecordOSVFinding upserts a finding that OSV itself confirmed for this exact
-// package@version. Re-finding a previously remediated pair reopens it.
-func (s *Store) RecordOSVFinding(ctx context.Context, nodeID, cveID, appID string) error {
+// RecordFeedFinding upserts a finding confirmed by a version-aware feed for an
+// exact installed app (OSV package@version, Arch security advisory). Re-finding
+// a previously remediated pair reopens it.
+func (s *Store) RecordFeedFinding(ctx context.Context, nodeID, cveID, appID, matchSource string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE node_vulnerabilities
 		   SET status = 'open', remediated_at = NULL,
 		       installed_app_id = COALESCE(NULLIF($3,'')::uuid, installed_app_id),
-		       match_source = 'osv-version'
-		 WHERE node_id = $1::uuid AND cve_id = $2`, nodeID, cveID, appID)
+		       match_source = $4
+		 WHERE node_id = $1::uuid AND cve_id = $2`, nodeID, cveID, appID, matchSource)
 	if err != nil {
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO node_vulnerabilities (node_id, cve_id, installed_app_id, status, match_source)
-		SELECT $1::uuid, $2, NULLIF($3,'')::uuid, 'open', 'osv-version'
+		SELECT $1::uuid, $2, NULLIF($3,'')::uuid, 'open', $4
 		WHERE NOT EXISTS (
 			SELECT 1 FROM node_vulnerabilities WHERE node_id = $1::uuid AND cve_id = $2
-		)`, nodeID, cveID, appID)
+		)`, nodeID, cveID, appID, matchSource)
 	return err
 }
 
-// ReconcileOSVFindings closes OSV findings for one installed app that the
-// latest OSV query for that package@version no longer reports. It never
-// touches findings produced by the CPE path for the same app.
-func (s *Store) ReconcileOSVFindings(ctx context.Context, nodeID, appID string, keepCVEs []string) error {
+// ReconcileFeedFindings closes findings for one installed app that a feed no
+// longer reports for its current version, without touching rows owned by other
+// match paths.
+func (s *Store) ReconcileFeedFindings(ctx context.Context, nodeID, appID, matchSource string, keepCVEs []string) error {
 	if keepCVEs == nil {
 		keepCVEs = []string{}
 	}
@@ -164,9 +192,19 @@ func (s *Store) ReconcileOSVFindings(ctx context.Context, nodeID, appID string, 
 		UPDATE node_vulnerabilities
 		   SET status = 'remediated', remediated_at = now()
 		 WHERE node_id = $1::uuid AND installed_app_id = $2::uuid
-		   AND status = 'open' AND match_source = 'osv-version'
-		   AND NOT (cve_id = ANY($3::text[]))`, nodeID, appID, keepCVEs)
+		   AND status = 'open' AND match_source = $4
+		   AND NOT (cve_id = ANY($3::text[]))`, nodeID, appID, keepCVEs, matchSource)
 	return err
+}
+
+// RecordOSVFinding and ReconcileOSVFindings are the OSV-owned wrappers used by
+// the feed syncer.
+func (s *Store) RecordOSVFinding(ctx context.Context, nodeID, cveID, appID string) error {
+	return s.RecordFeedFinding(ctx, nodeID, cveID, appID, "osv-version")
+}
+
+func (s *Store) ReconcileOSVFindings(ctx context.Context, nodeID, appID string, keepCVEs []string) error {
+	return s.ReconcileFeedFindings(ctx, nodeID, appID, "osv-version", keepCVEs)
 }
 
 func (s *Store) CountVulnerabilities(ctx context.Context) (int, error) {

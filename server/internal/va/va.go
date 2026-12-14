@@ -53,6 +53,7 @@ func (s *Syncer) SyncAll(ctx context.Context) []Result {
 		s.syncKEV(ctx),
 		s.syncEPSS(ctx),
 		s.syncOSV(ctx),
+		s.syncArchASA(ctx),
 	}
 	for _, result := range results {
 		status := "ok"
@@ -354,15 +355,30 @@ func (s *Syncer) syncOSV(ctx context.Context) Result {
 		result.Error = "no packages with a known OSV ecosystem yet"
 		return result
 	}
-	// Deduplicate the same package/version across the fleet.
+	// Deduplicate the same package/version across the fleet. OSV rejects a
+	// whole querybatch with HTTP 400 when any query names an ecosystem it does
+	// not index (Windows and macOS are two such names), so only supported
+	// ecosystems are sent; the skipped ones are reported on the feed row.
 	type queryKey struct{ ecosystem, name, version string }
 	queries := map[queryKey][]model.InstalledApp{}
+	skipped := map[string]bool{}
 	for _, app := range apps {
 		key := queryKey{strings.TrimSpace(app.Ecosystem), app.Name, app.Version}
-		if key.ecosystem == "" {
+		if key.ecosystem == "" || !osvEcosystems[key.ecosystem] {
+			if key.ecosystem != "" {
+				skipped[key.ecosystem] = true
+			}
 			continue
 		}
 		queries[key] = append(queries[key], app)
+	}
+	if len(skipped) > 0 {
+		names := make([]string, 0, len(skipped))
+		for name := range skipped {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		result.Error = "OSV has no feed for: " + strings.Join(names, ", ")
 	}
 	if len(queries) == 0 {
 		result.OK = true
@@ -613,8 +629,11 @@ func osvCVE(v *osvVuln) string {
 			return alias
 		}
 	}
-	if strings.HasPrefix(v.ID, "CVE-") {
-		return v.ID
+	// Debian OSV ids embed the CVE number: DEBIAN-CVE-2026-57432 is
+	// CVE-2026-57432. Store the canonical CVE id so KEV and EPSS, both keyed by
+	// CVE id, join the row.
+	if rest, ok := strings.CutPrefix(v.ID, "DEBIAN-CVE-"); ok && rest != "" {
+		return "CVE-" + rest
 	}
 	return v.ID
 }
@@ -783,4 +802,195 @@ func timePtr(value time.Time) *time.Time {
 		return nil
 	}
 	return &value
+}
+
+// osvEcosystems are the OSV ecosystems the syncer may query. Anything else
+// makes OSV reject the whole batch with HTTP 400.
+var osvEcosystems = map[string]bool{
+	"Debian": true, "Ubuntu": true, "Alpine": true, "Red Hat": true,
+	"Rocky Linux": true, "AlmaLinux": true, "Homebrew": true,
+}
+
+type archIssue struct {
+	Name     string   `json:"name"`
+	Packages []string `json:"packages"`
+	Status   string   `json:"status"`
+	Severity string   `json:"severity"`
+	Type     string   `json:"type"`
+	Affected string   `json:"affected"`
+	Fixed    string   `json:"fixed"`
+	Issues   []string `json:"issues"`
+}
+
+// syncArchASA maps the Arch Linux security tracker onto installed pacman
+// packages. OSV does not index Arch, so without this feed an Arch endpoint
+// reports zero findings. A finding is only created when the advisory names a
+// fixed version that is newer than the installed package.
+func (s *Syncer) syncArchASA(ctx context.Context) Result {
+	result := Result{Feed: "arch_asa"}
+	body, err := s.get(ctx, s.cfg.ArchASAEndpoint)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	defer body.Close()
+	var issues []archIssue
+	if err := json.NewDecoder(io.LimitReader(body, 32<<20)).Decode(&issues); err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	apps, err := s.store.InventoryByManager(ctx, "pacman")
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	if len(apps) == 0 {
+		result.OK = true
+		return result
+	}
+	byPkg := map[string][]model.InstalledApp{}
+	for _, app := range apps {
+		byPkg[app.Name] = append(byPkg[app.Name], app)
+	}
+	found := map[string]map[string]bool{}
+	for _, issue := range issues {
+		fixed := strings.TrimSpace(issue.Fixed)
+		if fixed == "" {
+			continue
+		}
+		var cves []string
+		for _, id := range issue.Issues {
+			id = strings.TrimSpace(id)
+			if strings.HasPrefix(id, "CVE-") {
+				cves = append(cves, id)
+			}
+		}
+		if len(cves) == 0 {
+			continue
+		}
+		description := truncate(fmt.Sprintf(
+			"Arch Linux security issue %s (%s, status %s). Packages: %s. Affected: %s. Fixed: %s.",
+			issue.Name, issue.Type, issue.Status, strings.Join(issue.Packages, ", "),
+			strings.TrimSpace(issue.Affected), fixed), 1800)
+		severity := archSeverity(issue.Severity)
+		for _, pkg := range issue.Packages {
+			pkg = strings.TrimSpace(pkg)
+			for _, app := range byPkg[pkg] {
+				if !archVersionLess(app.Version, fixed) {
+					continue
+				}
+				for _, cve := range cves {
+					record := model.Vulnerability{
+						CVEID:        cve,
+						Severity:     severity,
+						Description:  description,
+						AffectedCPE:  cpeFor("arch", pkg),
+						FixedVersion: fixed,
+						Source:       "arch_asa",
+					}
+					if err := s.store.UpsertVulnerability(ctx, record); err != nil {
+						s.log.Warn("arch advisory upsert failed", "cve", cve, "error", err)
+						continue
+					}
+					if err := s.store.RecordFeedFinding(ctx, app.NodeID, cve, app.ID, "arch-asa"); err != nil {
+						s.log.Warn("arch finding failed", "cve", cve, "node", app.NodeID, "error", err)
+						continue
+					}
+					if found[app.ID] == nil {
+						found[app.ID] = map[string]bool{}
+					}
+					found[app.ID][cve] = true
+					result.Records++
+				}
+			}
+		}
+	}
+	for _, app := range apps {
+		keep := make([]string, 0, len(found[app.ID]))
+		for cve := range found[app.ID] {
+			keep = append(keep, cve)
+		}
+		if err := s.store.ReconcileFeedFindings(ctx, app.NodeID, app.ID, "arch-asa", keep); err != nil {
+			s.log.Warn("arch reconcile failed", "node", app.NodeID, "app", app.Name, "error", err)
+		}
+	}
+	result.OK = true
+	return result
+}
+
+func archSeverity(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "critical":
+		return "critical"
+	case "high":
+		return "high"
+	case "low":
+		return "low"
+	case "medium":
+		return "medium"
+	}
+	return "medium"
+}
+
+// archVersionLess compares two Arch package versions (epoch, release, pkgrel)
+// by numeric runs, which is enough to answer "is the installed package older
+// than the advisory's fixed version".
+func archVersionLess(installed, fixed string) bool {
+	installedEpoch, installedRest := archEpoch(installed)
+	fixedEpoch, fixedRest := archEpoch(fixed)
+	if installedEpoch != fixedEpoch {
+		return installedEpoch < fixedEpoch
+	}
+	left, right := versionTuple(installedRest), versionTuple(fixedRest)
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	n := len(left)
+	if len(right) > n {
+		n = len(right)
+	}
+	for i := 0; i < n; i++ {
+		var l, r int64
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		if l != r {
+			return l < r
+		}
+	}
+	return false
+}
+
+func versionTuple(value string) []int64 {
+	var out []int64
+	var cur int64
+	inNumber := false
+	for _, r := range value {
+		if r >= '0' && r <= '9' {
+			cur = cur*10 + int64(r-'0')
+			inNumber = true
+			continue
+		}
+		if inNumber {
+			out = append(out, cur)
+			cur = 0
+			inNumber = false
+		}
+	}
+	if inNumber {
+		out = append(out, cur)
+	}
+	return out
+}
+
+func archEpoch(value string) (int64, string) {
+	if idx := strings.Index(value, ":"); idx > 0 {
+		if epoch, err := strconv.ParseInt(value[:idx], 10, 64); err == nil {
+			return epoch, value[idx+1:]
+		}
+	}
+	return 0, value
 }

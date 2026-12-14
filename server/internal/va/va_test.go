@@ -78,3 +78,32 @@ func TestOSVFixedVersionUsesDistroHint(t *testing.T) {
 		t.Fatalf("osvFixedVersion = %q, want the Debian:12 fix", got)
 	}
 }
+
+func TestOSVCVECanonicalisesDebianIDs(t *testing.T) {
+	v := &osvVuln{ID: "DEBIAN-CVE-2026-57432"}
+	if got := osvCVE(v); got != "CVE-2026-57432" {
+		t.Fatalf("osvCVE = %q, want CVE-2026-57432", got)
+	}
+	withAlias := &osvVuln{ID: "DEBIAN-CVE-2026-1", Aliases: []string{"CVE-2026-9999"}}
+	if got := osvCVE(withAlias); got != "CVE-2026-9999" {
+		t.Fatalf("osvCVE alias = %q, want the alias", got)
+	}
+}
+
+func TestArchVersionLess(t *testing.T) {
+	cases := []struct {
+		installed, fixed string
+		want             bool
+	}{
+		{"9.0.1224-1", "9.0.1225-1", true},
+		{"9.0.1225-1", "9.0.1224-1", false},
+		{"9.0.1225-1", "9.0.1225-1", false},
+		{"1:2.0-1", "2.1-1", false}, // epoch 1 beats epoch 0
+		{"8.14.1-2", "8.15.0-1", true},
+	}
+	for _, tc := range cases {
+		if got := archVersionLess(tc.installed, tc.fixed); got != tc.want {
+			t.Errorf("archVersionLess(%q, %q) = %v, want %v", tc.installed, tc.fixed, got, tc.want)
+		}
+	}
+}

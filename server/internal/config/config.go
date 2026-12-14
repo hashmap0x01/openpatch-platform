@@ -56,6 +56,7 @@ type Config struct {
 	OSVEndpoint      string
 	KEVEndpoint      string
 	EPSSEndpoint     string
+	ArchASAEndpoint  string
 	OllamaEndpoint   string
 	OllamaModel      string
 	OllamaAPIKey     string
@@ -107,6 +108,7 @@ func Load() Config {
 		OSVEndpoint:      env("OPENPATCH_OSV_URL", "https://api.osv.dev"),
 		KEVEndpoint:      env("OPENPATCH_KEV_URL", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"),
 		EPSSEndpoint:     env("OPENPATCH_EPSS_URL", "https://epss.cyentia.com/epss_scores-current.csv.gz"),
+		ArchASAEndpoint:  env("OPENPATCH_ARCH_ASA_URL", "https://security.archlinux.org/issues/all.json"),
 		OllamaEndpoint:   strings.TrimRight(env("OPENPATCH_OLLAMA_URL", ""), "/"),
 		OllamaModel:      env("OPENPATCH_OLLAMA_MODEL", "llama3.2"),
 		OllamaAPIKey:     env("OPENPATCH_OLLAMA_API_KEY", ""),
