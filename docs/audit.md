@@ -128,12 +128,14 @@ Fixed in this review:
   says `unavailable` and logs the detail server-side.
 - The runtime image was on Alpine 3.20; it is now on a supported 3.23.
 - Live updates and Prometheus metrics were absent; both are implemented.
+- The repository had no tags or releases; `v0.3.0` is now tagged with release
+  notes, and the build, CodeQL and Dependabot runs on `main` are green.
 
 Still worth doing:
 
-- Add a tag and GitHub release per version (the repository has no releases yet).
-- Keep Dependabot enabled for Go, npm, Cargo, Docker and Actions.
-- Add a CodeQL or `govulncheck` job once the dependency surface is stable.
+- Keep Dependabot enabled for Go, npm, Cargo, Docker and Actions (it is now
+  configured; semver-major bumps are left for a reviewed migration branch).
+- Add a `govulncheck` job once the dependency surface is stable.
 - Run the Windows and macOS agents on real hardware before claiming full
   cross-platform patch coverage.
 
