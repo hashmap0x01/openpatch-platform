@@ -44,8 +44,27 @@ class AgentService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             val taskId = intent.getStringExtra("task_id").orEmpty()
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-            val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+            val message = (intent.getCharSequenceExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.toString()
+                ?: intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)).orEmpty()
             if (taskId.isBlank()) return
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                // -1 is not a failure: PackageInstaller hands back the
+                // confirmation Intent the device user has to accept. Launch it
+                // and wait; the final SUCCESS/FAILURE arrives on this receiver.
+                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                }
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { startActivity(confirm) }
+                        .onSuccess { AgentConfig.note(this@AgentService, "Waiting for the install confirmation on screen") }
+                        .onFailure { AgentConfig.note(this@AgentService, "Open the app to confirm the install: ${it.message}") }
+                }
+                return
+            }
             val installed = status == PackageInstaller.STATUS_SUCCESS
             Thread {
                 runCatching {
@@ -70,7 +89,10 @@ class AgentService : Service() {
         createChannel()
         val filter = IntentFilter(INSTALL_RESULT)
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(installReceiver, filter, RECEIVER_NOT_EXPORTED)
+            // PackageInstaller and the system installer UI send the result
+            // broadcast, so the receiver must accept other apps' broadcasts;
+            // the PendingIntent targets this package explicitly.
+            registerReceiver(installReceiver, filter, RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(installReceiver, filter)
