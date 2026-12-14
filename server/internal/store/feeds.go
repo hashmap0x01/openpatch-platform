@@ -79,14 +79,19 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.Vulnerability) 
 	return err
 }
 
-// ExistingVulnerabilityIDs reports which of the given CVE ids are already in
-// the catalog, so the OSV syncer only downloads detail documents it still needs.
-func (s *Store) ExistingVulnerabilityIDs(ctx context.Context, cves []string) (map[string]bool, error) {
+// EnrichedVulnerabilityIDs reports which of the given CVE ids already carry
+// fetched OSV detail (a description, a CVSS score or a fixed version). Rows
+// recorded from a bare querybatch answer have none of those, so the next sync
+// downloads their detail document.
+func (s *Store) EnrichedVulnerabilityIDs(ctx context.Context, cves []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(cves) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT cve_id FROM vulnerabilities WHERE cve_id = ANY($1::text[])`, cves)
+	rows, err := s.pool.Query(ctx, `
+		SELECT cve_id FROM vulnerabilities
+		WHERE cve_id = ANY($1::text[])
+		  AND (COALESCE(description,'') <> '' OR cvss_v3_score IS NOT NULL OR COALESCE(fixed_version,'') <> '')`, cves)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -250,6 +251,9 @@ type osvVuln struct {
 	DatabaseSpecific struct {
 		Severity string `json:"severity"`
 	} `json:"database_specific"`
+	EcosystemSpecific struct {
+		Urgency string `json:"urgency"`
+	} `json:"ecosystem_specific"`
 	Affected []struct {
 		Package struct {
 			Name      string `json:"name"`
@@ -319,7 +323,7 @@ const osvQueryChunk = 1000
 // osvMaxDetailFetches bounds how many detail documents one sync downloads.
 // Findings are recorded from the querybatch answer either way; detail fetches
 // only enrich the catalog row (description, severity, fixed version).
-const osvMaxDetailFetches = 400
+const osvMaxDetailFetches = 800
 
 func (s *Syncer) syncOSV(ctx context.Context) Result {
 	result := Result{Feed: "osv"}
@@ -459,10 +463,10 @@ func (s *Syncer) syncOSV(ctx context.Context) Result {
 		}
 	}
 	if len(lookup) > 0 {
-		if found, err := s.store.ExistingVulnerabilityIDs(ctx, lookup); err == nil {
+		if found, err := s.store.EnrichedVulnerabilityIDs(ctx, lookup); err == nil {
 			existing = found
 		} else {
-			s.log.Warn("osv existing lookup failed", "error", err)
+			s.log.Warn("osv enrichment lookup failed", "error", err)
 		}
 	}
 	var fetch []string
@@ -536,7 +540,7 @@ func (s *Syncer) syncOSV(ctx context.Context) Result {
 				Source:      "osv",
 			}
 			if vuln != nil {
-				record.Severity = osvSeverity(vuln)
+				record.Severity, record.CVSSV3Score = osvSeverityFor(vuln)
 				record.Description = truncate(strings.TrimSpace(vuln.Summary+" "+vuln.Details), 1800)
 				record.FixedVersion = osvFixedVersion(vuln, key.name, key.ecosystem, key.version)
 				record.PublishedAt = parseOSVTime(vuln.Published)
@@ -612,7 +616,113 @@ func osvSeverity(v *osvVuln) string {
 	if strings.Contains(raw, "LOW") {
 		return "low"
 	}
-	return "medium"
+	return ""
+}
+
+// osvSeverityFor returns the triage severity of a record: a CVSS v3 vector when
+// OSV ships one, then Debian's urgency, then database_specific, else medium.
+// It also returns the CVSS base score when a vector was present.
+func osvSeverityFor(v *osvVuln) (string, float64) {
+	for _, sev := range v.Severity {
+		if !strings.EqualFold(sev.Type, "CVSS_V3") {
+			continue
+		}
+		if score, ok := cvss3BaseScore(sev.Score); ok {
+			return severityForScore(score), score
+		}
+	}
+	if s := severityFromUrgency(v.EcosystemSpecific.Urgency); s != "" {
+		return s, 0
+	}
+	if s := osvSeverity(v); s != "" {
+		return s, 0
+	}
+	return "medium", 0
+}
+
+func severityFromUrgency(urgency string) string {
+	switch strings.ToLower(strings.TrimSpace(urgency)) {
+	case "emergency":
+		return "critical"
+	case "high":
+		return "high"
+	case "medium":
+		return "medium"
+	case "low":
+		return "low"
+	}
+	return ""
+}
+
+func severityForScore(score float64) string {
+	switch {
+	case score >= 9.0:
+		return "critical"
+	case score >= 7.0:
+		return "high"
+	case score >= 4.0:
+		return "medium"
+	default:
+		return "low"
+	}
+}
+
+// cvss3BaseScore computes the CVSS v3.0/3.1 base score from a vector string.
+// Only the base metrics are needed; temporal and environmental are not part of
+// an OSV severity entry.
+func cvss3BaseScore(vector string) (float64, bool) {
+	parts := strings.Split(strings.TrimSpace(vector), "/")
+	if len(parts) < 3 || !strings.HasPrefix(parts[0], "CVSS:3") {
+		return 0, false
+	}
+	m := map[string]string{}
+	for _, part := range parts[1:] {
+		key, value, ok := strings.Cut(part, ":")
+		if ok {
+			m[key] = value
+		}
+	}
+	avWeights := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
+	acWeights := map[string]float64{"L": 0.77, "H": 0.44}
+	uiWeights := map[string]float64{"N": 0.85, "R": 0.62}
+	ciaWeights := map[string]float64{"H": 0.56, "L": 0.22, "N": 0}
+	av, ok1 := avWeights[m["AV"]]
+	ac, ok2 := acWeights[m["AC"]]
+	ui, ok3 := uiWeights[m["UI"]]
+	c, ok4 := ciaWeights[m["C"]]
+	i, ok5 := ciaWeights[m["I"]]
+	a, ok6 := ciaWeights[m["A"]]
+	scope := m["S"]
+	ok7 := scope != ""
+	scopeChanged := scope == "C"
+	prWeights := map[string]float64{"N": 0.85, "L": 0.62, "H": 0.27}
+	if scopeChanged {
+		prWeights = map[string]float64{"N": 0.85, "L": 0.68, "H": 0.5}
+	}
+	pr, ok8 := prWeights[m["PR"]]
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 {
+		return 0, false
+	}
+	iss := 1 - (1-c)*(1-i)*(1-a)
+	var impact float64
+	if scopeChanged {
+		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
+	} else {
+		impact = 6.42 * iss
+	}
+	if impact <= 0 {
+		return 0, true
+	}
+	exploitability := 8.22 * av * ac * pr * ui
+	raw := impact + exploitability
+	if scopeChanged {
+		raw *= 1.08
+	}
+	if raw > 10 {
+		raw = 10
+	}
+	// Roundup as defined by the CVSS v3.1 specification: ceiling to one decimal.
+	return math.Ceil(raw*10-1e-9) / 10, true
 }
 
 func parseOSVTime(raw string) *time.Time {
