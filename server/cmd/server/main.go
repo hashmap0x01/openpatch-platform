@@ -21,6 +21,7 @@ import (
 	"github.com/openpatch/server/internal/httpapi"
 	"github.com/openpatch/server/internal/migrate"
 	"github.com/openpatch/server/internal/store"
+	"github.com/openpatch/server/internal/version"
 )
 
 func main() {
@@ -33,6 +34,10 @@ func main() {
 	}
 	if command == "healthcheck" {
 		os.Exit(runHealthcheck())
+	}
+	if command == "version" || command == "--version" || command == "-v" {
+		fmt.Println(version.String())
+		return
 	}
 	if command == "--screenshot" {
 		if len(os.Args) < 3 {

@@ -91,17 +91,21 @@ type NodeVuln struct {
 }
 
 type Vulnerability struct {
-	CVEID        string     `json:"cve_id"`
-	CVSSV3Score  float64    `json:"cvss_v3_score"`
-	EPSSScore    float64    `json:"epss_score"`
-	Severity     string     `json:"severity"`
-	Description  string     `json:"description"`
-	AffectedCPE  string     `json:"affected_cpe"`
-	FixedVersion string     `json:"fixed_version"`
-	IsCisaKEV    bool       `json:"is_cisa_kev"`
-	PublishedAt  *time.Time `json:"published_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	CVEID        string  `json:"cve_id"`
+	CVSSV3Score  float64 `json:"cvss_v3_score"`
+	EPSSScore    float64 `json:"epss_score"`
+	Severity     string  `json:"severity"`
+	Description  string  `json:"description"`
+	AffectedCPE  string  `json:"affected_cpe"`
+	FixedVersion string  `json:"fixed_version"`
+	IsCisaKEV    bool    `json:"is_cisa_kev"`
+	// Source records where a catalog row came from. Only 'osv' (queried for an
+	// exact package@version) and 'imported' rows with a fixed_version may
+	// create a finding; 'cisa_kev' is exploitation context, not a version match.
+	Source      string     `json:"source"`
+	PublishedAt *time.Time `json:"published_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type PatchCache struct {
