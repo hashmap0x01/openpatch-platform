@@ -46,7 +46,7 @@ next changes.
 | MFA/TOTP | **Added in 0.4.0** | RFC 6238, recovery codes, login challenges, sealed secrets |
 | Signed outbound webhooks | **Added in 0.4.0** | `patch.failed` and `rollout.paused`, HMAC-SHA256, retries, delivery log |
 | OIDC/SAML SSO | **Missing** | Local password, LDAP and TOTP are available |
-| Android endpoint agent | **Added in 0.4.0, with limits** | Inventory and VA; managed APK installs; OS updates are guided, not silent |
+| Android endpoint agent | **Added in 0.4.0, tested (phone + TV)** | Inventory and 11 hardening checks (no CVE feed for Android packages); APK installs via PackageInstaller with on-device approval; OS updates guided, not silent |
 | Proxmox / VM one-command install | **Done, tested (package path)** | Unattended `.deb` install verified on PVE 9.3.1 + Debian 13; Docker path inside LXC not yet run |
 | Debian package (`make deb`) | **Done, tested** | Server, dashboard, migrations, agents, PostgreSQL/Redis setup and systemd unit |
 | Scoped API tokens | **Missing** | One admin token, or a user session |

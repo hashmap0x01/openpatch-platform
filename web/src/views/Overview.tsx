@@ -37,7 +37,7 @@ export function Overview() {
     const passed = checks.filter((c) => c.status === "pass").length;
     const compliance = checks.length ? (passed / checks.length) * 100 : 0;
     const enrolled = nodes.filter((n) => n.enrolled).length;
-    const userMode = nodes.filter((n) => n.enrolled && n.agent_privilege === "user").length;
+    const userMode = nodes.filter((n) => n.enrolled && n.agent_privilege === "user" && n.os_type !== "android").length;
     return { online, offline, missing, critical, kev, compliance, enrolled, userMode, checks: checks.length };
   }, [nodes, totals]);
 

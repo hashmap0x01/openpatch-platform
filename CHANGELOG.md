@@ -22,9 +22,35 @@ semantic versioning.
   DevScripts `ct/openpatch.sh`, `install/openpatch-install.sh` and
   `json/openpatch.json`, plus the review and testing steps.
 - arm64 Debian package build alongside amd64.
+- Android APK delivery: uploading an `.apk` to Local patch cache with
+  `os_type=android` creates a pending patch on every enrolled Android endpoint;
+  approve/push and the agent hands it to PackageInstaller for on-device
+  confirmation (`android_patches_created` in the upload response).
+- Arch Linux vulnerability coverage from the Arch security advisories
+  (`security.archlinux.org`), version-gated against installed pacman packages.
+- CVSS v3 base scoring from OSV severity vectors, with Debian urgency fallback,
+  so findings carry critical/high/medium/low instead of a flat "medium".
+
+### Changed
+
+- Android endpoints are labelled `hardening` instead of the amber `no root`
+  warning, which is expected for an Android app; the console states that APK
+  installs need on-device approval and OS updates are manual. README and
+  android/README describe Android as inventory + hardening, not VA/patching.
 
 ### Fixed
 
+- Vulnerability matching now only creates findings from version-aware sources:
+  exact CPE vendor+product for imported advisories, exact package@version for
+  OSV, Arch advisories per version; KEV rows are context only. Substring
+  matching had produced 569 cross-vendor findings on a live fleet.
+- OSV sync queries every package (1000-key batches) instead of 250, parses
+  fixed versions for the installed Debian release, canonicalises
+  `DEBIAN-CVE-*` ids to `CVE-*` so KEV/EPSS join, and applies the full EPSS
+  file. Manual feed sync now returns 202 and runs in the background because it
+  exceeds the HTTP write timeout.
+- OSV ecosystem allowlist: Windows and macOS are not valid OSV ecosystems and
+  made the whole batch fail; they are skipped and reported on the feed row.
 - The package post-install step now defers service startup when the
   community-scripts helper installs with `SYSTEMD_OFFLINE=1`, so an
   unprivileged LXC install no longer fails its health wait.

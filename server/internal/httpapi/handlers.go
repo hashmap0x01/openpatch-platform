@@ -652,9 +652,25 @@ func (a *API) uploadPatchCache(w http.ResponseWriter, r *http.Request) {
 	if attachErr != nil {
 		a.log.Warn("attach uploaded cache", "error", attachErr)
 	}
+	// Android has no package-manager update feed, so an uploaded APK becomes a
+	// pending patch for every enrolled Android endpoint; the agent hands it to
+	// PackageInstaller and the device user confirms the install.
+	androidPatches := 0
+	if strings.EqualFold(osType, "android") {
+		created, createErr := a.store.CreateAndroidAPKPatch(r.Context(), id, packageName, version, advisory)
+		if createErr != nil {
+			a.log.Warn("create android apk patches", "error", createErr)
+		} else {
+			androidPatches = created
+			if created > 0 {
+				a.publish("patches.changed", map[string]any{"action": "apk_uploaded", "package": packageName})
+			}
+		}
+	}
 	a.publish("cache.changed", map[string]any{"action": "uploaded", "cache_id": id})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"cache": item, "id": id, "patches_attached": attached,
+		"android_patches_created": androidPatches,
 	})
 }
 

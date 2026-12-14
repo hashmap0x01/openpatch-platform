@@ -12,7 +12,9 @@ tasks.
   agent secret in private app storage, and starts protection.
 - **Inventory**: installed packages (name, version, package id), OS version,
   build id, kernel, architecture and local IPv4. Up to 800 packages.
-- **Live VA checks**:
+- **Hardening checks (device posture, not app CVE scanning)** — Android app
+  packages are not indexed by any free CVE feed, so an Android endpoint reports
+  zero vulnerability findings by design; these checks are its security signal:
   - screen lock configured
   - storage encryption active
   - security patch level younger than 120 days
@@ -25,9 +27,13 @@ tasks.
   - not an emulator
 - **Heartbeat and remote tasks**: the service polls every 60 seconds, reports
   results, survives reboot, and posts a low-priority ongoing notification.
-- **Managed APK installs**: when the server sends an APK artifact, the agent
-  downloads it with its own secret and hands it to Android's PackageInstaller.
-  The user approves the install dialog.
+- **Managed APK installs**: upload an `.apk` to **Local patch cache** on the
+  server with `os_type=android`, the package id and the version — the server
+  creates a pending patch on every enrolled Android endpoint. Approve and push
+  it, the agent downloads the file with its own secret and hands it to
+  Android's PackageInstaller, and the device user confirms the install dialog.
+  The "install unknown apps" permission for OpenPatch Agent is requested once
+  (the agent opens the settings screen and reports exit 22 until it is on).
 - **Guided system updates**: Android does not let an ordinary app install OS
   updates silently. For OS patch tasks the agent opens Settings → System update
   and reports why it could not complete the task. Silent OS updates require
@@ -64,7 +70,8 @@ signing keys.
 3. Enter the server address (for example `http://192.168.1.10:3000`), paste the
    token and confirm the device name.
 4. Tap **Enroll this device**. The endpoint appears under **Endpoints** with OS
-   `Android`, its app inventory and its hardening checks.
+   `Android`, its app inventory and its hardening checks. The console labels it
+   `hardening`: Android agents run without root by design and never need it.
 5. Optional: tap **Enable device protection** to activate the device
    administrator, and allow notifications so the ongoing service notice is
    visible.
