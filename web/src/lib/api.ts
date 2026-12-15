@@ -510,6 +510,31 @@ export async function runPipelineTest(nodeId: string, action: "install" | "rollb
   });
 }
 
+export interface RebootResult {
+  queued: boolean;
+  already_queued: boolean;
+  task_id: string;
+  within_window: boolean;
+  next_window?: string | null;
+  scheduled_for?: string;
+  delay_seconds?: number;
+  reason?: string;
+  message?: string;
+}
+
+export async function rebootNode(
+  nodeId: string,
+  options?: { runNow?: boolean; reason?: string },
+): Promise<RebootResult> {
+  return request<RebootResult>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/reboot`, {
+    method: "POST",
+    body: JSON.stringify({
+      run_now: options?.runNow ?? false,
+      reason: options?.reason ?? "",
+    }),
+  });
+}
+
 export interface RingInput {
   name: string;
   priority_order: number;

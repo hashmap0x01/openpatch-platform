@@ -12,6 +12,7 @@ import {
   Loader2,
   Monitor,
   Package,
+  Power,
   RefreshCw,
   RotateCcw,
   Search,
@@ -36,8 +37,9 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { askCopilot, loadNode, moveNodesToRing, patchAction, runPipelineTest } from "@/lib/api";
+import { askCopilot, loadNode, moveNodesToRing, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
 import {
+  fmtDateTime,
   humanStatus,
   osLabel,
   pct,
@@ -54,6 +56,7 @@ import {
   Drawer,
   EmptyState,
   KeyValue,
+  Modal,
   ProgressBar,
   SearchBox,
   Tabs,
@@ -581,6 +584,11 @@ function EndpointDrawer({
   const [selected, setSelected] = useState<string[]>([]);
   const [busyTest, setBusyTest] = useState<string | null>(null);
   const [selfTestOpen, setSelfTestOpen] = useState<boolean | null>(null);
+  const [rebootOpen, setRebootOpen] = useState(false);
+  const [rebootNow, setRebootNow] = useState(false);
+  const [rebootReason, setRebootReason] = useState("");
+  const [rebootBusy, setRebootBusy] = useState(false);
+  const [rebootError, setRebootError] = useState<string | null>(null);
   const fleet = useFleet();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -590,6 +598,10 @@ function EndpointDrawer({
       setForceNow(false);
       setSelected([]);
       setSelfTestOpen(null);
+      setRebootOpen(false);
+      setRebootNow(false);
+      setRebootReason("");
+      setRebootError(null);
     }
   }, [open, node?.id]);
 
@@ -625,6 +637,39 @@ function EndpointDrawer({
     node.enrolled && node.os_type !== "android" && !latestTest && regularPatches.length === 0,
   );
   const showSelfTest = selfTestOpen ?? autoOpenSelfTest;
+  const ring = fleet.snapshot.rings.find((item) => item.id === node.ring_id);
+
+  const openRebootModal = () => {
+    setRebootError(null);
+    setRebootNow(false);
+    setRebootReason("");
+    setRebootOpen(true);
+  };
+
+  const dispatchReboot = async () => {
+    setRebootBusy(true);
+    setRebootError(null);
+    try {
+      const result = await rebootNode(node.id, { runNow: rebootNow, reason: rebootReason.trim() });
+      toast.push(
+        result.already_queued ? "Reboot already queued" : "Reboot requested",
+        result.message || "The endpoint will report the task result and then restart.",
+        "success",
+      );
+      setRebootOpen(false);
+      setRebootNow(false);
+      setRebootReason("");
+      for (const delay of [3_000, 8_000, 15_000, 30_000, 60_000]) {
+        window.setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        }, delay);
+      }
+    } catch (error) {
+      setRebootError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRebootBusy(false);
+    }
+  };
 
   const toggleSelected = (patchID: string) => {
     setSelected((current) =>
@@ -668,6 +713,7 @@ function EndpointDrawer({
   };
 
   return (
+    <>
     <Drawer
       open={open}
       onClose={onClose}
@@ -740,13 +786,23 @@ function EndpointDrawer({
         {tab === "overview" && (
           <div className="space-y-4">
             {node.pending_reboot && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2.5">
+              <div className="flex flex-wrap items-start gap-2.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2.5">
                 <Clock className="mt-0.5 h-4 w-4 text-amber" />
-                <div className="text-[11.5px] leading-relaxed text-soft">
+                <div className="min-w-0 flex-1 text-[11.5px] leading-relaxed text-soft">
                   <span className="font-semibold text-amber">A reboot is pending.</span> The last patch cycle
-                  left a reboot marker. The ring policy decides whether to reboot automatically, prompt the
-                  user or wait.
+                  left a reboot marker. Request a reboot to finish the update; it is queued for the ring&apos;s next
+                  maintenance window unless Reboot now is selected.
                 </div>
+                {node.os_type !== "android" &&
+                  (ring?.reboot_policy === "never" ? (
+                    <span className="shrink-0 self-center text-[10px] text-muted">
+                      Ring policy is never reboot — change it in Patch rings.
+                    </span>
+                  ) : (
+                    <button className="btn-primary h-8 shrink-0" onClick={openRebootModal}>
+                      <Power className="h-3.5 w-3.5" /> Reboot endpoint
+                    </button>
+                  ))}
               </div>
             )}
             {node.enrolled && node.os_type !== "android" && node.agent_privilege === "user" && (
@@ -1093,6 +1149,78 @@ function EndpointDrawer({
         {tab === "ai" && <AiBrief node={node} />}
       </div>
     </Drawer>
+
+    <Modal
+      open={rebootOpen}
+      onClose={() => {
+        if (!rebootBusy) setRebootOpen(false);
+      }}
+      title="Reboot endpoint"
+      subtitle={`${node.hostname} will restart and any open sessions will be interrupted.`}
+      footer={
+        <>
+          <button className="btn" onClick={() => setRebootOpen(false)} disabled={rebootBusy}>
+            Cancel
+          </button>
+          <button className="btn-primary" onClick={() => void dispatchReboot()} disabled={rebootBusy}>
+            {rebootBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
+            Request reboot
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="rounded-lg border border-amber/25 bg-amber/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-amber">
+          This queues a REBOOT task for <span className="font-medium">{node.hostname}</span>{" "}
+          ({node.os_version || node.os_type}). The agent reports the task result and then restarts the endpoint;
+          the request and task are audited.
+        </div>
+        <label className="flex items-start gap-2 text-[11px] text-soft">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]"
+            checked={rebootNow}
+            onChange={(event) => setRebootNow(event.target.checked)}
+          />
+          <span>
+            <span className="font-medium text-ink">Reboot now</span> — override the maintenance window
+            <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted">
+              {ring?.reboot_policy === "never"
+                ? "This ring's reboot policy is never; the server will reject the request until you change it in Patch rings."
+                : rebootNow
+                  ? "The restart is scheduled immediately after the agent reports the task result."
+                  : `Otherwise it is queued for the ring's next maintenance window${
+                      ring?.within_window
+                        ? " (the window is open now)"
+                        : ring?.next_window
+                          ? ` (${fmtDateTime(ring.next_window)})`
+                          : ""
+                    }.`}
+            </span>
+          </span>
+        </label>
+        <div>
+          <label className="label" htmlFor="reboot-reason">
+            Reason (optional)
+          </label>
+          <input
+            id="reboot-reason"
+            className="input mt-1"
+            value={rebootReason}
+            maxLength={200}
+            onChange={(event) => setRebootReason(event.target.value)}
+            placeholder="Kernel update finished"
+          />
+          <p className="mt-1 text-[9.5px] text-muted">Shown in the audit trail and the task ledger.</p>
+        </div>
+        {rebootError && (
+          <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">
+            {rebootError}
+          </div>
+        )}
+      </div>
+    </Modal>
+    </>
   );
 }
 

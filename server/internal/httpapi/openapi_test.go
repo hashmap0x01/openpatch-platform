@@ -147,6 +147,8 @@ func TestOpenAPIDocumentHasFlowsAndExamples(t *testing.T) {
 		{"/api/v1/nodes", "get", "response"},
 		{"/api/v1/patches/{id}/actions", "post", "request"},
 		{"/api/v1/patches/{id}/actions", "post", "response"},
+		{"/api/v1/nodes/{id}/reboot", "post", "request"},
+		{"/api/v1/nodes/{id}/reboot", "post", "response"},
 		{"/api/v1/tokens", "post", "request"},
 	} {
 		if !hasExamples(check.path, check.method, check.where) {

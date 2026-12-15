@@ -44,7 +44,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Embedded APT/RPM mirror proxy | **Missing** | See priority 1 |
 | macOS `.pkg` cache / Installomator / PPPC export | **Missing** | See priority 2 |
 | Winget manifest sync and silent install | **Missing** | Inventory via `winget export` only |
-| Automatic reboot / user deferral dialog | **Missing** | Policy is stored and reboot state reported; reboot stays manual |
+| Reboot on operator request / automatic reboot or user deferral dialog | **Partly added in Unreleased** | **Reboot endpoint** button only when `pending_reboot` is reported: queues a `REBOOT` task, respects ring `reboot_policy` (`never` rejects) and maintenance windows, explicit **Reboot now** override, audited; agent reports result then restarts after a delay. Automatic rebooting without an operator and desktop deferral dialogs are still missing |
 | MFA/TOTP | **Added in 0.4.0** | RFC 6238, recovery codes, login challenges, sealed secrets |
 | Signed outbound webhooks | **Added in 0.4.0** | `patch.failed` and `rollout.paused`, HMAC-SHA256, retries, delivery log |
 | OIDC/SAML SSO | **Missing** | Local password, LDAP and TOTP are available |
@@ -90,10 +90,10 @@ dependency closure.
 - **macOS packaging.** `softwareupdate` and Homebrew inventory work, but there
   is no `.pkg`/`.dmg` cache flow, Installomator integration or exported PPPC
   profile.
-- **Reboot policy.** `reboot_policy` is saved and pending-reboot state is
-  reported, but nothing schedules a reboot or shows a deferral dialog. Keep
-  automatic reboot opt-in; a "request reboot" task with an explicit operator
-  confirmation is the safer next step.
+- **Reboot policy.** An operator can now request a reboot for an endpoint that
+  reports `pending_reboot` (respecting `reboot_policy` and maintenance windows).
+  Automatic reboot without an operator and the desktop deferral
+  dialog/notification remain missing; keep automatic reboot opt-in.
 - **SSO.** TOTP and scoped API tokens now remove the shared admin token from
   daily use. OIDC/SAML SSO is the remaining identity work; local, LDAP and API
   token authentication stay.

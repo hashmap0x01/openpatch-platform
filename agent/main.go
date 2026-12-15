@@ -19,7 +19,7 @@ import (
 	"github.com/openpatch/agent/internal/report"
 	"github.com/openpatch/agent/internal/selfupdate"
 	"github.com/openpatch/agent/internal/service"
-	"github.com/openpatch/agent/internal/tasks"
+	taskrunner "github.com/openpatch/agent/internal/tasks"
 )
 
 func main() {
@@ -96,7 +96,7 @@ func main() {
 	if message, handled := selfupdate.ReconcilePending(cfg.DataDir, config.Version); handled {
 		log.Print(message)
 	}
-	runner := &tasks.Runner{Client: api, DataDir: cfg.DataDir}
+	runner := &taskrunner.Runner{Client: api, DataDir: cfg.DataDir}
 	if !runV2(ctx, cfg, api, runner) {
 		log.Print("server does not support sync v2; using the legacy heartbeat loop")
 		runLegacy(ctx, cfg, api, runner)
@@ -133,7 +133,7 @@ func syncJitter(nodeID string, max time.Duration) time.Duration {
 
 // runV2 runs the sync v2 loop. It returns false when the server does not
 // implement the endpoint, so main can fall back to the legacy heartbeat loop.
-func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *tasks.Runner) bool {
+func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *taskrunner.Runner) bool {
 	interval := cfg.HeartbeatEvery
 	if interval < 10*time.Second {
 		interval = 30 * time.Second
@@ -146,6 +146,7 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 	longPoll := true
 	started := false
 	var pending []client.SyncResult
+	var pendingReboot *taskrunner.RebootPlan
 	// Spread a mass boot/deploy so the whole fleet does not hit the server at
 	// once; after the first reply the server's advertised jitter takes over.
 	if delay := syncJitter(cfg.NodeID, 15*time.Second); delay > 0 {
@@ -219,6 +220,10 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 				TaskID: task.ID, Status: result.Status, ExitCode: result.ExitCode, Output: result.Output,
 			})
 			log.Printf("task %s finished: %s", task.ID, result.Status)
+			if result.RebootDelaySeconds > 0 {
+				plan := taskrunner.RebootPlan{DelaySeconds: result.RebootDelaySeconds, Reason: result.RebootReason}
+				pendingReboot = &plan
+			}
 			if task.Kind == "INSTALL_PATCH" && result.Status == "succeeded" {
 				report.InvalidateUpdateCache()
 				lastInventory = time.Time{}
@@ -247,6 +252,16 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 					return true
 				}
 			}
+			// Only start the restart countdown after the task result has been
+			// accepted by the server and no further work arrived in this cycle.
+			if pendingReboot != nil && len(tasks) == 0 {
+				if err := taskrunner.ScheduleReboot(*pendingReboot); err != nil {
+					log.Printf("schedule reboot: %v", err)
+				} else {
+					log.Printf("reboot scheduled in %ds", pendingReboot.DelaySeconds)
+				}
+				pendingReboot = nil
+			}
 		}
 		delay := interval - elapsed
 		if delay < time.Second {
@@ -267,7 +282,7 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 	}
 }
 
-func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runner *tasks.Runner) {
+func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runner *taskrunner.Runner) {
 	heartbeat := cfg.HeartbeatEvery
 	if heartbeat < 10*time.Second {
 		heartbeat = 30 * time.Second
@@ -314,10 +329,19 @@ func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runn
 			}
 			log.Printf("task %s %s (%s)", task.ID, task.Kind, task.PackageName)
 			result := runner.Run(ctx, task)
-			if err := api.Complete(ctx, task.ID, result.Status, result.ExitCode, result.Output); err != nil {
-				log.Printf("report task %s: %v", task.ID, err)
+			reportErr := api.Complete(ctx, task.ID, result.Status, result.ExitCode, result.Output)
+			if reportErr != nil {
+				log.Printf("report task %s: %v", task.ID, reportErr)
 			} else {
 				log.Printf("task %s finished: %s", task.ID, result.Status)
+			}
+			if result.RebootDelaySeconds > 0 && reportErr == nil {
+				plan := taskrunner.RebootPlan{DelaySeconds: result.RebootDelaySeconds, Reason: result.RebootReason}
+				if err := taskrunner.ScheduleReboot(plan); err != nil {
+					log.Printf("schedule reboot: %v", err)
+				} else {
+					log.Printf("reboot scheduled in %ds", plan.DelaySeconds)
+				}
 			}
 			if task.Kind == "INSTALL_PATCH" && result.Status == "succeeded" {
 				// A real package changed the inventory. Refresh the update list

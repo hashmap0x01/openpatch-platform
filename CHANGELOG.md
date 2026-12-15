@@ -8,6 +8,20 @@ semantic versioning.
 
 ### Added
 
+- Operator-requested endpoint reboot (first slice of roadmap T3.5):
+  `POST /api/v1/nodes/{id}/reboot` (`patches:write`) queues a `REBOOT` task
+  (`migrations/0021_reboot_task.sql` adds the kind and a unique active-reboot
+  index). The request is accepted only while the endpoint
+  reports `pending_reboot`, rejects Android/unknown and rings whose
+  `reboot_policy` is `never`, and defaults to the ring maintenance window
+  unless `run_now` overrides it; `reason` is audited (`node.reboot_requested`).
+  One active task per endpoint plus a 10-minute post-success guard prevent
+  duplicate restarts. The agent reports the task result first and only then
+  schedules the restart (`systemctl reboot`/`shutdown -r` detached with a delay
+  on Linux/macOS, `shutdown /r /t` on Windows). Dashboard shows **Reboot
+  endpoint** only on endpoints with a pending reboot, with a confirmation
+  dialog, optional reason and **Reboot now** override; OpenAPI documents the
+  route with examples.
 - Scoped API tokens and OpenAPI document (roadmap T0.4): migration 0020 adds
   `api_tokens`; `POST/GET /api/v1/api-tokens` and
   `DELETE /api/v1/api-tokens/{id}` create, list and revoke `read-only` or
