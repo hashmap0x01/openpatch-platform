@@ -9,6 +9,7 @@ import type {
   DirectoryIntegration,
   ProxmoxIntegration,
   ProxmoxIntegrationState,
+  EvidencePackRecord,
   EnrollmentToken,
   FeedState,
   FleetSnapshot,
@@ -865,4 +866,36 @@ export async function hostRebootNode(nodeId: string, reason?: string) {
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/host-reboot`,
     { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
   );
+}
+
+
+export async function listEvidencePacks(nodeId: string) {
+  return request<{ packs: EvidencePackRecord[]; total: number }>(
+    `/api/v1/evidence-packs?node_id=${encodeURIComponent(nodeId)}`,
+  );
+}
+
+export async function generateEvidencePack(nodeId: string, input: { retention_days?: number; note?: string; framework?: string }) {
+  return request<{ pack: EvidencePackRecord; download_url: string; report_url: string }>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/evidence-packs`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export async function downloadEvidencePack(pack: EvidencePackRecord) {
+  await downloadWithToken(
+    apiUrl(`/api/v1/evidence-packs/${encodeURIComponent(pack.id)}/download`),
+    `openpatch-evidence-${pack.node_hostname || pack.node_id}-${pack.id.slice(0, 8)}.json`,
+  );
+}
+
+export async function openEvidenceReport(packId: string) {
+  const response = await fetch(apiUrl(`/api/v1/evidence-packs/${encodeURIComponent(packId)}/report`), {
+    headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : undefined,
+  });
+  if (!response.ok) throw new ApiError(`Report failed (${response.status}).`, response.status);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

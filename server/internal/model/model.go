@@ -493,6 +493,23 @@ type RingUpdate struct {
 	RebootPolicy          string  `json:"reboot_policy"`
 }
 
+// EvidencePackRecord is the stored signed evidence pack metadata plus the
+// immutable signed JSON download payload.
+type EvidencePackRecord struct {
+	ID           string    `json:"id"`
+	NodeID       string    `json:"node_id"`
+	NodeHostname string    `json:"node_hostname,omitempty"`
+	Scope        string    `json:"scope"`
+	Framework    string    `json:"framework"`
+	GeneratedBy  string    `json:"generated_by"`
+	Note         string    `json:"note,omitempty"`
+	SignerKeyID  string    `json:"signer_key_id"`
+	SHA256       string    `json:"sha256"`
+	GeneratedAt  time.Time `json:"generated_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	PayloadJSON  string    `json:"-"`
+}
+
 // HypervisorLink maps an enrolled endpoint to a hypervisor guest (for example
 // a Proxmox LXC container or QEMU VM) discovered by MAC address.
 type HypervisorLink struct {

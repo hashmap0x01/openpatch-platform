@@ -579,6 +579,17 @@ func openAPISchemas() map[string]any {
 			"last_test_error": oasString(),
 			"updated_at":      oasTime(),
 		}, "id", "provider"),
+		"EvidencePackRequest": oasObject(map[string]any{
+			"retention_days": map[string]any{"type": "integer", "minimum": 1, "maximum": 3650, "description": "Retention in days; 0/omitted uses OPENPATCH_EVIDENCE_RETENTION_DAYS (default 365)."},
+			"note":           map[string]any{"type": "string", "maxLength": 300},
+			"framework":      oasString(),
+		}, ""),
+		"EvidencePackRecord": oasObject(map[string]any{
+			"id": oasString(), "node_id": oasString(), "node_hostname": oasString(),
+			"scope": oasString(), "framework": oasString(), "generated_by": oasString(),
+			"note": oasString(), "signer_key_id": oasString(), "sha256": oasString(),
+			"generated_at": oasTime(), "expires_at": oasTime(),
+		}, "id", "node_id", "sha256"),
 		"HostRebootRequest": oasObject(map[string]any{
 			"reason": map[string]any{"type": "string", "maxLength": 200, "description": "Optional operator note recorded in the audit trail."},
 		}),
@@ -892,6 +903,12 @@ var openAPIRouteSummary = map[string]string{
 	"POST /api/v1/airgap/bundles/import":            "Import and verify an air-gap bundle",
 	"GET /api/v1/airgap/bundles/{id}/download":      "Download an air-gap bundle",
 	"GET /api/v1/reports/export":                    "Export fleet reports (CSV/JSON)",
+	"POST /api/v1/nodes/{id}/evidence-packs":        "Generate and sign an immutable evidence pack for an endpoint",
+	"GET /api/v1/evidence-packs":                    "List retained evidence packs",
+	"GET /api/v1/evidence-packs/signing-key":        "Read the evidence pack verification public key",
+	"GET /api/v1/evidence-packs/{id}":               "Read evidence pack metadata",
+	"GET /api/v1/evidence-packs/{id}/download":      "Download the signed evidence pack JSON",
+	"GET /api/v1/evidence-packs/{id}/report":        "Printable evidence pack report (HTML/PDF)",
 	"GET /api/v1/reports/gpo":                       "Export a GPO/MSI package",
 	"GET /api/v1/notifications":                     "List alert channels and recent deliveries",
 	"POST /api/v1/notifications/channels":           "Create an alert channel",
@@ -1237,6 +1254,53 @@ func openAPIRouteDocs() map[string]routeDoc {
 				},
 			}),
 		},
+	}
+	docs["POST /api/v1/nodes/{id}/evidence-packs"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/nodes/{id}/evidence-packs"],
+		Description: "Builds a signed evidence pack from the endpoint snapshot: patch ledger with before/after verification, pending-reboot and completed-reboot proof, open CVE/KEV/EPSS posture, hardening checks, audit excerpt, framework mappings (RBI CSF, ISO 27001:2022, PCI DSS 4.0) and change-management section. Requires reports:write. Packs expire after retention_days and are pruned hourly.",
+		RequestBody: jsonRequestBody(oasRef("EvidencePackRequest"), map[string]any{
+			"default": map[string]any{"retention_days": 365, "note": "Q4 audit sample", "framework": "all"},
+		}, false),
+		Responses: map[string]any{
+			"201": jsonResponse("Signed evidence pack generated", map[string]any{
+				"type": "object", "properties": map[string]any{
+					"pack": oasRef("EvidencePackRecord"), "download_url": oasString(), "report_url": oasString(),
+				},
+			}, map[string]any{
+				"pack": map[string]any{
+					"id": "e1f2a3b4-0000-4000-8000-000000000011", "node_id": "c3d4e5f6-0000-4000-8000-000000000003",
+					"node_hostname": "web-1.lan", "scope": "node", "framework": "all",
+					"generated_by": "admin@openpatch.local", "signer_key_id": "ed25519:0123456789abcdef",
+					"sha256":       "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+					"generated_at": "2026-12-15T21:00:00Z", "expires_at": "2027-12-15T21:00:00Z",
+				},
+				"download_url": "/api/v1/evidence-packs/e1f2a3b4-0000-4000-8000-000000000011/download",
+				"report_url":   "/api/v1/evidence-packs/e1f2a3b4-0000-4000-8000-000000000011/report",
+			}),
+		},
+	}
+	docs["GET /api/v1/evidence-packs"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/evidence-packs"],
+		Description: "Lists non-expired evidence packs with metadata only. Optional node_id and limit filters.",
+		Parameters: []map[string]any{
+			queryParameter("node_id", "Filter by endpoint id", map[string]any{"type": "string"}),
+			queryParameter("limit", "Maximum packs to return (default 50, max 200)", map[string]any{"type": "integer"}),
+		},
+	}
+	docs["GET /api/v1/evidence-packs/signing-key"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/evidence-packs/signing-key"],
+		Description: "Returns the Ed25519 public key, key id and offline verification command for downloaded evidence packs.",
+	}
+	docs["GET /api/v1/evidence-packs/{id}"] = routeDoc{
+		Summary: openAPIRouteSummary["GET /api/v1/evidence-packs/{id}"],
+	}
+	docs["GET /api/v1/evidence-packs/{id}/download"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/evidence-packs/{id}/download"],
+		Description: "Returns the immutable signed JSON envelope with payload, public key, signature and payload SHA-256. Audited as evidence_pack.downloaded.",
+	}
+	docs["GET /api/v1/evidence-packs/{id}/report"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/evidence-packs/{id}/report"],
+		Description: "Returns a self-contained printable HTML report of the evidence pack for browser print/PDF.",
 	}
 	docs["GET /api/v1/vulnerabilities"] = routeDoc{
 		Summary: openAPIRouteSummary["GET /api/v1/vulnerabilities"],

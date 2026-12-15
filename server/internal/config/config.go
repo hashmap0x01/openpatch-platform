@@ -55,6 +55,7 @@ type Config struct {
 	// PipelineTestRetention bounds how long old pipeline self-test rows and
 	// cached self-test scripts are kept after a newer test has been recorded.
 	PipelineTestRetention time.Duration
+	EvidenceRetentionDays int
 
 	// Bootstrap administrator. Both values must be set; they are only used to
 	// create the first account and never overwrite an existing one.
@@ -118,6 +119,7 @@ func Load() Config {
 		BundleTrustFile:       env("OPENPATCH_BUNDLE_TRUST_PEM", ""),
 		DeploymentDir:         env("OPENPATCH_DEPLOYMENT_DIR", "./data/deployments"),
 		PipelineTestRetention: envDuration("OPENPATCH_PIPELINE_TEST_RETENTION", 7*24*time.Hour),
+		EvidenceRetentionDays: envInt("OPENPATCH_EVIDENCE_RETENTION_DAYS", 365),
 
 		BootstrapEmail:    strings.ToLower(env("OPENPATCH_BOOTSTRAP_EMAIL", "")),
 		BootstrapPassword: env("OPENPATCH_BOOTSTRAP_PASSWORD", ""),

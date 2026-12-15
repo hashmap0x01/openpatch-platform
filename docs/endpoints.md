@@ -367,6 +367,53 @@ CSV exports include `kernel_before`, `rebooted_at` and `boot_id`. This closes
 the audit loop for operator reboots and Proxmox host restarts without trusting
 an agent self-report: the boot identity must actually change.
 
+### Signed evidence packs (P1.3)
+
+The endpoint drawer **Evidence** tab generates immutable, signed evidence packs
+for an endpoint (`POST /api/v1/nodes/{id}/evidence-packs`; permission
+`reports:write`). Each pack contains:
+
+- endpoint identity and current kernel/boot evidence;
+- the patch ledger with explicit **before version → after/target version**,
+  status, `installed_at`, exit code, output/error excerpt and the agent
+  version-check verification note for installed rows;
+- **pending-reboot proof** (current `pending_reboot` state with the exact
+  interpretation) plus **completed reboot proof** (`rebooted_at`, kernel
+  before → current, boot id, and all reboot audit events);
+- open CVE posture with CVSS, EPSS and CISA KEV flags; hardening checks with
+  pass/fail evidence and score;
+- audit excerpt, change-management section (captures `approved_by` /
+  `change_ticket` metadata when present; enforced four-eyes approvals and
+  Jira/ServiceNow ticket fields are roadmap P1.4), and mappings for **RBI Cyber
+  Security Framework**, **ISO/IEC 27001:2022 Annex A** (A.8.8, A.8.9, A.8.32,
+  A.8.15) and **PCI DSS v4.0** (6.3.3, 2.2, 6.5, 10.2). The pack carries an
+  explicit disclaimer: mappings organise evidence by control theme and are not
+  a certification or audit opinion.
+
+Packs are signed with the server's **Ed25519** evidence key (stored at
+`$OPENPATCH_CA_DIR/evidence-signing.key` when the CA directory is configured,
+otherwise `./data/evidence/evidence-signing.key`; mode 0600). Download the
+signed JSON with `GET /api/v1/evidence-packs/{id}/download` and the printable
+HTML/PDF report with `GET /api/v1/evidence-packs/{id}/report`. Verify a pack
+offline using only the downloaded file (or a trusted public key from
+`GET /api/v1/evidence-packs/signing-key`):
+
+```bash
+cd server
+go build -o verify-evidence ./cmd/verify-evidence
+./verify-evidence -pack evidence.json                       # uses embedded public key
+./verify-evidence -pack evidence.json -public-key <base64>  # pinned trusted key
+# -> VERIFY OK: format=openpatch-evidence-pack/v1 key_id=... payload_sha256=...
+```
+
+Retention defaults to `OPENPATCH_EVIDENCE_RETENTION_DAYS` (365 days; a request
+may choose 1-3650 days). `expires_at` is stored on each pack and the hourly
+maintenance worker deletes expired packs; listing excludes expired rows.
+Generation and download are audited (`evidence_pack.generated`,
+`evidence_pack.downloaded`). The pack JSON includes the canonical payload,
+payload SHA-256, signature and public key; tampering with either the payload or
+signature fails verification.
+
 ### Host-driven container restarts (Proxmox adapter)
 
 Containers cannot restart themselves safely, so P1.1 adds a server-side host
