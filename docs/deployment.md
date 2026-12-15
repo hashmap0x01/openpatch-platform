@@ -118,6 +118,7 @@ development calls.
 | `OPENPATCH_CACHE_DIR` | `/data/patch-cache` | Patch binaries |
 | `OPENPATCH_BUNDLE_DIR` | `/data/bundles` | Air-gap archives |
 | `OPENPATCH_DEPLOYMENT_DIR` | `/data/deployments` | Generated deployment jobs |
+| `OPENPATCH_PIPELINE_TEST_RETENTION` | `168h` | Age after which older pipeline self-test rows/artifacts are pruned (the newest per endpoint is kept) |
 | `OPENPATCH_AGENT_DIR` | `/data/agent` | Agent installers baked into the server image |
 | `OPENPATCH_DIRECTORY_HOST` | `192.0.2.10` | Default directory host |
 | `OPENPATCH_DIRECTORY_PORT` | `389` | Default directory port |

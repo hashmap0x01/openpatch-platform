@@ -580,6 +580,7 @@ function EndpointDrawer({
   const [forceNow, setForceNow] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyTest, setBusyTest] = useState<string | null>(null);
+  const [selfTestOpen, setSelfTestOpen] = useState<boolean | null>(null);
   const fleet = useFleet();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -588,6 +589,7 @@ function EndpointDrawer({
       setTab("overview");
       setForceNow(false);
       setSelected([]);
+      setSelfTestOpen(null);
     }
   }, [open, node?.id]);
 
@@ -617,6 +619,12 @@ function EndpointDrawer({
   const activeTest = testPatches.find((patch) =>
     ["scheduled", "installing"].includes(patch.status),
   );
+  // Collapsed by default once an endpoint has patches or a test history; a
+  // brand-new enrolled endpoint with no patches opens the diagnostics once.
+  const autoOpenSelfTest = Boolean(
+    node.enrolled && node.os_type !== "android" && !latestTest && regularPatches.length === 0,
+  );
+  const showSelfTest = selfTestOpen ?? autoOpenSelfTest;
 
   const toggleSelected = (patchID: string) => {
     setSelected((current) =>
@@ -961,68 +969,85 @@ function EndpointDrawer({
               </div>
             )}
 
-            <div className="rounded-xl border border-violet/25 bg-violet/[0.05] p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Zap className="h-4 w-4 text-violet" />
-                <span className="text-[11.5px] font-semibold text-ink">Patch pipeline self-test</span>
-                {latestTest && (
-                  <Badge tone={statusTone(latestTest.status)}>{humanStatus(latestTest.status)}</Badge>
-                )}
-                <span className="ml-auto text-[9.5px] text-faint">
-                  {node.status === "online" ? "agent online" : "agent will run it when it reconnects"}
-                </span>
-              </div>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
-                Runs a safe, checksum-verified artifact through the same cache, task, download, execute and
-                report path as a real patch. It only writes one marker file in the agent's data folder;
-                rollback removes it. No system package is changed, and every step is audited.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button
-                  className="btn-primary h-8"
-                  onClick={() => runTest("install")}
-                  disabled={busyTest !== null || Boolean(activeTest)}
-                >
-                  {busyTest === "install" || activeTest ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Zap className="h-3.5 w-3.5" />
+            {node.os_type !== "android" && (
+              <div className="rounded-xl border border-softline bg-raised/20 px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Zap className="h-3.5 w-3.5 text-muted" />
+                  <span className="text-[11px] font-medium text-ink">Pipeline diagnostics</span>
+                  {latestTest && (
+                    <Badge tone={statusTone(latestTest.status)}>{humanStatus(latestTest.status)}</Badge>
                   )}
-                  {activeTest ? `Self-test ${humanStatus(activeTest.status)}` : "Run install test"}
-                </button>
-                <button
-                  className="btn h-8"
-                  onClick={() => runTest("rollback")}
-                  disabled={busyTest !== null || !installedTest || Boolean(activeTest)}
-                  title={installedTest ? "Remove the self-test marker" : "Run the install test first"}
-                >
-                  {busyTest === "rollback" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  )}
-                  Run rollback test
-                </button>
-                {latestTest && (
-                  <span className="font-mono text-[9px] text-faint">
-                    {latestTest.target_version}
-                    {latestTest.exit_code !== null && latestTest.exit_code !== undefined
-                      ? ` · exit ${latestTest.exit_code}`
-                      : ""}
+                  <span className="text-[9.5px] text-muted">
+                    Optional self-test — verifies cache, download, execute and report without changing a package.
                   </span>
+                  <button
+                    className="btn-ghost ml-auto h-7 text-[10px]"
+                    onClick={() => setSelfTestOpen(!showSelfTest)}
+                    aria-expanded={showSelfTest}
+                  >
+                    {showSelfTest ? "Hide" : "Verify pipeline"}
+                  </button>
+                </div>
+                {showSelfTest && (
+                  <div className="mt-2 border-t border-softline pt-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        className="btn-primary h-8"
+                        onClick={() => runTest("install")}
+                        disabled={busyTest !== null || Boolean(activeTest)}
+                      >
+                        {busyTest === "install" || activeTest ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Zap className="h-3.5 w-3.5" />
+                        )}
+                        {activeTest ? `Self-test ${humanStatus(activeTest.status)}` : "Run install test"}
+                      </button>
+                      <button
+                        className="btn h-8"
+                        onClick={() => runTest("rollback")}
+                        disabled={busyTest !== null || !installedTest || Boolean(activeTest)}
+                        title={installedTest ? "Remove the self-test marker" : "Run the install test first"}
+                      >
+                        {busyTest === "rollback" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        )}
+                        Run rollback test
+                      </button>
+                      {latestTest && (
+                        <span className="font-mono text-[9px] text-faint">
+                          {latestTest.target_version}
+                          {latestTest.exit_code !== null && latestTest.exit_code !== undefined
+                            ? ` · exit ${latestTest.exit_code}`
+                            : ""}
+                        </span>
+                      )}
+                      <span className="ml-auto text-[9.5px] text-faint">
+                        {node.status === "online" ? "agent online" : "agent will run it when it reconnects"}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+                      Not required for normal patching. It sends a harmless checksum-verified artifact through the
+                      same cache, task, download, execute and report path as a real patch: one marker file in the
+                      agent's data folder, removed by rollback. No system package is changed and every step is
+                      audited. Older self-test rows and artifacts are pruned after 7 days.
+                    </p>
+                    {latestTest?.status === "failed" && latestTest.error_log && (
+                      <div className="mt-2 rounded-md border border-danger/20 bg-danger/[0.05] px-2 py-1 font-mono text-[9.5px] text-danger">
+                        {latestTest.error_log}
+                      </div>
+                    )}
+                    {latestTest && latestTest.status !== "failed" && latestTest.error_log && (
+                      <div className="mt-2 rounded-md border border-softline bg-raised/40 px-2 py-1 font-mono text-[9px] leading-relaxed text-faint">
+                        {latestTest.error_log}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-              {latestTest?.status === "failed" && latestTest.error_log && (
-                <div className="mt-2 rounded-md border border-danger/20 bg-danger/[0.05] px-2 py-1 font-mono text-[9.5px] text-danger">
-                  {latestTest.error_log}
-                </div>
-              )}
-              {latestTest && latestTest.status !== "failed" && latestTest.error_log && (
-                <div className="mt-2 rounded-md border border-softline bg-raised/40 px-2 py-1 font-mono text-[9px] leading-relaxed text-faint">
-                  {latestTest.error_log}
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
 

@@ -63,6 +63,14 @@ semantic versioning.
 
 ### Changed
 
+- Pipeline self-test UI demoted from a prominent card on every Missing patches
+  tab to a collapsed **Pipeline diagnostics** row (expanded by default only for
+  a newly enrolled endpoint with no patches or test history, hidden for
+  Android). The fleet overview only shows the pipeline check card after a test
+  has run, and the runbook/README/agent guide describe it as optional.
+  Old self-test rows and cached scripts are now pruned (hourly and at startup)
+  after `OPENPATCH_PIPELINE_TEST_RETENTION` (default `168h`), keeping the newest
+  test per endpoint and the newest installed test for rollback.
 - Documentation retires the shared `OPENPATCH_ADMIN_TOKEN` from daily operator
   use: sign in with an account or use a scoped API token; the admin token is
   documented as the break-glass credential. Dashboard connection errors refer

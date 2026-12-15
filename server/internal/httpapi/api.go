@@ -168,6 +168,7 @@ func (a *API) StartBackgroundWorkers(ctx context.Context) {
 	}()
 	go a.syncer.Run(ctx)
 	a.startAgentWorkers(ctx)
+	go a.maintenanceWorker(ctx)
 }
 
 func (a *API) Routes() http.Handler {
