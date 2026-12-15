@@ -84,6 +84,7 @@ export interface Node {
   ring_id: string;
   status: string;
   pending_reboot: boolean;
+  virtualization?: string;
   last_seen?: string | null;
   last_seen_seconds_ago?: number | null;
   tags?: unknown;

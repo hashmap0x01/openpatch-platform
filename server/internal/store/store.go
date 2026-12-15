@@ -374,7 +374,7 @@ const nodeColumns = `
 	n.os_type, COALESCE(n.os_version, ''), COALESCE(n.os_build, ''),
 	COALESCE(n.kernel_version, ''), COALESCE(n.arch, ''),
 	COALESCE(n.ip_address, ''), COALESCE(n.mac_address, ''), COALESCE(n.agent_version, ''),
-	COALESCE(n.agent_privilege, ''),
+	COALESCE(n.agent_privilege, ''), COALESCE(n.virtualization, ''),
 	(n.agent_secret_hash IS NOT NULL OR COALESCE(n.agent_version, '') <> ''),
 	n.network_mode, COALESCE(n.ring_id, ''),
 	CASE WHEN n.status <> 'offline' AND (n.last_seen IS NULL OR n.last_seen < now() - $STALE$) THEN 'offline' ELSE n.status END,
@@ -395,7 +395,7 @@ func scanNode(row pgx.Row) (*model.Node, error) {
 	err := row.Scan(
 		&n.ID, &n.Hostname, &n.FQDN, &n.ADOU, &n.OSType, &n.OSVersion, &n.OSBuild,
 		&n.KernelVersion, &n.Arch, &n.IPAddress, &n.MACAddress, &n.AgentVersion,
-		&n.AgentPrivilege, &n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
+		&n.AgentPrivilege, &n.Virtualization, &n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
 		&n.LastSeenSecondsAgo, &tags, &n.CreatedAt, &n.UpdatedAt,
 		&n.InstalledAppsCount, &n.PendingPatchesCount, &n.OpenVulnerabilities, &n.CriticalVulnerabilities,
 	)

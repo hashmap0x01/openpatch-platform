@@ -20,6 +20,7 @@ var (
 	ErrRebootNotRequired = errors.New("endpoint has not reported a pending reboot")
 	ErrRebootPolicyNever = errors.New("ring reboot policy is never")
 	ErrRebootUnsupported = errors.New("endpoint does not support reboot tasks")
+	ErrRebootContainer   = errors.New("endpoint runs inside a container; restart it from its host")
 	ErrRebootRecent      = errors.New("a reboot was requested for this endpoint recently; wait for it to reconnect")
 )
 
@@ -39,6 +40,18 @@ type RebootOutcome struct {
 	ScheduledFor  time.Time
 	DelaySeconds  int
 	Reason        string
+}
+
+// IsContainerVirtualization reports whether a reported virtualization type is
+// a Linux container whose lifecycle is owned by the host (Proxmox pct, etc.)
+// rather than a VM or bare metal that can restart itself.
+func IsContainerVirtualization(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "lxc", "lxc-libvirt", "systemd-nspawn", "nspawn", "docker", "podman", "openvz", "container-other":
+		return true
+	default:
+		return false
+	}
 }
 
 func clampRebootDelay(seconds int) int {
@@ -72,11 +85,11 @@ func rebootWindowJitter(nodeID string, span time.Duration) time.Duration {
 // the next opening (with deterministic per-node jitter). The agent reports the
 // task result before restarting, and pending_reboot clears on its next check-in.
 func (s *Store) EnqueueReboot(ctx context.Context, nodeID string, runNow bool, delaySeconds int, reason string, windowJitter time.Duration, actor, ip string) (*RebootOutcome, error) {
-	var nodeUUID, hostname, osType, ringID string
+	var nodeUUID, hostname, osType, ringID, virtualization string
 	var pendingReboot bool
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, hostname, os_type, pending_reboot, COALESCE(ring_id, '')
-		FROM nodes WHERE id::text = $1`, nodeID).Scan(&nodeUUID, &hostname, &osType, &pendingReboot, &ringID)
+		SELECT id::text, hostname, os_type, pending_reboot, COALESCE(ring_id, ''), COALESCE(virtualization, '')
+		FROM nodes WHERE id::text = $1`, nodeID).Scan(&nodeUUID, &hostname, &osType, &pendingReboot, &ringID, &virtualization)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -85,6 +98,9 @@ func (s *Store) EnqueueReboot(ctx context.Context, nodeID string, runNow bool, d
 	}
 	if strings.EqualFold(osType, "android") || strings.EqualFold(osType, "unknown") {
 		return nil, ErrRebootUnsupported
+	}
+	if IsContainerVirtualization(virtualization) {
+		return nil, ErrRebootContainer
 	}
 	if !pendingReboot {
 		return nil, ErrRebootNotRequired

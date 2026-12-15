@@ -321,14 +321,21 @@ and at server start; the newest test per endpoint is always kept.
 
 When an endpoint reports a pending reboot and its OS is Linux, macOS or Windows,
 the endpoint drawer (**Overview**) shows a **Reboot endpoint** button next to the
-amber marker. The button is hidden when no reboot is required and for Android
-endpoints. Requesting a reboot queues a `REBOOT` task
+amber marker. The button is hidden when no reboot is required, for Android
+endpoints, and for Linux containers. Requesting a reboot queues a `REBOOT` task
 (`POST /api/v1/nodes/{id}/reboot`; `patches:write`):
 
 - The ring's `reboot_policy` is enforced: `never` rejects the request (the
   console disables the action with an explanation). `prompt_user_deferrable`
   and `auto_if_required` still require this explicit operator confirmation in
   this release.
+- Container endpoints reported by the agent as `lxc`, `lxc-libvirt`,
+  `systemd-nspawn`, `docker`, `podman` or `openvz` (node `virtualization`)
+  cannot restart themselves. The console replaces the button with a note to
+  restart from the host (Proxmox: `pct reboot <vmid>`), the API returns 409
+  `reboot_container_managed`, and the agent refuses the REBOOT task inside a
+  container without scheduling a restart. VMs (`kvm`, `qemu`) and bare metal
+  continue to reboot themselves normally.
 - By default the reboot follows the ring maintenance window: inside the window
   it dispatches immediately, outside it is queued for the next opening (with
   deterministic per-node jitter). Tick **Reboot now** in the confirmation dialog
@@ -348,7 +355,10 @@ endpoints. Requesting a reboot queues a `REBOOT` task
   reports whether another reboot is still required.
 
 Not in this slice: automatic rebooting without an operator, desktop deferral
-dialogs/notifications, and bulk reboot across a selection of endpoints.
+dialogs/notifications, and bulk reboot across a selection of endpoints. Host
+orchestration of LXC restarts (for example an optional Proxmox API connector
+with a scoped `VM.PowerMgmt` token) is a future addition; containers are
+identified safely and never self-reboot.
 
 ## Air-gapped transfers
 

@@ -9,7 +9,15 @@ import (
 	"github.com/openpatch/agent/internal/client"
 )
 
+func skipContainerRebootGuard(t *testing.T) {
+	t.Helper()
+	previous := detectContainerForReboot
+	detectContainerForReboot = func() string { return "" }
+	t.Cleanup(func() { detectContainerForReboot = previous })
+}
+
 func TestRebootTaskReturnsDeferredPlan(t *testing.T) {
+	skipContainerRebootGuard(t)
 	runner := &Runner{}
 	result := runner.Run(context.Background(), client.Task{
 		ID: "task-1", Kind: "REBOOT",
@@ -52,6 +60,7 @@ func TestRebootTaskDefaultsAndClampsDelay(t *testing.T) {
 }
 
 func TestRebootTaskRejectsBadPayload(t *testing.T) {
+	skipContainerRebootGuard(t)
 	for _, payload := range []string{`not-json`, `{"delay_seconds":10,"unexpected":true}`} {
 		result := (&Runner{}).Run(context.Background(), client.Task{
 			ID: "task-bad", Kind: "REBOOT", Payload: json.RawMessage(payload),
@@ -59,6 +68,34 @@ func TestRebootTaskRejectsBadPayload(t *testing.T) {
 		if result.Status != "failed" || result.RebootDelaySeconds != 0 {
 			t.Fatalf("payload %q: status=%q delay=%d", payload, result.Status, result.RebootDelaySeconds)
 		}
+	}
+}
+
+func TestContainerRebootBlock(t *testing.T) {
+	if got := containerRebootBlock("linux", "lxc"); !strings.Contains(got, "pct reboot") {
+		t.Fatalf("lxc should be blocked with host restart hint, got %q", got)
+	}
+	for _, container := range []string{"docker", "podman", "systemd-nspawn"} {
+		if got := containerRebootBlock("linux", container); got == "" {
+			t.Fatalf("%s should be blocked", container)
+		}
+	}
+	for _, container := range []string{"", "none", "kvm", "qemu"} {
+		if got := containerRebootBlock("linux", container); got != "" {
+			t.Fatalf("%q should not be blocked, got %q", container, got)
+		}
+	}
+	if got := containerRebootBlock("windows", "lxc"); got != "" {
+		t.Fatalf("non-linux should not use the linux container guard, got %q", got)
+	}
+	previous := detectContainerForReboot
+	detectContainerForReboot = func() string { return "lxc" }
+	defer func() { detectContainerForReboot = previous }()
+	result := (&Runner{}).Run(context.Background(), client.Task{
+		ID: "task-container", Kind: "REBOOT", Payload: json.RawMessage(`{"delay_seconds":10}`),
+	})
+	if result.Status != "failed" || result.RebootDelaySeconds != 0 || !strings.Contains(result.Output, "pct reboot") {
+		t.Fatalf("container reboot result = %+v", result)
 	}
 }
 

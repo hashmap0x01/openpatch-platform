@@ -79,6 +79,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				mac_address = COALESCE(NULLIF($11,''), mac_address),
 				agent_version = COALESCE(NULLIF($12,''), agent_version),
 				agent_privilege = COALESCE(NULLIF($16,''), agent_privilege),
+				virtualization = COALESCE(NULLIF($17,''), virtualization),
 				network_mode = CASE WHEN $13 = '' THEN network_mode ELSE $13 END,
 				pending_reboot = $14,
 				status = CASE WHEN $15 = '' THEN 'online' ELSE $15 END,
@@ -87,7 +88,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 			node.ID, host.FQDN, host.ADOU, normaliseOSType(host.OSType), host.OSVersion,
 			host.OSBuild, host.OSEcosystem, host.KernelVersion, host.Arch, host.IPAddress,
 			host.MACAddress, host.AgentVersion, normaliseNetworkMode(host.NetworkMode),
-			host.PendingReboot, status, host.AgentPrivilege); err != nil {
+			host.PendingReboot, status, host.AgentPrivilege, strings.ToLower(strings.TrimSpace(host.Virtualization))); err != nil {
 			return 0, 0, 0, err
 		}
 	}
