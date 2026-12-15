@@ -8,6 +8,16 @@ semantic versioning.
 
 ### Fixed
 
+- OS update reconciliation: the agent now sends a fresh inventory immediately
+  after an install succeeds (not the pre-install snapshot) and reports whether
+  its package-manager scan completed; the server never tracks an update whose
+  target version is already installed, ignores incomplete scans, and cancels /
+  removes queued OS-update patches no longer offered (already upgraded as a
+  dependency or superseded).
+- Agent install verification compares versions with the host package manager
+  (`dpkg --compare-versions`, `vercmp`, `apk version -t`): an installed version
+  newer than the recorded target is a success with a note instead of a false
+  "mirror served old version" failure ("already the newest version").
 - Ring rollout accounting: progress and totals now cover the current rollout
   attempt only (unapproved/pending updates and older installed/failed rows are
   excluded), the failure budget counts only install/rollback/download failures

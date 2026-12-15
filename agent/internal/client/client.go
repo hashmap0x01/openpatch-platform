@@ -295,9 +295,14 @@ func (c *Client) Heartbeat(ctx context.Context, host Host, pendingReboot bool) e
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/heartbeat", c.cfg.AgentSecret, payload, nil)
 }
 
-func (c *Client) Inventory(ctx context.Context, host Host, apps []App, checks []Check, updates []Update) error {
+func (c *Client) Inventory(ctx context.Context, host Host, apps []App, checks []Check, updates []Update, updatesComplete ...bool) error {
+	complete := true
+	if len(updatesComplete) > 0 {
+		complete = updatesComplete[0]
+	}
 	payload := map[string]any{
-		"node_id": c.cfg.NodeID, "host": host, "apps": apps, "checks": checks, "updates": updates,
+		"node_id": c.cfg.NodeID, "host": host, "apps": apps, "checks": checks,
+		"updates": updates, "updates_complete": complete,
 	}
 	return c.doJSONBody(ctx, http.MethodPost, "/api/v1/agents/inventory", c.cfg.AgentSecret, payload, nil, c.compress)
 }

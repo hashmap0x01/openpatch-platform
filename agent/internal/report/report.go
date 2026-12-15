@@ -17,10 +17,11 @@ import (
 )
 
 type Snapshot struct {
-	Host    client.Host
-	Apps    []client.App
-	Checks  []client.Check
-	Updates []client.Update
+	Host            client.Host
+	Apps            []client.App
+	Checks          []client.Check
+	Updates         []client.Update
+	UpdatesComplete bool
 }
 
 func Collect(ctx context.Context) Snapshot {
@@ -34,7 +35,8 @@ func Collect(ctx context.Context) Snapshot {
 		checks = []client.Check{}
 	}
 	host.PendingReboot, _ = pendingReboot(ctx)
-	return Snapshot{Host: host, Apps: apps, Checks: checks, Updates: collectUpdatesCached(ctx)}
+	updates, updatesComplete := collectUpdatesCached(ctx)
+	return Snapshot{Host: host, Apps: apps, Checks: checks, Updates: updates, UpdatesComplete: updatesComplete}
 }
 
 // Update scans talk to package mirrors and can take several seconds, while a
@@ -42,17 +44,19 @@ func Collect(ctx context.Context) Snapshot {
 // contacted on every heartbeat; an install invalidates the cache so the next
 // inventory reflects the new package set immediately.
 var updateCache struct {
-	at    time.Time
-	items []client.Update
+	at       time.Time
+	items    []client.Update
+	complete bool
 }
 
 const updateCacheTTL = 10 * time.Minute
 
-func collectUpdatesCached(ctx context.Context) []client.Update {
+func collectUpdatesCached(ctx context.Context) ([]client.Update, bool) {
 	if !updateCache.at.IsZero() && time.Since(updateCache.at) < updateCacheTTL {
-		return updateCache.items
+		return updateCache.items, updateCache.complete
 	}
 	items, err := collectUpdates(ctx)
+	complete := err == nil
 	if err != nil {
 		items = []client.Update{}
 	}
@@ -61,7 +65,8 @@ func collectUpdatesCached(ctx context.Context) []client.Update {
 	}
 	updateCache.at = time.Now()
 	updateCache.items = items
-	return items
+	updateCache.complete = complete
+	return items, complete
 }
 
 // InvalidateUpdateCache forces the next Collect to ask the package manager
