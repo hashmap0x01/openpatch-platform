@@ -295,6 +295,39 @@ run work before approving a production update. Self-test rows and cached scripts
 older than `OPENPATCH_PIPELINE_TEST_RETENTION` (default 7 days) are pruned hourly
 and at server start; the newest test per endpoint is always kept.
 
+### Operator-requested reboot
+
+When an endpoint reports a pending reboot and its OS is Linux, macOS or Windows,
+the endpoint drawer (**Overview**) shows a **Reboot endpoint** button next to the
+amber marker. The button is hidden when no reboot is required and for Android
+endpoints. Requesting a reboot queues a `REBOOT` task
+(`POST /api/v1/nodes/{id}/reboot`; `patches:write`):
+
+- The ring's `reboot_policy` is enforced: `never` rejects the request (the
+  console disables the action with an explanation). `prompt_user_deferrable`
+  and `auto_if_required` still require this explicit operator confirmation in
+  this release.
+- By default the reboot follows the ring maintenance window: inside the window
+  it dispatches immediately, outside it is queued for the next opening (with
+  deterministic per-node jitter). Tick **Reboot now** in the confirmation dialog
+  to override the window.
+- An optional reason (up to 200 characters) is stored with the audit entry
+  (`node.reboot_requested`) and the task output. Only one active reboot task per
+  endpoint is allowed; a second request returns the queued task. After a
+  successful task, another request is rejected for 10 minutes or until the
+  endpoint reconnects and clears `pending_reboot`, so a click before the host
+  goes down cannot queue a second reboot after it returns.
+- The agent validates the task, returns a succeeded result with the planned
+  delay (10 seconds by default; `delay_seconds` 5-120 via the API), and the
+  agent loop schedules the restart only **after** the result is accepted by the
+  server. On Linux it spawns a detached `sleep N; systemctl reboot || shutdown
+  -r now`; on macOS `sleep N; shutdown -r now`; on Windows
+  `shutdown.exe /r /t N /c "<reason>"`. On the next check-in the endpoint
+  reports whether another reboot is still required.
+
+Not in this slice: automatic rebooting without an operator, desktop deferral
+dialogs/notifications, and bulk reboot across a selection of endpoints.
+
 ## Air-gapped transfers
 
 The control plane never needs the internet at runtime. Endpoints download from

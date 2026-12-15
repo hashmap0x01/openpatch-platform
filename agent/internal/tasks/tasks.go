@@ -27,6 +27,10 @@ type Result struct {
 	Status   string
 	ExitCode *int
 	Output   string
+	// RebootDelaySeconds is set by a REBOOT task. The main loop applies it
+	// only after the result has been reported to the server.
+	RebootDelaySeconds int
+	RebootReason       string
 }
 
 func (r *Runner) Run(ctx context.Context, task client.Task) Result {
@@ -39,6 +43,8 @@ func (r *Runner) Run(ctx context.Context, task client.Task) Result {
 		return r.rollback(ctx, task)
 	case "UPDATE_AGENT":
 		return r.updateAgent(ctx, task)
+	case "REBOOT":
+		return r.reboot(task)
 	default:
 		return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unknown task kind " + task.Kind}
 	}

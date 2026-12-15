@@ -337,6 +337,7 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Issue an enrollment token, GPO package or Android install steps | **Deploy & directory** |
 | Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
 | Create a scoped token for CI or monitoring | **Security & access** → API tokens |
+| Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** |
 | Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |

@@ -447,6 +447,13 @@ push under policy; accept-risk expires back into open state.
     Linux desktop, macOS), per-ring reboot policy (`prompt_user_deferrable`,
     `auto_if_required`, `never`), maintenance-window awareness, pending-reboot
     state already reported.
+  - Progress (Unreleased): operator-requested `REBOOT` task implemented —
+    button shown only when the endpoint reports `pending_reboot` (hidden on
+    Android), ring `reboot_policy` and maintenance windows enforced, **Reboot
+    now** override, optional reason, audit row, single active task with a
+    10-minute post-success guard; agent reports the result before scheduling a
+    delayed restart on Linux, macOS and Windows. Desktop deferral dialogs,
+    automatic reboots and bulk reboot remain.
 
 - [ ] **T3.6 Disconnected contract test** (M)
   - Scripted lab run with network namespace/firewall blocking internet: enroll,

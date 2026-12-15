@@ -822,11 +822,13 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 				FROM agent_tasks t
 				JOIN nodes n ON n.id = t.node_id
 				LEFT JOIN ring_rollouts ro ON ro.ring_id = n.ring_id
+				LEFT JOIN patch_rings r ON r.id = n.ring_id
 				WHERE t.node_id = $1::uuid AND t.status = 'pending' AND t.available_at <= now()
 				  AND NOT (
 				    t.kind IN ('INSTALL_PATCH', 'DOWNLOAD_PATCH')
 				    AND COALESCE(ro.state, 'scheduled') IN ('paused', 'rolled_back', 'complete')
 				  )
+				  AND NOT (t.kind = 'REBOOT' AND COALESCE(r.reboot_policy, '') = 'never')
 				ORDER BY t.created_at
 				LIMIT 5
 				FOR UPDATE OF t SKIP LOCKED

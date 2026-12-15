@@ -395,7 +395,7 @@ func openAPISchemas() map[string]any {
 	agentTask := oasObject(map[string]any{
 		"id":              oasString(),
 		"patch_id":        oasString(),
-		"kind":            oasEnum("INSTALL_PATCH", "ROLLBACK_PATCH", "UPDATE_AGENT", "PIPELINE_TEST"),
+		"kind":            oasEnum("DOWNLOAD_PATCH", "INSTALL_PATCH", "ROLLBACK_PATCH", "UPDATE_AGENT", "REBOOT"),
 		"status":          oasString(),
 		"package_name":    oasString(),
 		"current_version": oasString(),
@@ -560,6 +560,28 @@ func openAPISchemas() map[string]any {
 			"next_window":   oasNullableTime(),
 			"reason":        oasString(),
 		}, "action", "node_id", "updated"),
+		"RebootRequest": oasObject(map[string]any{
+			"run_now": oasBool(),
+			"reason": map[string]any{
+				"type": "string", "maxLength": 200,
+				"description": "Optional operator note recorded in the audit trail and task output.",
+			},
+			"delay_seconds": map[string]any{
+				"type": "integer", "minimum": 5, "maximum": 120,
+				"description": "Seconds between reporting the task result and restarting; 0 or omitted uses 10.",
+			},
+		}),
+		"RebootOutcome": oasObject(map[string]any{
+			"queued":         oasBool(),
+			"already_queued": oasBool(),
+			"task_id":        oasString(),
+			"within_window":  oasBool(),
+			"next_window":    oasNullableTime(),
+			"scheduled_for":  oasTime(),
+			"delay_seconds":  oasInt(),
+			"reason":         oasString(),
+			"message":        oasString(),
+		}, "queued", "task_id", "already_queued"),
 		"RingActionRequest": oasObject(map[string]any{
 			"action": oasEnum("resume", "pause", "rollback", "retry"),
 		}, "action"),
@@ -764,6 +786,7 @@ var openAPIRouteSummary = map[string]string{
 	"GET /api/v1/nodes/{id}/patches":                "Missing and installed patches for an endpoint",
 	"POST /api/v1/nodes/{id}/pipeline-test":         "Queue the harmless patch pipeline self-test",
 	"POST /api/v1/nodes/{id}/agent-update":          "Queue a signed agent self-update",
+	"POST /api/v1/nodes/{id}/reboot":                "Queue a reboot for an endpoint that reports pending_reboot",
 	"GET /api/v1/nodes/{id}/vulnerabilities":        "Open vulnerability findings for an endpoint",
 	"POST /api/v1/nodes/{id}/certificate":           "Rotate the endpoint certificate",
 	"POST /api/v1/nodes/{id}/certificates/revoke":   "Revoke every certificate for an endpoint",
@@ -974,6 +997,24 @@ func openAPIRouteDocs() map[string]routeDoc {
 		RequestBody: jsonRequestBody(oasRef("NodeIDsRequest"), map[string]any{
 			"promote": map[string]any{"node_ids": []string{"c3d4e5f6-0000-4000-8000-000000000003"}, "ring": "pilot"},
 		}, true),
+	}
+	docs["POST /api/v1/nodes/{id}/reboot"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/nodes/{id}/reboot"],
+		Description: "Only valid while the endpoint reports pending_reboot. The ring's reboot_policy must not be never (409 reboot_policy_blocked). Outside the maintenance window the task is queued for the next opening unless run_now is true. One active REBOOT task per endpoint; the agent reports the task result and then restarts after delay_seconds.",
+		RequestBody: jsonRequestBody(oasRef("RebootRequest"), map[string]any{
+			"next_window": map[string]any{"reason": "kernel update finished", "run_now": false},
+			"reboot_now":  map[string]any{"reason": "kernel update finished", "run_now": true, "delay_seconds": 10},
+		}, false),
+		Responses: map[string]any{
+			"202": jsonResponse("Reboot task queued or scheduled for the next maintenance window", oasRef("RebootOutcome"), map[string]any{
+				"queued": map[string]any{
+					"queued": true, "already_queued": false, "task_id": "b7c8d9e0-0000-4000-8000-000000000007",
+					"within_window": true, "scheduled_for": "2026-12-15T08:30:00Z", "delay_seconds": 10,
+					"reason":  "immediate reboot requested by the operator",
+					"message": "Reboot scheduled in 10 seconds; the endpoint will report the task result and then restart.",
+				},
+			}),
+		},
 	}
 	docs["POST /api/v1/patches/{id}/actions"] = routeDoc{
 		Summary:     openAPIRouteSummary["POST /api/v1/patches/{id}/actions"],

@@ -71,6 +71,10 @@ function taskKind(kind: string): string {
       return "Rollback";
     case "DOWNLOAD_PATCH":
       return "Download";
+    case "UPDATE_AGENT":
+      return "Agent update";
+    case "REBOOT":
+      return "Reboot";
     default:
       return kind.replace(/_/g, " ").toLowerCase();
   }
