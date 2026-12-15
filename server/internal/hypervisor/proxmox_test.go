@@ -82,7 +82,7 @@ func TestProxmoxTestListAndReboot(t *testing.T) {
 	if result.Version != "8.2.4" || result.Guests != 2 {
 		t.Fatalf("unexpected test result: %+v", result)
 	}
-	if authSeen != "PVEAPIroot@pam!openpatch=secret-value" {
+	if authSeen != "PVEAPIToken=root@pam!openpatch=secret-value" {
 		t.Fatalf("authorization header = %q", authSeen)
 	}
 
