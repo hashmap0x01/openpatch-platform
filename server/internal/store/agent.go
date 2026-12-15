@@ -187,8 +187,22 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 	// pending_updates hardening check. Parse that evidence too, so an endpoint
 	// running an older binary still shows real updates after the server upgrade.
 	updates := append([]model.InventoryUpdate{}, req.Updates...)
-	updates = append(updates, updatesFromChecks(req.Checks)...)
-	insertedUpdates, err := s.syncAvailableUpdates(ctx, tx, node.ID, updates)
+	if req.UpdatesComplete == nil {
+		// Legacy agents did not distinguish "no updates" from "update query
+		// failed"; keep parsing their hardening evidence as before.
+		updates = append(updates, updatesFromChecks(req.Checks)...)
+	} else if *req.UpdatesComplete {
+		if len(updates) == 0 {
+			updates = append(updates, updatesFromChecks(req.Checks)...)
+		}
+	} else {
+		// Package manager failed this scan; do not reconcile stale rows from
+		// an incomplete empty list.
+		updates = nil
+	}
+	allowCleanup := req.UpdatesComplete == nil || *req.UpdatesComplete
+	allowScheduledCleanup := req.UpdatesComplete != nil && *req.UpdatesComplete
+	insertedUpdates, err := s.syncAvailableUpdates(ctx, tx, node.ID, updates, allowCleanup, allowScheduledCleanup)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -270,7 +284,7 @@ func (s *Store) BackfillSystemUpdates(ctx context.Context) (int, error) {
 	defer tx.Rollback(ctx)
 	total := 0
 	for nodeID, checks := range byNode {
-		inserted, err := s.syncAvailableUpdates(ctx, tx, nodeID, updatesFromChecks(checks))
+		inserted, err := s.syncAvailableUpdates(ctx, tx, nodeID, updatesFromChecks(checks), true, false)
 		if err != nil {
 			return 0, err
 		}
@@ -284,6 +298,15 @@ func (s *Store) BackfillSystemUpdates(ctx context.Context) (int, error) {
 			map[string]any{"inserted": total, "nodes": len(byNode)})
 	}
 	return total, nil
+}
+
+// normaliseVersion mirrors the agent's comparison clean-up: trim epoch markers
+// that package managers add to otherwise identical versions.
+func normaliseVersion(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.TrimPrefix(value, "(none):")
+	value = strings.TrimPrefix(value, "0:")
+	return value
 }
 
 func normaliseUpdateAdvisory(update model.InventoryUpdate) string {
@@ -311,9 +334,25 @@ func normaliseUpdateSeverity(value string) string {
 // pending patch rows. A row that was installed or rolled back stays as history;
 // a pending row for an update that no longer exists (for example after a manual
 // upgrade) is removed. Scheduled or running work is never deleted.
-func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID string, updates []model.InventoryUpdate) (int, error) {
+func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID string, updates []model.InventoryUpdate, allowCleanup, allowScheduledCleanup bool) (int, error) {
 	if len(updates) > 500 {
 		updates = updates[:500]
+	}
+	// Versions currently installed on the endpoint (already saved above).
+	// An update whose target version is already installed is not missing and
+	// must never be tracked as pending, even if an older agent still reports it.
+	installedVersions := map[string]map[string]struct{}{}
+	if rows, err := tx.Query(ctx, `SELECT lower(name), version FROM installed_apps WHERE node_id = $1::uuid`, nodeID); err == nil {
+		for rows.Next() {
+			var name, version string
+			if rows.Scan(&name, &version) == nil {
+				if installedVersions[name] == nil {
+					installedVersions[name] = map[string]struct{}{}
+				}
+				installedVersions[name][normaliseVersion(version)] = struct{}{}
+			}
+		}
+		rows.Close()
 	}
 	seen := map[string]struct{}{}
 	keys := []string{}
@@ -323,6 +362,14 @@ func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID stri
 		target := strings.TrimSpace(update.TargetVersion)
 		if name == "" || target == "" || len(name) > 300 || len(target) > 120 {
 			continue
+		}
+		if versions, ok := installedVersions[strings.ToLower(name)]; ok {
+			if _, already := versions[normaliseVersion(target)]; already {
+				// The package is already at (or reports) this exact target;
+				// omit it from keys so any stale pending/scheduled row for this
+				// package+target is cleaned up below instead of recreated.
+				continue
+			}
 		}
 		key := strings.ToLower(name) + "\x1f" + target
 		if _, exists := seen[key]; exists {
@@ -365,18 +412,50 @@ func (s *Store) syncAvailableUpdates(ctx context.Context, tx pgx.Tx, nodeID stri
 	if keys == nil {
 		keys = []string{}
 	}
-	_, err := tx.Exec(ctx, `
-		DELETE FROM available_patches p
-		WHERE p.node_id = $1::uuid
-		  AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%'
-		  AND p.status IN ('pending','approved','caching')
-		  AND NOT ((lower(p.package_name) || chr(31) || COALESCE(p.target_version,'')) = ANY($2::text[]))
-		  AND NOT EXISTS (
-		    SELECT 1 FROM agent_tasks t
-		    WHERE t.patch_id = p.id AND t.status IN ('pending','running')
-		  )`, nodeID, keys)
-	if err != nil {
-		return 0, err
+	if allowCleanup {
+		if allowScheduledCleanup {
+			// A queued OS update that is no longer offered by the endpoint's own
+			// package manager has been upgraded already (often as a dependency
+			// of a previous task) or superseded by a newer target. Cancel its
+			// pending task so agents never run a no-op install. Patches with a
+			// running/claimed task are left alone.
+			if _, err := tx.Exec(ctx, `
+				UPDATE agent_tasks t
+				SET status = 'cancelled', finished_at = now(), updated_at = now(),
+				    output = CASE WHEN COALESCE(t.output, '') = ''
+				        THEN 'Cancelled: latest inventory shows this update is already installed or superseded.'
+				        ELSE t.output END
+				WHERE t.status = 'pending'
+				  AND t.patch_id IN (
+				    SELECT p.id FROM available_patches p
+				    WHERE p.node_id = $1::uuid
+				      AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%'
+				      AND p.status = 'scheduled'
+				      AND NOT ((lower(p.package_name) || chr(31) || COALESCE(p.target_version,'')) = ANY($2::text[]))
+				      AND NOT EXISTS (
+				        SELECT 1 FROM agent_tasks running
+				        WHERE running.patch_id = p.id AND running.status IN ('running','claimed')
+				      )
+				  )`, nodeID, keys); err != nil {
+				return 0, err
+			}
+		}
+		deleteStatuses := "('pending','approved','caching','cached_ready')"
+		if allowScheduledCleanup {
+			deleteStatuses = "('pending','approved','caching','cached_ready','scheduled')"
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM available_patches p
+			WHERE p.node_id = $1::uuid
+			  AND upper(COALESCE(p.advisory_id,'')) LIKE 'OS-UPDATE:%'
+			  AND p.status IN `+deleteStatuses+`
+			  AND NOT ((lower(p.package_name) || chr(31) || COALESCE(p.target_version,'')) = ANY($2::text[]))
+			  AND NOT EXISTS (
+			    SELECT 1 FROM agent_tasks t
+			    WHERE t.patch_id = p.id AND t.status IN ('pending','running','claimed')
+			  )`, nodeID, keys); err != nil {
+			return 0, err
+		}
 	}
 	// The ring's auto-approve threshold is a real policy, not just a label:
 	// as fresh inventory arrives, updates at or above the threshold are marked

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,10 +134,17 @@ func (r *Runner) install(ctx context.Context, task client.Task) Result {
 	// instead of reporting a success that did not change the endpoint.
 	if status == "succeeded" && artifact == "" && isSystemUpdate(task) && task.TargetVersion != "" {
 		if actual, verifyErr := installedSystemVersion(ctx, task.PackageName); verifyErr == nil && actual != "" {
-			if !versionsEqual(actual, task.TargetVersion) {
+			if satisfied, newer := versionSatisfies(ctx, actual, task.TargetVersion); !satisfied {
 				status = "failed"
 				text += fmt.Sprintf("\n\nOpenPatch verification failed: installed version is %s, target was %s. "+
 					"The package source did not provide the target version; retry after the mirror syncs.", actual, task.TargetVersion)
+			} else if newer {
+				// The package source already served a newer version than the
+				// target recorded in the server's older inventory. The upgrade
+				// is complete; do not report a false failure for "already
+				// newest" output from apt/pacman.
+				text += fmt.Sprintf("\n\nOpenPatch note: installed version %s is newer than the target %s; "+
+					"the package source already provided the latest version, so this patch is complete.", actual, task.TargetVersion)
 			}
 		}
 	}
@@ -200,6 +208,38 @@ func versionsEqual(installed, target string) bool {
 		return value
 	}
 	return clean(installed) == clean(target)
+}
+
+// versionSatisfies reports whether installed is equal to or newer than target,
+// using the host's own package manager comparator (dpkg, vercmp/apk, or pacman).
+// When no comparator is available it falls back to strict equality. This lets a
+// package source that moved ahead of the server's recorded target count as a
+// successful upgrade instead of a "mirror served old version" failure.
+func versionSatisfies(ctx context.Context, installed, target string) (satisfied, newer bool) {
+	if versionsEqual(installed, target) {
+		return true, false
+	}
+	cmpCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	switch {
+	case exists("dpkg"):
+		// dpkg --compare-versions A ge B exits 0 when A >= B.
+		if err := exec.CommandContext(cmpCtx, "dpkg", "--compare-versions", installed, "ge", target).Run(); err == nil {
+			return true, true
+		}
+	case exists("vercmp"):
+		if out, err := exec.CommandContext(cmpCtx, "vercmp", installed, target).Output(); err == nil {
+			if n, convErr := strconv.Atoi(strings.TrimSpace(string(out))); convErr == nil {
+				return n >= 0, n > 0
+			}
+		}
+	case exists("apk"):
+		if out, err := exec.CommandContext(cmpCtx, "apk", "version", "-t", installed, target).Output(); err == nil {
+			result := strings.TrimSpace(string(out))
+			return result == ">" || result == "=", result == ">"
+		}
+	}
+	return false, false
 }
 
 // rollback uses the uninstall or downgrade path the host platform actually

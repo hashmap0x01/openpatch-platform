@@ -113,7 +113,7 @@ func enroll(ctx context.Context, cfg *config.Config, api *client.Client) error {
 	if _, err := api.Register(ctx, token, snapshot.Host); err != nil {
 		return err
 	}
-	_ = api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates)
+	_ = api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates, snapshot.UpdatesComplete)
 	log.Printf("enrolled as %s", cfg.NodeID)
 	return nil
 }
@@ -210,6 +210,7 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 			jitterMax = time.Duration(response.JitterSeconds) * time.Second
 		}
 		tasks := response.Tasks
+		refreshInventory := false
 		for _, task := range tasks {
 			if ctx.Err() != nil {
 				return true
@@ -227,10 +228,18 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 			if task.Kind == "INSTALL_PATCH" && result.Status == "succeeded" {
 				report.InvalidateUpdateCache()
 				lastInventory = time.Time{}
+				refreshInventory = true
 			}
 		}
 		if time.Since(lastInventory) >= inventoryEvery {
-			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates); err != nil {
+			if refreshInventory {
+				// The task changed installed packages. Collect a fresh snapshot
+				// so the server does not receive the pre-install SBOM and
+				// update list, which would resurrect packages that were just
+				// upgraded as pending updates.
+				snapshot = report.Collect(ctx)
+			}
+			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates, snapshot.UpdatesComplete); err != nil {
 				log.Printf("inventory: %v", err)
 			} else {
 				log.Printf("inventory reported: %d packages, %d checks, %d updates",
@@ -310,7 +319,7 @@ func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runn
 			log.Printf("heartbeat: %v", err)
 		}
 		if time.Since(lastInventory) >= inventoryEvery {
-			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates); err != nil {
+			if err := api.Inventory(ctx, snapshot.Host, snapshot.Apps, snapshot.Checks, snapshot.Updates, snapshot.UpdatesComplete); err != nil {
 				log.Printf("inventory: %v", err)
 			} else {
 				log.Printf("inventory reported: %d packages, %d checks, %d updates",

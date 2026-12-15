@@ -302,6 +302,10 @@ type InventoryRequest struct {
 	Apps    []InventoryApp    `json:"apps"`
 	Checks  []ComplianceCheck `json:"checks"`
 	Updates []InventoryUpdate `json:"updates"`
+	// UpdatesComplete is false when the endpoint's package manager failed to
+	// report its current upgrade list. New agents always send it; nil means an
+	// older agent and keeps the legacy pending-update cleanup behavior.
+	UpdatesComplete *bool `json:"updates_complete,omitempty"`
 }
 
 // InventoryUpdate is a package upgrade reported by the endpoint's own update

@@ -244,10 +244,22 @@ In the endpoint drawer, tick one or more updates and choose **Push selected**
 (or use the row's **Push** button). The task runs `apt-get`, `dnf`, `zypper`,
 `apk`, `pacman`, `softwareupdate` or the Windows Update installer with the
 agent's root/SYSTEM rights. The real exit code and output are reported back.
-After the package manager exits, the agent reads the installed version back and
-fails the task if it still does not match the target; a mirror that only
-serves the old package is shown as a failed task with that verification text,
-not as a false success.
+
+That list is reconciled against every inventory so only genuinely missing
+updates are tracked: an update whose target version is already installed is
+never stored as pending (even if an older agent still reports it), the agent
+sends a fresh SBOM/update list immediately after a successful install instead
+of the pre-install snapshot, and queued OS-update patches whose package is no
+longer offered by the endpoint's own package manager (already upgraded as a
+dependency, or superseded by a newer target) have their pending task cancelled
+and row removed. A failed package-manager scan (`updates_complete: false`) does
+not delete anything. Older agents keep the legacy pending-row cleanup. After the
+package manager exits, the agent reads the installed version back and compares
+it with the target using the host's own comparator (`dpkg --compare-versions`,
+`vercmp`, or `apk version -t`); installed older than target fails with the
+mirror-sync message, installed equal or newer succeeds (with a note when the
+package source moved ahead of the server's recorded target). Thus "already the
+newest version" output marks the patch installed rather than failed.
 
 An older agent that only reports the `pending_updates` hardening check is still
 supported: at server start, the server parses the package-manager evidence it
