@@ -37,6 +37,20 @@ semantic versioning.
 
 ### Added
 
+- Host power adapter P1.1 (Proxmox v1): migration 0024 adds
+  `hypervisor_connections` (sealed API token secret, CA PEM/TLS override,
+  enabled flag, test status) and `node_hypervisor_links` (endpoint → LXC/QEMU
+  guest mapping by MAC), plus `integrations:read/write` role permissions.
+  New `GET/PUT /api/v1/integrations/proxmox`,
+  `POST /api/v1/integrations/proxmox/test` and `/discover`, and
+  `POST /api/v1/nodes/{id}/host-reboot` call a server-side Proxmox API adapter
+  (no hypervisor credentials in agents), map endpoints by NIC MAC, restart a
+  confirmed pending-reboot container via the host, and audit
+  `node.host_reboot_requested` with the Proxmox task UPID. Dashboard adds the
+  Proxmox settings/mapping card in **Deploy & directory** and **Restart via
+  Proxmox** only for mapped container endpoints; OpenAPI and docs updated.
+- Auditor evidence packs / four-eyes workflows stay planned in the roadmap
+  expansion backlog (P1.3/P1.4).
 - Container-aware reboot guard: Linux agents report `virtualization` from
   `systemd-detect-virt` (with a `/proc/1/environ` container marker fallback),
   stored in `nodes.virtualization` (migration 0023) and exposed on the node

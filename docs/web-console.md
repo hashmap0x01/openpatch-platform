@@ -20,7 +20,7 @@ deployment needs no CORS settings and no nginx tier.
 | Vulnerabilities | CVE, CISA KEV and EPSS prioritisation, affected endpoints and remediation detail |
 | Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
-| Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs and AD/LDAP discovery |
+| Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs, AD/LDAP discovery and the Proxmox host power adapter with endpoint-to-guest mappings |
 | Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions and CRL download |
 | Alerts | Signed webhook channels, event subscriptions, test delivery and the last 50 delivery attempts |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |

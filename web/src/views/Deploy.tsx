@@ -29,13 +29,16 @@ import { useShell } from "@/lib/shell";
 import {
   createToken,
   discoverDirectory,
+  discoverProxmox,
   downloadWithToken,
   gpoUrl,
   createDeployment,
   revokeToken,
   saveDirectory,
+  saveProxmox,
   syncDirectory,
   testDirectory,
+  testProxmox,
 } from "@/lib/api";
 import {
   bytes,
@@ -389,6 +392,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
         </Card>
 
         <DirectoryCard className="xl:col-span-12" />
+        <ProxmoxCard className="xl:col-span-12" />
       </div>
 
       <IssueTokenModal open={tokenOpen} busy={busy === "token"} onClose={() => setTokenOpen(false)} onIssue={newToken} />
@@ -589,6 +593,206 @@ function DirectoryCard({ className }: { className?: string }) {
           <div className="mt-2 text-[10px] leading-relaxed text-muted">
             A discovered object is not a managed endpoint. It becomes one after the agent enrolls with a
             token. Map an OU to a ring to place new computers in the right rollout group automatically.
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function ProxmoxCard({ className }: { className?: string }) {
+  const fleet = useFleet();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const state = fleet.snapshot.proxmox ?? { integration: null, links: [] };
+  const integration = state.integration;
+  const links = state.links;
+  const [baseUrl, setBaseUrl] = useState(integration?.base_url ?? "");
+  const [tokenId, setTokenId] = useState(integration?.token_id ?? "");
+  const [tokenSecret, setTokenSecret] = useState("");
+  const [caPem, setCaPem] = useState(integration?.tls_ca_pem ?? "");
+  const [tlsInsecure, setTlsInsecure] = useState(integration?.tls_insecure ?? false);
+  const [enabled, setEnabled] = useState(integration?.enabled ?? false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!integration) return;
+    setBaseUrl(integration.base_url ?? "");
+    setTokenId(integration.token_id ?? "");
+    setCaPem(integration.tls_ca_pem ?? "");
+    setTlsInsecure(integration.tls_insecure ?? false);
+    setEnabled(integration.enabled ?? false);
+  }, [integration?.id, integration?.base_url, integration?.token_id, integration?.tls_ca_pem, integration?.tls_insecure, integration?.enabled]);
+
+  const run = async (kind: "save" | "test" | "discover") => {
+    setBusy(kind);
+    try {
+      if (kind === "save") {
+        await saveProxmox({
+          base_url: baseUrl,
+          token_id: tokenId,
+          token_secret: tokenSecret,
+          tls_ca_pem: caPem,
+          tls_insecure: tlsInsecure,
+          enabled,
+        });
+        setTokenSecret("");
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        toast.push("Proxmox settings saved", "The API token secret is sealed on the server.", "success");
+      } else if (kind === "test") {
+        const result = await testProxmox();
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        toast.push("Proxmox answered", `Version ${String(result.version ?? "unknown")} with ${String(result.guests ?? 0)} guests visible.`, "success");
+      } else {
+        const result = await discoverProxmox();
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        toast.push(
+          "Proxmox discovery complete",
+          `${result.matched} of ${result.endpoints} endpoints mapped against ${result.guests} guests.`,
+          "success",
+        );
+      }
+    } catch (error) {
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      toast.push(`Proxmox ${kind} failed`, error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card
+      className={className}
+      title="Proxmox host power adapter"
+      subtitle="Restart LXC container endpoints from their Proxmox host with a scoped API token; credentials stay on the server"
+      action={
+        <Badge tone={integration?.enabled ? "accent" : "neutral"} dot>
+          {integration?.enabled ? "Enabled" : integration ? "Disabled" : "Not configured"}
+        </Badge>
+      }
+    >
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-3 lg:col-span-5">
+          <div>
+            <label className="label" htmlFor="prox-url">Proxmox API URL</label>
+            <input
+              id="prox-url"
+              className="input mt-1 font-mono text-[10.5px]"
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://192.168.1.10:8006"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label" htmlFor="prox-token-id">API token id</label>
+              <input
+                id="prox-token-id"
+                className="input mt-1 font-mono text-[10px]"
+                value={tokenId}
+                onChange={(event) => setTokenId(event.target.value)}
+                placeholder="root@pam!openpatch"
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="prox-secret">Token secret</label>
+              <input
+                id="prox-secret"
+                type="password"
+                className="input mt-1"
+                value={tokenSecret}
+                onChange={(event) => setTokenSecret(event.target.value)}
+                placeholder={integration?.secret_set ? "Leave blank to reuse the sealed secret" : "Not set"}
+                autoComplete="new-password"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="prox-ca">CA certificate PEM (optional)</label>
+            <textarea
+              id="prox-ca"
+              className="input mt-1 min-h-[52px] font-mono text-[9.5px]"
+              value={caPem}
+              onChange={(event) => setCaPem(event.target.value)}
+              placeholder="Paste the Proxmox cluster CA certificate; leave blank for a trusted cert or with the TLS override below"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3 rounded-lg border border-softline bg-raised/30 p-3">
+            <Toggle checked={enabled} onChange={setEnabled} label="Enabled" description="Allow host restarts" />
+            <Toggle
+              checked={tlsInsecure}
+              onChange={setTlsInsecure}
+              label="TLS override"
+              description="Allow self-signed (lab only)"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary h-8" onClick={() => run("save")} disabled={busy !== null}>
+              {busy === "save" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Save
+            </button>
+            <button className="btn h-8" onClick={() => run("test")} disabled={busy !== null}>
+              {busy === "test" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Network className="h-3 w-3" />} Test connection
+            </button>
+            <button className="btn h-8" onClick={() => run("discover")} disabled={busy !== null}>
+              {busy === "discover" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Server className="h-3 w-3" />} Discover &amp; map
+            </button>
+          </div>
+          {integration?.last_test_error && (
+            <div className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10px] leading-relaxed text-danger">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {integration.last_test_error}
+            </div>
+          )}
+          {integration?.last_tested_at && (
+            <div className="text-[10px] text-muted">
+              Last tested {fmtDateTime(integration.last_tested_at)} ·{" "}
+              {integration.last_test_ok ? "connection ok" : "connection failed"}
+            </div>
+          )}
+          <div className="text-[9.5px] leading-relaxed text-muted">
+            Create a privilege-separated Proxmox API token (for example <span className="font-mono">root@pam!openpatch</span>),
+            grant <span className="font-mono">PVEAuditor</span> on <span className="font-mono">/</span> for discovery and{" "}
+            <span className="font-mono">VM.PowerMgmt</span> only on the guest paths you want OpenPatch to restart.
+          </div>
+        </div>
+
+        <div className="lg:col-span-7">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11.5px] font-semibold text-ink">Endpoint → guest mappings</span>
+            <span className="text-[10px] text-muted">{links.length} mapped</span>
+          </div>
+          <div className="max-h-[260px] overflow-y-auto rounded-xl border border-softline">
+            <table className="w-full">
+              <thead className="sticky top-0 border-b border-softline bg-surface">
+                <tr>
+                  <th className="table-head px-3 py-2">Endpoint</th>
+                  <th className="table-head px-3 py-2">Proxmox guest</th>
+                  <th className="table-head px-3 py-2">Host node</th>
+                  <th className="table-head px-3 py-2">Matched</th>
+                </tr>
+              </thead>
+              <tbody>
+                {links.map((link) => (
+                  <tr key={`${link.node_id}-${link.guest_type}-${link.vmid}`} className="border-b border-softline last:border-0">
+                    <td className="px-3 py-2 text-[10.5px] font-medium text-ink">{link.hostname || link.node_id}</td>
+                    <td className="px-3 py-2 font-mono text-[10px] text-soft">
+                      {link.guest_type} {link.vmid} {link.guest_name ? `(${link.guest_name})` : ""}
+                    </td>
+                    <td className="px-3 py-2 text-[10px] text-muted">{link.host_node}</td>
+                    <td className="px-3 py-2 text-[9.5px] text-muted">{link.matched_by || "mac"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {links.length === 0 && (
+              <div className="px-3 py-8 text-center text-[10.5px] text-muted">
+                Save and test the connection, then run Discover &amp; map. Discovery reads LXC/QEMU NIC MAC addresses and matches them to enrolled endpoints.
+              </div>
+            )}
+          </div>
+          <div className="mt-2 text-[10px] leading-relaxed text-muted">
+            Mapping is read-only discovery; nothing restarts automatically. Container endpoints with a mapping show
+            {" "}<span className="font-medium text-soft">Restart via Proxmox</span> only when they report a pending reboot,
+            the ring&apos;s reboot policy allows it, and an operator confirms.
           </div>
         </div>
       </div>

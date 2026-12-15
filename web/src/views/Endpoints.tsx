@@ -37,7 +37,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { askCopilot, loadNode, moveNodesToRing, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
+import { askCopilot, hostRebootNode, loadNode, moveNodesToRing, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
 import {
   fmtDateTime,
   humanStatus,
@@ -597,6 +597,10 @@ function EndpointDrawer({
   const [rebootReason, setRebootReason] = useState("");
   const [rebootBusy, setRebootBusy] = useState(false);
   const [rebootError, setRebootError] = useState<string | null>(null);
+  const [hostRebootOpen, setHostRebootOpen] = useState(false);
+  const [hostRebootReason, setHostRebootReason] = useState("");
+  const [hostRebootBusy, setHostRebootBusy] = useState(false);
+  const [hostRebootError, setHostRebootError] = useState<string | null>(null);
   const fleet = useFleet();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -610,6 +614,9 @@ function EndpointDrawer({
       setRebootNow(false);
       setRebootReason("");
       setRebootError(null);
+      setHostRebootOpen(false);
+      setHostRebootReason("");
+      setHostRebootError(null);
     }
   }, [open, node?.id]);
 
@@ -676,6 +683,32 @@ function EndpointDrawer({
       setRebootError(error instanceof Error ? error.message : String(error));
     } finally {
       setRebootBusy(false);
+    }
+  };
+
+  const openHostRebootModal = () => {
+    setHostRebootError(null);
+    setHostRebootReason("");
+    setHostRebootOpen(true);
+  };
+
+  const dispatchHostReboot = async () => {
+    setHostRebootBusy(true);
+    setHostRebootError(null);
+    try {
+      const result = await hostRebootNode(node.id, hostRebootReason.trim());
+      toast.push("Proxmox restart requested", result.message || "The hypervisor is restarting the guest.", "success");
+      setHostRebootOpen(false);
+      setHostRebootReason("");
+      for (const delay of [3_000, 8_000, 15_000, 30_000, 60_000]) {
+        window.setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ["fleet"] });
+        }, delay);
+      }
+    } catch (error) {
+      setHostRebootError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setHostRebootBusy(false);
     }
   };
 
@@ -807,9 +840,15 @@ function EndpointDrawer({
                       Ring policy is never reboot — change it in Patch rings.
                     </span>
                   ) : isContainerVirtualization(node.virtualization) ? (
-                    <span className="shrink-0 self-center text-[10px] text-muted">
-                      Runs in a {node.virtualization} container — restart it from the host (Proxmox: pct reboot &lt;vmid&gt;).
-                    </span>
+                    node.hypervisor?.provider === "proxmox" ? (
+                      <button className="btn-primary h-8 shrink-0" onClick={openHostRebootModal}>
+                        <Power className="h-3.5 w-3.5" /> Restart via Proxmox
+                      </button>
+                    ) : (
+                      <span className="shrink-0 self-center text-[10px] text-muted">
+                        Runs in a {node.virtualization} container — map it in Deploy &amp; directory → Proxmox, or restart it on the host (pct reboot &lt;vmid&gt;).
+                      </span>
+                    )
                   ) : (
                     <button className="btn-primary h-8 shrink-0" onClick={openRebootModal}>
                       <Power className="h-3.5 w-3.5" /> Reboot endpoint
@@ -1228,6 +1267,55 @@ function EndpointDrawer({
         {rebootError && (
           <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">
             {rebootError}
+          </div>
+        )}
+      </div>
+    </Modal>
+    <Modal
+      open={hostRebootOpen}
+      onClose={() => {
+        if (!hostRebootBusy) setHostRebootOpen(false);
+      }}
+      title="Restart via Proxmox"
+      subtitle={
+        node.hypervisor
+          ? `${node.hostname} is ${node.hypervisor.guest_type} ${node.hypervisor.vmid}${node.hypervisor.guest_name ? ` (${node.hypervisor.guest_name})` : ""} on Proxmox node ${node.hypervisor.host_node}.`
+          : node.hostname
+      }
+      footer={
+        <>
+          <button className="btn" onClick={() => setHostRebootOpen(false)} disabled={hostRebootBusy}>
+            Cancel
+          </button>
+          <button className="btn-primary" onClick={() => void dispatchHostReboot()} disabled={hostRebootBusy}>
+            {hostRebootBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
+            Restart guest
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="rounded-lg border border-amber/25 bg-amber/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-amber">
+          This asks the Proxmox host to restart the mapped guest immediately. The container and any sessions inside it
+          will go down and come back automatically. The server uses its sealed API token; no credentials are sent to the agent.
+        </div>
+        <div>
+          <label className="label" htmlFor="host-reboot-reason">
+            Reason (optional)
+          </label>
+          <input
+            id="host-reboot-reason"
+            className="input mt-1"
+            value={hostRebootReason}
+            maxLength={200}
+            onChange={(event) => setHostRebootReason(event.target.value)}
+            placeholder="Kernel update finished in LXC"
+          />
+          <p className="mt-1 text-[9.5px] text-muted">Recorded in the audit trail with the Proxmox task id.</p>
+        </div>
+        {hostRebootError && (
+          <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">
+            {hostRebootError}
           </div>
         )}
       </div>

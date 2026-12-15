@@ -148,6 +148,10 @@ export function humanAction(action?: string | null): string {
     "ai.brief": "AI brief generated",
     "user.login": "User signed in",
     "directory.sync": "Directory synced",
+    "node.host_reboot_requested": "Host restart requested",
+    "integrations.proxmox_saved": "Proxmox settings saved",
+    "integrations.proxmox_tested": "Proxmox connection tested",
+    "integrations.proxmox_discovered": "Proxmox guests mapped",
     "deployment.create": "Deployment created",
   };
   return map[action] ?? action.replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
