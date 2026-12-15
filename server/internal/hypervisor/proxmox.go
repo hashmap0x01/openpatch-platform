@@ -91,7 +91,7 @@ func (p *Proxmox) doJSON(ctx context.Context, method, path string, body []byte, 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "PVEAPI"+p.tokenID+"="+p.tokenSecret)
+	req.Header.Set("Authorization", "PVEAPIToken="+p.tokenID+"="+p.tokenSecret)
 	req.Header.Set("Accept", "application/json")
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
