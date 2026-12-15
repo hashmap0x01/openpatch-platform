@@ -354,6 +354,19 @@ endpoints, and for Linux containers. Requesting a reboot queues a `REBOOT` task
   `shutdown.exe /r /t N /c "<reason>"`. On the next check-in the endpoint
   reports whether another reboot is still required.
 
+##### Reboot completion evidence (P1.2)
+
+Linux agents report the current kernel boot identity (`boot_id`, read from
+`/proc/sys/kernel/random/boot_id`, with a `/proc/stat` btime fallback) in every
+inventory. When it changes, the server records `nodes.kernel_before`,
+`nodes.kernel_version`, `rebooted_at` and an audit row `node.reboot_completed`
+containing the previous/current boot id, previous/current kernel, whether the
+kernel changed, and any pending-reboot transition. The endpoint drawer shows
+**Last reboot completed** with the kernel before → after; the node and report
+CSV exports include `kernel_before`, `rebooted_at` and `boot_id`. This closes
+the audit loop for operator reboots and Proxmox host restarts without trusting
+an agent self-report: the boot identity must actually change.
+
 ### Host-driven container restarts (Proxmox adapter)
 
 Containers cannot restart themselves safely, so P1.1 adds a server-side host

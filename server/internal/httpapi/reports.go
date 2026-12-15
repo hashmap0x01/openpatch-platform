@@ -408,14 +408,15 @@ func (a *API) reportRows(r *http.Request, kind string) ([]string, [][]string, er
 			return nil, nil, err
 		}
 		header := []string{"id", "hostname", "fqdn", "ad_ou", "os_type", "os_version", "os_build",
-			"kernel_version", "arch", "ip_address", "mac_address", "agent_version", "network_mode",
-			"ring_id", "status", "pending_reboot", "last_seen", "pending_patches", "open_vulnerabilities",
-			"critical_vulnerabilities"}
+			"kernel_version", "kernel_before", "rebooted_at", "boot_id", "arch", "ip_address", "mac_address",
+			"agent_version", "network_mode", "ring_id", "status", "pending_reboot", "last_seen",
+			"pending_patches", "open_vulnerabilities", "critical_vulnerabilities"}
 		rows := make([][]string, 0, len(nodes))
 		for _, node := range nodes {
 			rows = append(rows, []string{
 				node.ID, node.Hostname, node.FQDN, node.ADOU, node.OSType, node.OSVersion, node.OSBuild,
-				node.KernelVersion, node.Arch, node.IPAddress, node.MACAddress, node.AgentVersion,
+				node.KernelVersion, node.KernelBefore, timeText(node.RebootedAt), node.BootID,
+				node.Arch, node.IPAddress, node.MACAddress, node.AgentVersion,
 				node.NetworkMode, node.RingID, node.Status, boolText(node.PendingReboot),
 				timeText(node.LastSeen), strconv.Itoa(node.PendingPatchesCount),
 				strconv.Itoa(node.OpenVulnerabilities), strconv.Itoa(node.CriticalVulnerabilities),

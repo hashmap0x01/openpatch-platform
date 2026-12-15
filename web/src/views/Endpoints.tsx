@@ -856,6 +856,18 @@ function EndpointDrawer({
                   ))}
               </div>
             )}
+            {node.rebooted_at && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-accent/25 bg-accent/[0.05] px-3 py-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-soft">
+                  <span className="font-semibold text-accent">Last reboot completed.</span>{" "}
+                  {fmtDateTime(node.rebooted_at)} — kernel{" "}
+                  <span className="font-mono text-[10px] text-ink">{node.kernel_before || "unknown"}</span>{" "}
+                  → <span className="font-mono text-[10px] text-ink">{node.kernel_version || "unknown"}</span>.
+                  Boot evidence is recorded in the audit trail.
+                </div>
+              </div>
+            )}
             {node.enrolled && node.os_type !== "android" && node.agent_privilege === "user" && (
               <div className="flex items-start gap-2.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2.5">
                 <ShieldAlert className="mt-0.5 h-4 w-4 text-amber" />

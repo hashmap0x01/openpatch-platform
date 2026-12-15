@@ -395,7 +395,8 @@ const nodeColumns = `
 			'mac_address', l.mac_address, 'last_seen_at', l.last_seen_at
 		)::text
 		FROM node_hypervisor_links l WHERE l.node_id = n.id LIMIT 1
-	), '')`
+	), ''),
+	COALESCE(n.kernel_before, ''), n.rebooted_at, COALESCE(n.boot_id, '')`
 
 func scanNode(row pgx.Row) (*model.Node, error) {
 	var n model.Node
@@ -407,7 +408,7 @@ func scanNode(row pgx.Row) (*model.Node, error) {
 		&n.AgentPrivilege, &n.Virtualization, &n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
 		&n.LastSeenSecondsAgo, &tags, &n.CreatedAt, &n.UpdatedAt,
 		&n.InstalledAppsCount, &n.PendingPatchesCount, &n.OpenVulnerabilities, &n.CriticalVulnerabilities,
-		&hypervisorJSON,
+		&hypervisorJSON, &n.KernelBefore, &n.RebootedAt, &n.BootID,
 	)
 	if err != nil {
 		return nil, err

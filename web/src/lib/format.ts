@@ -143,6 +143,7 @@ export function humanAction(action?: string | null): string {
     "api_token.revoked": "API token revoked",
     "api_token.used": "API token used",
     "node.reboot_requested": "Reboot requested",
+    "node.reboot_completed": "Reboot completed",
     "airgap.export": "Air-gap bundle exported",
     "airgap.import": "Air-gap bundle imported",
     "ai.brief": "AI brief generated",

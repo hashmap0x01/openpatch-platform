@@ -35,7 +35,10 @@ type Node struct {
 	// Virtualization is reported by the Linux agent (kvm, lxc, ...), empty on
 	// bare metal/other OSes or older agents. Container endpoints cannot reboot
 	// themselves; the console hides the action and the API rejects it.
-	Virtualization string `json:"virtualization,omitempty"`
+	Virtualization string     `json:"virtualization,omitempty"`
+	KernelBefore   string     `json:"kernel_before,omitempty"`
+	RebootedAt     *time.Time `json:"rebooted_at,omitempty"`
+	BootID         string     `json:"boot_id,omitempty"`
 	// Hypervisor is the server-side host power mapping (for example a Proxmox
 	// LXC guest) used to restart container endpoints from their host.
 	Hypervisor              *HypervisorLink   `json:"hypervisor,omitempty"`
@@ -344,6 +347,7 @@ type InventoryHost struct {
 	NetworkMode    string `json:"network_mode"`
 	PendingReboot  bool   `json:"pending_reboot"`
 	Virtualization string `json:"virtualization"`
+	BootID         string `json:"boot_id"`
 }
 
 type InventoryApp struct {

@@ -37,6 +37,14 @@ semantic versioning.
 
 ### Added
 
+- Reboot completion evidence (P1.2): migration 0025 adds `nodes.boot_id`,
+  `kernel_before` and `rebooted_at`; Linux agents report the OS boot identity
+  (`/proc/sys/kernel/random/boot_id`, btime fallback) and the server detects
+  boot changes, records the previous/current kernel and timestamp, writes audit
+  `node.reboot_completed`, shows **Last reboot completed** in the endpoint
+  drawer, and includes `kernel_before`/`rebooted_at`/`boot_id` in node CSV
+  reports. Verified live by rebooting a disposable LXC and checking the audit
+  row + node fields.
 - Host power adapter P1.1 (Proxmox v1): migration 0024 adds
   `hypervisor_connections` (sealed API token secret, CA PEM/TLS override,
   enabled flag, test status) and `node_hypervisor_links` (endpoint → LXC/QEMU

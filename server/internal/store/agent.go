@@ -37,6 +37,15 @@ func (s *Store) NodeForSecret(ctx context.Context, secret string) (*model.Node, 
 	return &model.Node{ID: id, Hostname: hostname}, nil
 }
 
+type rebootEvidence struct {
+	previousBootID  string
+	bootID          string
+	previousKernel  string
+	kernel          string
+	previousPending bool
+	pending         bool
+}
+
 // SaveInventory replaces the SBOM and hardening snapshot for one enrolled
 // node, then recomputes its CVE findings against the local feed catalog.
 func (s *Store) SaveInventory(ctx context.Context, secret string, req model.InventoryRequest) (int, int, int, error) {
@@ -60,10 +69,25 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 	}
 	defer tx.Rollback(ctx)
 
+	var bootEvent *rebootEvidence
 	if host := req.OS; host != nil {
 		status := ""
 		if host.PendingReboot {
 			status = "reboot_required"
+		}
+		var prevBootID, prevKernel string
+		var prevPending bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(boot_id,''), COALESCE(kernel_version,''), pending_reboot
+			FROM nodes WHERE id = $1::uuid FOR UPDATE`, node.ID).Scan(&prevBootID, &prevKernel, &prevPending); err != nil {
+			return 0, 0, 0, err
+		}
+		newBootID := strings.TrimSpace(host.BootID)
+		if newBootID != "" && prevBootID != "" && newBootID != prevBootID {
+			bootEvent = &rebootEvidence{
+				previousBootID: prevBootID, bootID: newBootID,
+				previousKernel: prevKernel, kernel: host.KernelVersion,
+				previousPending: prevPending, pending: host.PendingReboot,
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE nodes SET
@@ -80,6 +104,9 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				agent_version = COALESCE(NULLIF($12,''), agent_version),
 				agent_privilege = COALESCE(NULLIF($16,''), agent_privilege),
 				virtualization = COALESCE(NULLIF($17,''), virtualization),
+				kernel_before = CASE WHEN $18 <> '' AND boot_id <> '' AND boot_id <> $18 THEN kernel_version ELSE kernel_before END,
+				rebooted_at = CASE WHEN $18 <> '' AND boot_id <> '' AND boot_id <> $18 THEN now() ELSE rebooted_at END,
+				boot_id = CASE WHEN $18 <> '' THEN $18 ELSE boot_id END,
 				network_mode = CASE WHEN $13 = '' THEN network_mode ELSE $13 END,
 				pending_reboot = $14,
 				status = CASE WHEN $15 = '' THEN 'online' ELSE $15 END,
@@ -88,7 +115,8 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 			node.ID, host.FQDN, host.ADOU, normaliseOSType(host.OSType), host.OSVersion,
 			host.OSBuild, host.OSEcosystem, host.KernelVersion, host.Arch, host.IPAddress,
 			host.MACAddress, host.AgentVersion, normaliseNetworkMode(host.NetworkMode),
-			host.PendingReboot, status, host.AgentPrivilege, strings.ToLower(strings.TrimSpace(host.Virtualization))); err != nil {
+			host.PendingReboot, status, host.AgentPrivilege, strings.ToLower(strings.TrimSpace(host.Virtualization)),
+			newBootID); err != nil {
 			return 0, 0, 0, err
 		}
 	}
@@ -214,6 +242,15 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 	_ = s.RecordAudit(ctx, node.ID, "system", "agent.inventory_updated", "node", node.ID, "", map[string]any{
 		"apps": insertedApps, "checks": insertedChecks, "updates": insertedUpdates,
 	})
+	if bootEvent != nil {
+		_ = s.RecordAudit(ctx, node.ID, "system", "node.reboot_completed", "node", node.ID, "", map[string]any{
+			"hostname": node.Hostname, "previous_boot_id": bootEvent.previousBootID,
+			"boot_id": bootEvent.bootID, "kernel_before": bootEvent.previousKernel,
+			"kernel_version": bootEvent.kernel, "kernel_changed": bootEvent.previousKernel != bootEvent.kernel,
+			"previous_pending_reboot": bootEvent.previousPending, "pending_reboot": bootEvent.pending,
+			"rebooted_at": time.Now().UTC(),
+		})
+	}
 	matched, err := s.MatchVulnerabilities(ctx, node.ID)
 	if err != nil {
 		return insertedApps, insertedChecks, insertedUpdates, nil
