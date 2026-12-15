@@ -749,9 +749,10 @@ function ProxmoxCard({ className }: { className?: string }) {
             </div>
           )}
           <div className="text-[9.5px] leading-relaxed text-muted">
-            Create a privilege-separated Proxmox API token (for example <span className="font-mono">root@pam!openpatch</span>),
-            grant <span className="font-mono">PVEAuditor</span> on <span className="font-mono">/</span> for discovery and{" "}
-            <span className="font-mono">VM.PowerMgmt</span> only on the guest paths you want OpenPatch to restart.
+            Create a dedicated Proxmox user and API token (for example <span className="font-mono">openpatch@pve!openpatch</span>),
+            grant <span className="font-mono">PVEAuditor</span> on <span className="font-mono">/</span> for cluster discovery and{" "}
+            <span className="font-mono">VM.Audit</span> + <span className="font-mono">VM.PowerMgmt</span> only on the guest paths
+            (<span className="font-mono">/vms/&lt;id&gt;</span>) you want OpenPatch to map and restart.
           </div>
         </div>
 

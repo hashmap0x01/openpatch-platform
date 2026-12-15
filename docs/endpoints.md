@@ -366,8 +366,9 @@ granted to patch operators and super admins; read-only for auditors):
   The secret is sealed with `OPENPATCH_MASTER_KEY` and never returned; leave
   the field blank on later saves to keep the stored secret. Optionally paste
   the cluster CA PEM, or enable the explicit TLS override for a lab.
-- Grant `PVEAuditor` on `/` for discovery and `VM.PowerMgmt` only on the guest
-  paths OpenPatch may restart (least privilege; do not use a full root token).
+- Grant `PVEAuditor` on `/` for cluster discovery and a custom role with
+  `VM.Audit` + `VM.PowerMgmt` only on the guest paths (`/vms/<id>`) OpenPatch
+  may map and restart (least privilege; do not use a full root token).
 - **Test connection** calls Proxmox `/version` and `/cluster/resources` and
   records the result. **Discover & map** lists LXC and QEMU guests, reads their
   NIC MAC addresses from the guest config, and matches them to enrolled

@@ -49,6 +49,10 @@ semantic versioning.
   `node.host_reboot_requested` with the Proxmox task UPID. Dashboard adds the
   Proxmox settings/mapping card in **Deploy & directory** and **Restart via
   Proxmox** only for mapped container endpoints; OpenAPI and docs updated.
+  Verified live on Proxmox VE 9.3.1 (8/8 Linux endpoints mapped by MAC;
+  disposable CT139 restarted via Proxmox task UPID, agent reconnected and
+  cleared `pending_reboot`; API token uses the documented `PVEAPIToken=`
+  header and a dedicated least-privilege user).
 - Auditor evidence packs / four-eyes workflows stay planned in the roadmap
   expansion backlog (P1.3/P1.4).
 - Container-aware reboot guard: Linux agents report `virtualization` from
