@@ -27,6 +27,14 @@ semantic versioning.
   `run_now` on resume/retry/start to release queued tasks immediately. The ring
   card shows **Resume** and **Run now** while paused.
 
+### Changed
+
+- Documentation: added the approved product expansion backlog to
+  `docs/roadmap.md` (host power adapters/Proxmox v1, reboot completion
+  evidence, auditor evidence packs, four-eyes approvals, Windows/third-party
+  parity, enterprise integrations, air-gap polish) and recorded the honest
+  status of each area in `docs/audit.md`.
+
 ### Added
 
 - Container-aware reboot guard: Linux agents report `virtualization` from

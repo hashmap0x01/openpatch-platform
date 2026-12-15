@@ -584,6 +584,90 @@ plugin check installed and executed; two tenants isolated in one deployment.
   - Paid support/hosting/training/appliance offerings around the MIT codebase
     without gating features; public roadmap and release notes.
 
+## Product expansion backlog (approved 2026-12-15)
+
+This backlog translates the platform/competitor review into shippable vertical
+slices. Each slice is one branch + one PR, merged before the next starts; a
+slice is done only when backend, UI, OpenAPI, tests, docs and (where relevant)
+agent/package changes ship together and the live/disposable proof is recorded.
+
+### P0 — Planning and acceptance criteria (this PR)
+
+- Keep this backlog and `docs/audit.md` truthful; no code.
+- Exit: priorities and first slice confirmed by the owner.
+
+### P1 — BFSI audit-ready + host power adapters
+
+1. **Host power adapter interface + Proxmox v1** (M)
+   - Generic server-side adapter interface (`RebootGuest(ctx, target)`) with a
+     provider registry; credentials never enter agents.
+   - Proxmox settings: base URL, API token id + sealed secret, optional CA PEM /
+     explicit TLS-insecure flag; test connection; discovery maps enrolled nodes
+     to `(host_node, guest_type, vmid)` by MAC address (LXC `net0` / QEMU
+     `net0` MAC), with operator-visible links; encrypted at rest.
+   - Operator action `POST /api/v1/nodes/{id}/host-reboot` for container nodes:
+     requires `pending_reboot`, ring `reboot_policy != never`, an explicit
+     confirmation/reason, records audit `node.host_reboot_requested` with
+     provider/vmid/host node and the Proxmox task UPID; rejects unmapped nodes
+     with a clear code. UI replaces the LXC restart hint with **Restart via
+     Proxmox** only when the integration is configured and the node is mapped.
+   - Adapters/credentials stay server-side; no credentials in agent config.
+   - Exit: disposable stack + live CT132 proof: mapped LXC reboots via Proxmox
+     API (or a disposable test guest), audit row and UPID verified; unmapped
+     node rejected 409; API/UI show mapping status.
+2. **Reboot completion evidence** (S)
+   - Persist previous/current kernel and boot id; record `rebooted_at` and
+     close the pending-reboot loop; surface in node timeline/exports.
+3. **Evidence pack v1** (M)
+   - Signed exportable JSON + printable/PDF report: patch ledger, reboot proof,
+     CVE/KEV/EPSS posture, hardening results, audit chain excerpt; deterministic
+     offline verification command and retention controls; framework mapping
+     starts with existing fields for RBI CSF / ISO 27001 / PCI DSS.
+4. **Four-eyes approval workflow** (M)
+   - Optional second approver for production pushes/reboots/host-restarts;
+     optional external change ticket reference (Jira/ServiceNow URL); audit
+     both approvals; per-ring policy flag.
+
+### P2 — Windows and third-party parity
+
+5. **Windows agent + installer hardening** (L)
+   - MSI/MSIX packaging, service recovery, Windows Update/WSUS depth, AD/OU
+     targeting, reboot semantics; verified on a real Windows 11/Server VM
+     (closes roadmap T0.3 Windows half).
+6. **Third-party application patching catalogue v1** (L)
+   - Signed manifest catalogue with checksum/cache, silent install/uninstall
+     and rollback where supported; start with 20–30 high-value apps (browsers,
+     Java, runtimes, archive/PDF tools) and expand iteratively.
+7. **Reboot deferral/maintenance policies** (S)
+   - Per-ring reboot windows, deferral counts/notifications, reboot-required
+     SLA evidence; automatic reboot remains opt-in.
+
+### P3 — Enterprise integrations
+
+8. **VMware vSphere adapter** (M) then **Hyper-V adapter** (M) on the P1
+   adapter interface; each with scoped credentials, discovery/mapping, test
+   connection, audit and UI mapping status.
+9. **CIS hardening remediation** (M)
+   - Approved auto-fix scripts with rollback/evidence building on compliance
+     checks; two-person approval integration.
+10. **Risk workflow** (M)
+    - Asset criticality/exposure groups, SLA aging, exception/risk-acceptance
+      approvals with expiry, exportable risk register.
+11. **Identity and integrations** (M)
+    - OIDC/SAML SSO, SCIM, granular RBAC; scanner import (Qualys/Tenable/
+      Rapid7), MDM posture ingest (Intune/Jamf), Jira/ServiceNow ticket links.
+
+### P4 — Air-gap and orchestration polish
+
+12. **Kubernetes/cloud restart adapters**, delta air-gap bundles/USB audit
+    improvements, catalogue expansion.
+
+Exit criteria for the expansion: Proxmox adapter proven on a real mapped LXC;
+signed evidence pack verifies offline; Windows real-host patch lifecycle
+passes; third-party catalogue installs/rolls back a signed test package;
+VMware/Hyper-V adapters pass the same adapter contract tests; SSO login and
+risk-exception workflow verified on the live stack.
+
 ## Recommended execution order (start here)
 
 1. **T0.1 Release trust** — smallest item, protects everything after it.
