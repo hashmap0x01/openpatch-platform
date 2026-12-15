@@ -338,6 +338,20 @@ export interface DirectoryIntegration {
   last_error?: string;
 }
 
+export interface EvidencePackRecord {
+  id: string;
+  node_id: string;
+  node_hostname?: string;
+  scope: string;
+  framework: string;
+  generated_by: string;
+  note?: string;
+  signer_key_id: string;
+  sha256: string;
+  generated_at: string;
+  expires_at: string;
+}
+
 export interface ProxmoxIntegration {
   id: string;
   provider: string;

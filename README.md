@@ -47,6 +47,14 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   (`Restart via Proxmox`, audit `node.host_reboot_requested` with the Proxmox
   task UPID). No hypervisor credentials enter agents. Host power adapters for
   VMware and Hyper-V remain on the roadmap.
+- **Signed audit evidence packs.** The endpoint drawer **Evidence** tab
+  generates an immutable Ed25519-signed JSON pack and printable HTML/PDF report:
+  patch ledger with before/target-version verification, pending-reboot vs
+  completed-reboot proof (boot id, kernel before → after), open CVE/KEV/EPSS
+  posture, hardening results, audit excerpt, retention/expiry, and mapping
+  tables for **RBI Cyber Security Framework**, **ISO/IEC 27001:2022** and
+  **PCI DSS v4.0** (mappings organise evidence; they are not a certification).
+  Verify offline with `server/cmd/verify-evidence` and the embedded public key.
 - **Local patch cache.** Installers are checksum-verified, stored on local
   disk, served with resumable downloads and evicted by LRU when the cache
   fills.
@@ -354,6 +362,7 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Configure Proxmox host restarts and map LXC endpoints | **Deploy & directory** → **Proxmox host power adapter** → Save, Test connection, Discover & map |
 | Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** (VMs/bare metal) or **Restart via Proxmox** (mapped containers) |
 | Check reboot completion evidence | Endpoint **Overview** → *Last reboot completed*; **Audit & reports** → `node.reboot_completed` / node CSV (`kernel_before`, `rebooted_at`, `boot_id`) |
+| Generate or verify an auditor evidence pack | Endpoint drawer → **Evidence** → Generate & sign; download JSON / printable Report; verify offline with `server/cmd/verify-evidence` |
 | Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |
@@ -457,6 +466,9 @@ tested. The following are **not** in this version:
 - VMware vSphere and Hyper-V host power adapters (Proxmox VE is supported now;
   LXC containers are never allowed to self-reboot);
 - reboot boot-id evidence on Windows/macOS agents (Linux reports it today);
+- enforced four-eyes approval gating and Jira/ServiceNow change-ticket fields
+  (the evidence pack already reserves change-management sections that capture
+  approval/ticket metadata when present; roadmap P1.4);
 - silent Android system updates (Android requires device-owner provisioning; the
   agent reports the patch level and opens the updater instead), and Android app
   CVE scanning (OSV has no Android package feed);
@@ -529,7 +541,7 @@ GitHub Actions.
 | --- | --- |
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
 | [API and tokens](docs/api.md) | Authentication, scoped API tokens, OpenAPI document, operator and agent examples |
-| [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, reboot lifecycle, Proxmox host restarts, air-gap bundles |
+| [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, reboot lifecycle, Proxmox host restarts, signed evidence packs, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
 | [Dashboard](docs/web-console.md) | Views, two-step sign-in, alerts, first-run and live mode, connecting, hosting |
 | [Runbook](docs/runbook.md) | Canary → Pilot → Production and an end-to-end test plan |

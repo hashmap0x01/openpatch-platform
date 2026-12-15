@@ -21,6 +21,7 @@ import (
 	"github.com/openpatch/server/internal/cache"
 	"github.com/openpatch/server/internal/config"
 	"github.com/openpatch/server/internal/events"
+	"github.com/openpatch/server/internal/evidence"
 	"github.com/openpatch/server/internal/health"
 	"github.com/openpatch/server/internal/metrics"
 	"github.com/openpatch/server/internal/model"
@@ -35,23 +36,24 @@ import (
 )
 
 type API struct {
-	cfg           config.Config
-	store         *store.Store
-	startedAt     time.Time
-	log           *slog.Logger
-	ca            *pki.CA
-	cache         *cache.Store
-	secrets       *secret.Box
-	syncer        *va.Syncer
-	bundleDir     string
-	bundleTrust   []string
-	deploymentDir string
-	loginLimiter  *loginLimiter
-	events        *events.Hub
-	metrics       *metrics.Registry
-	metricsOnce   sync.Once
-	notifier      *notify.Dispatcher
-	feedSync      atomic.Bool
+	cfg            config.Config
+	store          *store.Store
+	startedAt      time.Time
+	log            *slog.Logger
+	ca             *pki.CA
+	cache          *cache.Store
+	secrets        *secret.Box
+	evidenceSigner *evidence.Signer
+	syncer         *va.Syncer
+	bundleDir      string
+	bundleTrust    []string
+	deploymentDir  string
+	loginLimiter   *loginLimiter
+	events         *events.Hub
+	metrics        *metrics.Registry
+	metricsOnce    sync.Once
+	notifier       *notify.Dispatcher
+	feedSync       atomic.Bool
 
 	hostRebootLocks sync.Map
 
@@ -78,6 +80,14 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 	ca, err := pki.LoadOrCreate(cfg.CADir)
 	if err != nil {
 		return nil, fmt.Errorf("internal CA: %w", err)
+	}
+	evidenceDir := cfg.CADir
+	if strings.TrimSpace(evidenceDir) == "" {
+		evidenceDir = "./data/evidence"
+	}
+	evidenceSigner, err := evidence.LoadOrCreate(evidenceDir)
+	if err != nil {
+		return nil, fmt.Errorf("evidence signer: %w", err)
 	}
 	bundleDir := cfg.BundleDir
 	if strings.TrimSpace(bundleDir) == "" {
@@ -117,22 +127,23 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) 
 		}
 	}
 	api := &API{
-		cfg:           cfg,
-		store:         st,
-		startedAt:     time.Now(),
-		log:           logger,
-		ca:            ca,
-		cache:         patchCache,
-		secrets:       box,
-		bundleDir:     bundleDir,
-		bundleTrust:   trust,
-		deploymentDir: deploymentDir,
-		loginLimiter:  newLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginWindow),
-		events:        events.New(),
-		metrics:       metrics.New(),
-		rdb:           rdb,
-		waiters:       newAgentWaiters(),
-		resultQueue:   make(chan taskResultJob, agentResultsQueueSize),
+		cfg:            cfg,
+		store:          st,
+		startedAt:      time.Now(),
+		log:            logger,
+		ca:             ca,
+		cache:          patchCache,
+		secrets:        box,
+		evidenceSigner: evidenceSigner,
+		bundleDir:      bundleDir,
+		bundleTrust:    trust,
+		deploymentDir:  deploymentDir,
+		loginLimiter:   newLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginWindow),
+		events:         events.New(),
+		metrics:        metrics.New(),
+		rdb:            rdb,
+		waiters:        newAgentWaiters(),
+		resultQueue:    make(chan taskResultJob, agentResultsQueueSize),
 	}
 	api.syncer = va.New(cfg, st, logger)
 	api.notifier = notify.New(st, box, logger)

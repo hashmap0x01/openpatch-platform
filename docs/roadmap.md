@@ -629,11 +629,20 @@ agent/package changes ship together and the live/disposable proof is recorded.
    - Done: migration 0025, Linux boot identity in inventory, boot-change
      detection + `node.reboot_completed` audit, endpoint drawer banner, CSV
      report columns; live proof on disposable LXC after deploy.
-3. **Evidence pack v1** (M)
+3. **Evidence pack v1** (M) — **Done in 0.4.5**
    - Signed exportable JSON + printable/PDF report: patch ledger, reboot proof,
      CVE/KEV/EPSS posture, hardening results, audit chain excerpt; deterministic
      offline verification command and retention controls; framework mapping
      starts with existing fields for RBI CSF / ISO 27001 / PCI DSS.
+   - Done: migration 0026 (`evidence_packs`), Ed25519 signer, signed envelope +
+     offline `cmd/verify-evidence`, printable HTML report, hourly retention
+     prune (default 365 days), endpoint drawer **Evidence** tab, audit
+     `evidence_pack.generated`/`downloaded`; mappings for RBI CSF, ISO/IEC
+     27001:2022 Annex A and PCI DSS v4.0 with explicit non-certification
+     disclaimer; before/after patch ledger and pending/completed reboot proof;
+     change-management sections reserved and populated from audit metadata;
+     four-eyes gating + Jira/ServiceNow ticket fields remain P1.4. Live proof on
+     CT139 after deploy.
 4. **Four-eyes approval workflow** (M)
    - Optional second approver for production pushes/reboots/host-restarts;
      optional external change ticket reference (Jira/ServiceNow URL); audit

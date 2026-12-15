@@ -157,6 +157,12 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodPost, Path: "/api/v1/airgap/bundles/import", Auth: routeOperator, Permission: "cache:write", Handler: a.importAirgapBundle},
 		{Method: http.MethodGet, Path: "/api/v1/airgap/bundles/{id}/download", Auth: routeOperator, Permission: "cache:read", Handler: a.downloadAirgapBundle},
 		{Method: http.MethodGet, Path: "/api/v1/reports/export", Auth: routeOperator, Permission: "reports:read", Handler: a.exportReport},
+		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/evidence-packs", Auth: routeOperator, Permission: "reports:write", Handler: a.generateEvidencePack},
+		{Method: http.MethodGet, Path: "/api/v1/evidence-packs", Auth: routeOperator, Permission: "reports:read", Handler: a.listEvidencePacks},
+		{Method: http.MethodGet, Path: "/api/v1/evidence-packs/signing-key", Auth: routeOperator, Permission: "reports:read", Handler: a.evidenceSigningKey},
+		{Method: http.MethodGet, Path: "/api/v1/evidence-packs/{id}", Auth: routeOperator, Permission: "reports:read", Handler: a.getEvidencePackMeta},
+		{Method: http.MethodGet, Path: "/api/v1/evidence-packs/{id}/download", Auth: routeOperator, Permission: "reports:read", Handler: a.downloadEvidencePack},
+		{Method: http.MethodGet, Path: "/api/v1/evidence-packs/{id}/report", Auth: routeOperator, Permission: "reports:read", Handler: a.evidencePackReport},
 		{Method: http.MethodGet, Path: "/api/v1/reports/gpo", Auth: routeOperator, Permission: "reports:read", Handler: a.exportGPO},
 
 		{Method: http.MethodGet, Path: "/api/v1/notifications", Auth: routeOperator, Permission: "*", Handler: a.listNotificationChannels},

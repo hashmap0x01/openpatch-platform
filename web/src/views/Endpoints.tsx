@@ -8,6 +8,8 @@ import {
   Clock,
   Cpu,
   Download,
+  FileCheck,
+  FileText,
   Laptop,
   Loader2,
   Monitor,
@@ -37,7 +39,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { askCopilot, hostRebootNode, loadNode, moveNodesToRing, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
+import { askCopilot, downloadEvidencePack, generateEvidencePack, hostRebootNode, listEvidencePacks, loadNode, moveNodesToRing, openEvidenceReport, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
 import {
   fmtDateTime,
   humanStatus,
@@ -818,6 +820,7 @@ function EndpointDrawer({
             { id: "patches", label: "Missing patches", count: openPatches.length },
             { id: "cves", label: "CVEs", count: vulns.length },
             { id: "hardening", label: "Hardening", count: checks.length },
+            { id: "evidence", label: "Evidence" },
             { id: "ai", label: "AI risk" },
           ]}
         />
@@ -1209,6 +1212,8 @@ function EndpointDrawer({
           </div>
         )}
 
+        {tab === "evidence" && <EvidencePanel node={node} />}
+
         {tab === "ai" && <AiBrief node={node} />}
       </div>
     </Drawer>
@@ -1333,6 +1338,113 @@ function EndpointDrawer({
       </div>
     </Modal>
     </>
+  );
+}
+
+function EvidencePanel({ node }: { node: Node }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [retention, setRetention] = useState("365");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const packsQuery = useQuery({
+    queryKey: ["evidence-packs", node.id],
+    queryFn: () => listEvidencePacks(node.id),
+  });
+  const packs = packsQuery.data?.packs ?? [];
+  const generate = async () => {
+    setBusy("generate");
+    try {
+      const days = Number(retention) || 365;
+      await generateEvidencePack(node.id, { retention_days: days, note: note.trim(), framework: "all" });
+      setNote("");
+      await queryClient.invalidateQueries({ queryKey: ["evidence-packs", node.id] });
+      toast.push("Evidence pack generated", "Signed JSON and printable report are ready; audit row evidence_pack.generated recorded.", "success");
+    } catch (error) {
+      toast.push("Evidence pack failed", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const download = async (pack: (typeof packs)[number]) => {
+    setBusy(`download:${pack.id}`);
+    try {
+      await downloadEvidencePack(pack);
+    } catch (error) {
+      toast.push("Download failed", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const openReport = async (pack: (typeof packs)[number]) => {
+    setBusy(`report:${pack.id}`);
+    try {
+      await openEvidenceReport(pack.id);
+      toast.push("Printable report opened", "Use the browser Print / Save as PDF dialog to archive it.", "success");
+    } catch (error) {
+      toast.push("Report failed", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-softline p-4">
+        <div className="text-[11.5px] font-semibold text-ink">Generate signed evidence pack</div>
+        <p className="mt-1 text-[10px] leading-relaxed text-muted">
+          Captures the patch ledger with before/after verification, pending-reboot and completed-reboot proof,
+          open CVE/KEV/EPSS posture, hardening checks, audit excerpt and mappings for RBI CSF, ISO 27001:2022 and
+          PCI DSS 4.0. Mappings organise evidence only — they are not a certification. Packs are signed with Ed25519
+          and expire automatically.
+        </p>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <div>
+            <label className="label" htmlFor="ev-retention">Retention (days)</label>
+            <input id="ev-retention" className="input mt-1" value={retention} onChange={(e) => setRetention(e.target.value)} />
+          </div>
+          <div className="col-span-2">
+            <label className="label" htmlFor="ev-note">Note (optional)</label>
+            <input id="ev-note" className="input mt-1" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="Q4 audit sample" />
+          </div>
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <button className="btn-primary h-8" onClick={() => void generate()} disabled={busy !== null}>
+            {busy === "generate" ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileCheck className="h-3 w-3" />} Generate &amp; sign
+          </button>
+          <span className="text-[9.5px] text-muted">Verify offline: <code>go run ./cmd/verify-evidence -pack evidence.json</code></span>
+        </div>
+      </div>
+      <div className="rounded-xl border border-softline">
+        <div className="flex items-center justify-between border-b border-softline px-3 py-2">
+          <span className="text-[11px] font-semibold text-ink">Retained evidence packs</span>
+          <span className="text-[10px] text-muted">{packs.length} shown</span>
+        </div>
+        <div className="max-h-[260px] overflow-y-auto">
+          {packs.map((pack) => (
+            <div key={pack.id} className="flex flex-wrap items-center gap-2 border-b border-softline px-3 py-2 last:border-0">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10.5px] font-medium text-ink">{fmtDateTime(pack.generated_at)} · by {pack.generated_by}</div>
+                <div className="mt-0.5 text-[9.5px] text-muted">
+                  expires {fmtDateTime(pack.expires_at)} · {pack.framework} · <span className="font-mono">{pack.sha256.slice(0, 16)}…</span>
+                  {pack.note ? ` · ${pack.note}` : ""}
+                </div>
+              </div>
+              <button className="btn h-7" onClick={() => void download(pack)} disabled={busy !== null}>
+                {busy === `download:${pack.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />} JSON
+              </button>
+              <button className="btn h-7" onClick={() => void openReport(pack)} disabled={busy !== null}>
+                {busy === `report:${pack.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />} Report
+              </button>
+            </div>
+          ))}
+          {packs.length === 0 && (
+            <div className="px-3 py-8 text-center text-[10.5px] text-muted">
+              No retained evidence pack for this endpoint yet. Generate one above; expired packs are pruned hourly.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

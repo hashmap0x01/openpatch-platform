@@ -37,6 +37,23 @@ semantic versioning.
 
 ### Added
 
+- Signed evidence packs (P1.3): migration 0026 adds `evidence_packs` with
+  retention/expiry and signed immutable JSON; new Ed25519 evidence signer
+  (`OPENPATCH_CA_DIR/evidence-signing.key` or `./data/evidence`), signed
+  envelope with embedded public key/signature/SHA-256, offline verifier
+  `server/cmd/verify-evidence`, printable HTML/PDF report. `POST
+  /api/v1/nodes/{id}/evidence-packs`, `GET /api/v1/evidence-packs`, metadata,
+  download, report and signing-key routes (`reports:write` generate,
+  `reports:read` view/download); hourly prune of expired packs (default
+  `OPENPATCH_EVIDENCE_RETENTION_DAYS=365`, request 1-3650 days); audit
+  `evidence_pack.generated`/`evidence_pack.downloaded`. Contents: patch ledger
+  with before/target version verification, pending-reboot and completed-reboot
+  proof (boot id/kernel before→after/audit events), CVE/KEV/EPSS posture,
+  hardening, audit excerpt, change-management sections (captures audit metadata
+  `approved_by`/`change_ticket`; enforcement remains P1.4) and RBI Cyber
+  Security Framework / ISO 27001:2022 Annex A / PCI DSS v4.0 mappings with a
+  non-certification disclaimer. Dashboard **Evidence** tab in the endpoint
+  drawer; README/docs/OpenAPI updated.
 - Reboot completion evidence (P1.2): migration 0025 adds `nodes.boot_id`,
   `kernel_before` and `rebooted_at`; Linux agents report the OS boot identity
   (`/proc/sys/kernel/random/boot_id`, btime fallback) and the server detects

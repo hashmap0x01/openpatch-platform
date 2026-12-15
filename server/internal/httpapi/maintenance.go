@@ -16,6 +16,7 @@ const pipelineTestSweepEvery = time.Hour
 // kept so operators can still inspect the result or run the rollback test.
 func (a *API) maintenanceWorker(ctx context.Context) {
 	a.prunePipelineTests(ctx)
+	a.pruneEvidencePacks(ctx)
 	ticker := time.NewTicker(pipelineTestSweepEvery)
 	defer ticker.Stop()
 	for {
@@ -24,6 +25,7 @@ func (a *API) maintenanceWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			a.prunePipelineTests(ctx)
+			a.pruneEvidencePacks(ctx)
 		}
 	}
 }
@@ -61,5 +63,23 @@ func (a *API) prunePipelineTests(ctx context.Context) {
 				"cache_entries", result.CacheEntriesRemoved,
 				"files_removed", removedFiles)
 		}
+	}
+}
+
+func (a *API) pruneEvidencePacks(ctx context.Context) {
+	if a.store == nil {
+		return
+	}
+	jobCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	removed, err := a.store.PruneEvidencePacks(jobCtx, time.Now().UTC())
+	if err != nil {
+		if ctx.Err() == nil && a.log != nil {
+			a.log.Warn("prune expired evidence packs", "error", err)
+		}
+		return
+	}
+	if removed > 0 && a.log != nil {
+		a.log.Info("pruned expired evidence packs", "removed", removed)
 	}
 }
