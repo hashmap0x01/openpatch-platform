@@ -56,7 +56,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
 | OpenAPI schema | **Added in Unreleased** | OpenAPI 3.0.3 generated from the server router at `/api/v1/openapi.json`, with routes, permissions and operator/agent examples |
 | Container reboot guard | **Added in 0.4.2** | Linux agents report `virtualization`; LXC/docker/podman/systemd-nspawn/openvz nodes hide Reboot endpoint, API rejects with `reboot_container_managed`, agent refuses self-reboot |
-| Host power adapters (Proxmox / VMware / Hyper-V) | **Planned — P1** | Server-side adapter interface; Proxmox v1 maps nodes by MAC and restarts LXC guests via scoped API token; credentials never enter agents |
+| Host power adapters (Proxmox / VMware / Hyper-V) | **Proxmox v1 added in Unreleased; VMware/Hyper-V planned — P3** | Server-side adapter interface + Proxmox API client (`PVEAPIToken`), sealed token secret, test/discover, MAC-mapped endpoint→guest links, operator **Restart via Proxmox** for pending-reboot containers, audit `node.host_reboot_requested` with Proxmox UPID; verified live on CT139 (8/8 endpoints mapped); credentials never enter agents |
 | Auditor evidence packs | **Missing — P1** | Signed exportable patch/reboot/CVE/hardening evidence with offline verification and framework mapping |
 | Four-eyes approvals | **Missing — P1** | Second approver for production pushes/reboots plus optional external change ticket reference |
 | Windows real-host verification / installer | **Missing — P2** | Agent exists; MSI/MSIX packaging and Windows 11/Server verification pending (roadmap T0.3) |

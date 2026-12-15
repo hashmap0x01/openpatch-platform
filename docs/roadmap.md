@@ -598,7 +598,7 @@ agent/package changes ship together and the live/disposable proof is recorded.
 
 ### P1 — BFSI audit-ready + host power adapters
 
-1. **Host power adapter interface + Proxmox v1** (M)
+1. **Host power adapter interface + Proxmox v1** (M) — **Done in 0.4.3**
    - Generic server-side adapter interface (`RebootGuest(ctx, target)`) with a
      provider registry; credentials never enter agents.
    - Proxmox settings: base URL, API token id + sealed secret, optional CA PEM /
@@ -615,6 +615,14 @@ agent/package changes ship together and the live/disposable proof is recorded.
    - Exit: disposable stack + live CT132 proof: mapped LXC reboots via Proxmox
      API (or a disposable test guest), audit row and UPID verified; unmapped
      node rejected 409; API/UI show mapping status.
+   - Done: migration 0024 + `server/internal/hypervisor` Proxmox client
+     (`PVEAPIToken=` auth, test, guest/MAC discovery, LXC/QEMU reboot),
+     integration/host-reboot API/UI/OpenAPI, audit `node.host_reboot_requested`
+     with UPID; disposable fake-Proxmox proof passed; live proof mapped 8/8
+     endpoints on townhall, restarted disposable CT139 (`openpatch-lab`) with
+     UPID `vzreboot:139`, uptime reset, node reconnected and cleared
+     `pending_reboot`; least-privilege Proxmox user/token `openpatch@pve` with
+     `PVEAuditor` on `/` and `VM.Audit`+`VM.PowerMgmt` on `/vms/139`.
 2. **Reboot completion evidence** (S)
    - Persist previous/current kernel and boot id; record `rebooted_at` and
      close the pending-reboot loop; surface in node timeline/exports.
