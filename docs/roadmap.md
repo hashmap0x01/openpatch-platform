@@ -623,9 +623,12 @@ agent/package changes ship together and the live/disposable proof is recorded.
      UPID `vzreboot:139`, uptime reset, node reconnected and cleared
      `pending_reboot`; least-privilege Proxmox user/token `openpatch@pve` with
      `PVEAuditor` on `/` and `VM.Audit`+`VM.PowerMgmt` on `/vms/139`.
-2. **Reboot completion evidence** (S)
+2. **Reboot completion evidence** (S) — **Done in 0.4.4**
    - Persist previous/current kernel and boot id; record `rebooted_at` and
      close the pending-reboot loop; surface in node timeline/exports.
+   - Done: migration 0025, Linux boot identity in inventory, boot-change
+     detection + `node.reboot_completed` audit, endpoint drawer banner, CSV
+     report columns; live proof on disposable LXC after deploy.
 3. **Evidence pack v1** (M)
    - Signed exportable JSON + printable/PDF report: patch ledger, reboot proof,
      CVE/KEV/EPSS posture, hardening results, audit chain excerpt; deterministic

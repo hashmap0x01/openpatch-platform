@@ -91,6 +91,9 @@ type Host struct {
 	// systemd-detect-virt on Linux (for example "kvm", "lxc", or "" when bare
 	// metal). Containers cannot reboot themselves; the host restarts them.
 	Virtualization string `json:"virtualization,omitempty"`
+	// BootID identifies the current OS boot (Linux boot_id). A change tells the
+	// server the endpoint rebooted and lets it record reboot evidence.
+	BootID string `json:"boot_id,omitempty"`
 }
 
 type App struct {

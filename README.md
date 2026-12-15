@@ -31,8 +31,22 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   the pipeline before a production rollout.
 - **Patch rings and maintenance windows.** Canary, pilot and production stages
   gate installs to a schedule in the ring's own timezone. A failure budget
-  pauses a rollout automatically, and the rings screen shows each agent's own
-  output and exit code.
+  pauses a rollout automatically, ring progress counts only the current
+  rollout attempt, and the rings screen shows each agent's own output and exit
+  code. **Run now** releases queued tasks immediately when resuming a paused
+  ring outside its window.
+- **Reboot lifecycle with evidence.** Operators can request a reboot only for
+  endpoints that report `pending_reboot` and a ring whose policy allows it.
+  The agent reports the task result before restarting; the server records the
+  boot-id change, previous/current kernel and `rebooted_at` as reboot
+  completion evidence (shown in the endpoint drawer and CSV/report exports,
+  audit action `node.reboot_completed`). Linux containers never self-reboot:
+  the console hides the button, the API/agent refuse it, and a server-side
+  **Proxmox host power adapter** maps endpoints to LXC/QEMU guests by MAC and
+  restarts mapped containers via a sealed, least-privilege API token
+  (`Restart via Proxmox`, audit `node.host_reboot_requested` with the Proxmox
+  task UPID). No hypervisor credentials enter agents. Host power adapters for
+  VMware and Hyper-V remain on the roadmap.
 - **Local patch cache.** Installers are checksum-verified, stored on local
   disk, served with resumable downloads and evicted by LRU when the cache
   fills.
@@ -337,7 +351,9 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Issue an enrollment token, GPO package or Android install steps | **Deploy & directory** |
 | Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
 | Create a scoped token for CI or monitoring | **Security & access** → API tokens |
-| Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** |
+| Configure Proxmox host restarts and map LXC endpoints | **Deploy & directory** → **Proxmox host power adapter** → Save, Test connection, Discover & map |
+| Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** (VMs/bare metal) or **Restart via Proxmox** (mapped containers) |
+| Check reboot completion evidence | Endpoint **Overview** → *Last reboot completed*; **Audit & reports** → `node.reboot_completed` / node CSV (`kernel_before`, `rebooted_at`, `boot_id`) |
 | Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |
@@ -436,7 +452,11 @@ tested. The following are **not** in this version:
 - an embedded APT/RPM mirror proxy (Linux agents use host repositories);
 - macOS `.pkg`/Installomator/MDM PPPC packaging;
 - winget manifest sync with silent install;
-- automatic reboots or a user deferral dialog;
+- automatic reboots without an operator or a user deferral dialog (operator
+  confirmation is always required; reboot completion evidence is recorded);
+- VMware vSphere and Hyper-V host power adapters (Proxmox VE is supported now;
+  LXC containers are never allowed to self-reboot);
+- reboot boot-id evidence on Windows/macOS agents (Linux reports it today);
 - silent Android system updates (Android requires device-owner provisioning; the
   agent reports the patch level and opens the updater instead), and Android app
   CVE scanning (OSV has no Android package feed);
@@ -509,7 +529,7 @@ GitHub Actions.
 | --- | --- |
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
 | [API and tokens](docs/api.md) | Authentication, scoped API tokens, OpenAPI document, operator and agent examples |
-| [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, air-gap bundles |
+| [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, reboot lifecycle, Proxmox host restarts, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
 | [Dashboard](docs/web-console.md) | Views, two-step sign-in, alerts, first-run and live mode, connecting, hosting |
 | [Runbook](docs/runbook.md) | Canary → Pilot → Production and an end-to-end test plan |
@@ -524,9 +544,10 @@ GitHub Actions.
   `data/`, `certs/` and build output are ignored by git.
 - Example domains, IP addresses and account names are placeholders. Replace
   `example.com`, `192.0.2.10` and `svc-openpatch` with your own values.
-- Set `OPENPATCH_MASTER_KEY` before saving a directory bind password, enrolling
-  an authenticator or saving a webhook secret. Changing the key invalidates
-  previously sealed values. Recovery codes are stored as hashes, not plain text.
+- Set `OPENPATCH_MASTER_KEY` before saving a directory bind password, a Proxmox
+  API token secret, an authenticator or a webhook secret. Changing the key
+  invalidates previously sealed values. Recovery codes are stored as hashes,
+  not plain text.
 - Keep the stack on localhost or put TLS in front of it before exposing it to a
   network. Serving the dashboard and API on one origin means one TLS endpoint.
 - The public health endpoint returns only service state, never raw errors.

@@ -85,6 +85,9 @@ export interface Node {
   status: string;
   pending_reboot: boolean;
   virtualization?: string;
+  kernel_before?: string;
+  rebooted_at?: string | null;
+  boot_id?: string;
   hypervisor?: HypervisorLink;
   last_seen?: string | null;
   last_seen_seconds_ago?: number | null;
