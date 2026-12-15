@@ -27,6 +27,7 @@ export const EMPTY_SNAPSHOT: FleetSnapshot = {
   bundles: [],
   feeds: [],
   directory: null,
+  proxmox: { integration: null, links: [] },
   pki: null,
   sessions: [],
 };

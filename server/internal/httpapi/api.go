@@ -53,6 +53,8 @@ type API struct {
 	notifier      *notify.Dispatcher
 	feedSync      atomic.Bool
 
+	hostRebootLocks sync.Map
+
 	rdb         *redisx.Client
 	waiters     *agentWaiters
 	resultQueue chan taskResultJob

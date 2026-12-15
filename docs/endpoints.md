@@ -354,6 +354,37 @@ endpoints, and for Linux containers. Requesting a reboot queues a `REBOOT` task
   `shutdown.exe /r /t N /c "<reason>"`. On the next check-in the endpoint
   reports whether another reboot is still required.
 
+### Host-driven container restarts (Proxmox adapter)
+
+Containers cannot restart themselves safely, so P1.1 adds a server-side host
+power adapter for Proxmox VE. Configure it in **Deploy & directory → Proxmox
+host power adapter** (permissions `integrations:read`/`integrations:write`,
+granted to patch operators and super admins; read-only for auditors):
+
+- Enter the Proxmox API URL (for example `https://192.168.1.10:8006`), a
+  privilege-separated API token id (`user@realm!tokenname`) and its secret.
+  The secret is sealed with `OPENPATCH_MASTER_KEY` and never returned; leave
+  the field blank on later saves to keep the stored secret. Optionally paste
+  the cluster CA PEM, or enable the explicit TLS override for a lab.
+- Grant `PVEAuditor` on `/` for discovery and `VM.PowerMgmt` only on the guest
+  paths OpenPatch may restart (least privilege; do not use a full root token).
+- **Test connection** calls Proxmox `/version` and `/cluster/resources` and
+  records the result. **Discover & map** lists LXC and QEMU guests, reads their
+  NIC MAC addresses from the guest config, and matches them to enrolled
+  endpoints by `nodes.mac_address` (stored in `node_hypervisor_links`).
+- A mapped container endpoint with `pending_reboot`, ring `reboot_policy !=
+  never`, and the integration enabled shows **Restart via Proxmox** in the
+  endpoint drawer. Confirming calls `POST /api/v1/nodes/{id}/host-reboot`
+  (`patches:write`); the server calls Proxmox
+  `/nodes/{host_node}/{lxc|qemu}/{vmid}/status/reboot` and records audit
+  `node.host_reboot_requested` with the host node, guest type, VMID, matched
+  MAC and Proxmox task UPID. Unmapped endpoints return 409
+  `hypervisor_not_mapped` and keep the host-restart hint.
+- Host restarts are immediate operator actions (no maintenance-window
+  scheduling in v1) and do not queue an agent task. The agent still owns
+  inventory and patching; hypervisor credentials never enter agent config.
+  VMs and bare metal keep the existing agent self-reboot path.
+
 Not in this slice: automatic rebooting without an operator, desktop deferral
 dialogs/notifications, and bulk reboot across a selection of endpoints. Host
 orchestration of LXC restarts (for example an optional Proxmox API connector

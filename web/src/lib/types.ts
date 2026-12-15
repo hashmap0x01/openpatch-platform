@@ -85,6 +85,7 @@ export interface Node {
   status: string;
   pending_reboot: boolean;
   virtualization?: string;
+  hypervisor?: HypervisorLink;
   last_seen?: string | null;
   last_seen_seconds_ago?: number | null;
   tags?: unknown;
@@ -334,6 +335,39 @@ export interface DirectoryIntegration {
   last_error?: string;
 }
 
+export interface ProxmoxIntegration {
+  id: string;
+  provider: string;
+  base_url: string;
+  token_id: string;
+  secret_set: boolean;
+  tls_ca_pem: string;
+  tls_insecure: boolean;
+  enabled: boolean;
+  last_tested_at?: string | null;
+  last_test_ok?: boolean | null;
+  last_test_error?: string;
+  updated_at?: string;
+}
+
+export interface HypervisorLink {
+  node_id?: string;
+  hostname?: string;
+  provider: string;
+  host_node: string;
+  guest_type: "lxc" | "qemu" | string;
+  vmid: number;
+  guest_name?: string;
+  matched_by?: string;
+  mac_address?: string;
+  last_seen_at?: string;
+}
+
+export interface ProxmoxIntegrationState {
+  integration: ProxmoxIntegration | null;
+  links: HypervisorLink[];
+}
+
 export interface DistributionTotals {
   nodes: number;
   online: number;
@@ -502,6 +536,7 @@ export interface FleetSnapshot {
   bundles: BundleTransfer[];
   feeds: FeedState[];
   directory: DirectoryIntegration | null;
+  proxmox?: ProxmoxIntegrationState;
   pki: PkiStatus | null;
   sessions: SessionInfo[];
   trend?: TrendPoint[];

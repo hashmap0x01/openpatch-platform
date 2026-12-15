@@ -97,6 +97,7 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/pipeline-test", Auth: routeOperator, Permission: "patches:write", Handler: a.pipelineTest},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/agent-update", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeAgentUpdate},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/reboot", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeReboot},
+		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/host-reboot", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeHostReboot},
 		{Method: http.MethodGet, Path: "/api/v1/nodes/{id}/vulnerabilities", Auth: routeOperator, Permission: "vulnerabilities:read", Handler: a.nodeVulnerabilities},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/certificate", Auth: routeOperator, Permission: "certificates:write", Handler: a.rotateCertificate},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/certificates/revoke", Auth: routeOperator, Permission: "certificates:write", Handler: a.revokeNodeCertificates},
@@ -124,6 +125,11 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodPost, Path: "/api/v1/integrations/directory/test", Auth: routeOperator, Permission: "directory:read", Handler: a.testDirectory},
 		{Method: http.MethodPost, Path: "/api/v1/integrations/directory/discover", Auth: routeOperator, Permission: "directory:read", Handler: a.discoverDirectory},
 		{Method: http.MethodPost, Path: "/api/v1/integrations/directory/sync", Auth: routeOperator, Permission: "directory:write", Handler: a.syncDirectory},
+
+		{Method: http.MethodGet, Path: "/api/v1/integrations/proxmox", Auth: routeOperator, Permission: "integrations:read", Handler: a.getProxmox},
+		{Method: http.MethodPut, Path: "/api/v1/integrations/proxmox", Auth: routeOperator, Permission: "integrations:write", Handler: a.putProxmox},
+		{Method: http.MethodPost, Path: "/api/v1/integrations/proxmox/test", Auth: routeOperator, Permission: "integrations:read", Handler: a.testProxmox},
+		{Method: http.MethodPost, Path: "/api/v1/integrations/proxmox/discover", Auth: routeOperator, Permission: "integrations:write", Handler: a.discoverProxmox},
 
 		{Method: http.MethodGet, Path: "/api/v1/deployments", Auth: routeOperator, Permission: "deployment:read", Handler: a.listDeployments},
 		{Method: http.MethodPost, Path: "/api/v1/deployments", Auth: routeOperator, Permission: "deployment:write", Handler: a.createDeployment},

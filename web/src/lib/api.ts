@@ -7,6 +7,8 @@ import type {
   CertificateRecord,
   DeploymentJob,
   DirectoryIntegration,
+  ProxmoxIntegration,
+  ProxmoxIntegrationState,
   EnrollmentToken,
   FeedState,
   FleetSnapshot,
@@ -415,7 +417,7 @@ export async function testAlertChannel(id: string): Promise<NotificationTestResu
 }
 
 export async function loadSnapshot(): Promise<FleetSnapshot> {
-  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, pkiPayload, sessionsPayload, trendPayload, healthPayload] =
+  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, proxmoxPayload, pkiPayload, sessionsPayload, trendPayload, healthPayload] =
     await Promise.all([
       safeGet("/api/v1/dashboard/totals", {
         nodes: 0,
@@ -436,6 +438,7 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
       safeGet<unknown>("/api/v1/airgap/bundles", null),
       safeGet<unknown>("/api/v1/feeds", null),
       safeGet<unknown>("/api/v1/integrations/directory", null),
+      safeGet<unknown>("/api/v1/integrations/proxmox", null),
       safeGet<unknown>("/api/v1/pki/status", null),
       safeGet<unknown>("/api/v1/auth/sessions", null),
       safeGet<unknown>("/api/v1/dashboard/trend?days=30", null),
@@ -446,6 +449,14 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
     directoryPayload && typeof directoryPayload === "object"
       ? (((directoryPayload as Record<string, unknown>).integration as DirectoryIntegration | null) ?? null)
       : null;
+  const proxmoxRaw = proxmoxPayload && typeof proxmoxPayload === "object" ? (proxmoxPayload as Record<string, unknown>) : null;
+  const proxmox: ProxmoxIntegrationState = {
+    integration:
+      proxmoxRaw && proxmoxRaw.integration && typeof proxmoxRaw.integration === "object"
+        ? (proxmoxRaw.integration as ProxmoxIntegration)
+        : null,
+    links: Array.isArray(proxmoxRaw?.links) ? (proxmoxRaw.links as ProxmoxIntegrationState["links"]) : [],
+  };
   const health =
     healthPayload && typeof healthPayload === "object"
       ? (healthPayload as { version?: string })
@@ -465,6 +476,7 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
     bundles: asList<BundleTransfer>(bundlesPayload, "bundles"),
     feeds: asList<FeedState>(feedsPayload, "feeds"),
     directory,
+    proxmox,
     pki: mapPki(pkiPayload),
     sessions: asList<SessionInfo>(sessionsPayload, "sessions"),
     trend: asList<TrendPoint>(trendPayload, "points"),
@@ -817,4 +829,40 @@ export async function downloadWithToken(url: string, filename: string, token = g
   link.download = filename;
   link.click();
   URL.revokeObjectURL(link.href);
+}
+
+
+export async function saveProxmox(input: {
+  base_url: string;
+  token_id: string;
+  token_secret?: string;
+  tls_ca_pem?: string;
+  tls_insecure?: boolean;
+  enabled: boolean;
+}) {
+  return request<{ integration: ProxmoxIntegration }>("/api/v1/integrations/proxmox", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function testProxmox() {
+  return request<Record<string, unknown>>("/api/v1/integrations/proxmox/test", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export async function discoverProxmox() {
+  return request<{ ok: boolean; guests: number; endpoints: number; matched: number; links?: ProxmoxIntegrationState["links"] }>(
+    "/api/v1/integrations/proxmox/discover",
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export async function hostRebootNode(nodeId: string, reason?: string) {
+  return request<{ accepted: boolean; provider: string; host_node: string; guest_type: string; vmid: number; guest_name?: string; task_id: string; message: string }>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/host-reboot`,
+    { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
+  );
 }

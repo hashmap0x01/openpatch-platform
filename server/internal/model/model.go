@@ -35,7 +35,10 @@ type Node struct {
 	// Virtualization is reported by the Linux agent (kvm, lxc, ...), empty on
 	// bare metal/other OSes or older agents. Container endpoints cannot reboot
 	// themselves; the console hides the action and the API rejects it.
-	Virtualization          string            `json:"virtualization,omitempty"`
+	Virtualization string `json:"virtualization,omitempty"`
+	// Hypervisor is the server-side host power mapping (for example a Proxmox
+	// LXC guest) used to restart container endpoints from their host.
+	Hypervisor              *HypervisorLink   `json:"hypervisor,omitempty"`
 	LastSeen                *time.Time        `json:"last_seen"`
 	LastSeenSecondsAgo      *int64            `json:"last_seen_seconds_ago"`
 	Tags                    json.RawMessage   `json:"tags"`
@@ -484,6 +487,48 @@ type RingUpdate struct {
 	Timezone              string  `json:"timezone"`
 	MaxFailurePercent     float64 `json:"max_failure_percent_threshold"`
 	RebootPolicy          string  `json:"reboot_policy"`
+}
+
+// HypervisorLink maps an enrolled endpoint to a hypervisor guest (for example
+// a Proxmox LXC container or QEMU VM) discovered by MAC address.
+type HypervisorLink struct {
+	NodeID     string    `json:"node_id,omitempty"`
+	Hostname   string    `json:"hostname,omitempty"`
+	Provider   string    `json:"provider"`
+	HostNode   string    `json:"host_node"`
+	GuestType  string    `json:"guest_type"`
+	VMID       int       `json:"vmid"`
+	GuestName  string    `json:"guest_name"`
+	MatchedBy  string    `json:"matched_by"`
+	MACAddress string    `json:"mac_address,omitempty"`
+	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
+}
+
+// ProxmoxUpdate is the operator-editable Proxmox connection settings payload.
+// TokenSecret is write-only: blank preserves the stored sealed secret.
+type ProxmoxUpdate struct {
+	BaseURL     string `json:"base_url"`
+	TokenID     string `json:"token_id"`
+	TokenSecret string `json:"token_secret"`
+	TLSCAPEM    string `json:"tls_ca_pem"`
+	TLSInsecure bool   `json:"tls_insecure"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// HypervisorIntegration is the non-secret view returned by the API.
+type HypervisorIntegration struct {
+	ID            string     `json:"id"`
+	Provider      string     `json:"provider"`
+	BaseURL       string     `json:"base_url"`
+	TokenID       string     `json:"token_id"`
+	SecretSet     bool       `json:"secret_set"`
+	TLSCAPEM      string     `json:"tls_ca_pem"`
+	TLSInsecure   bool       `json:"tls_insecure"`
+	Enabled       bool       `json:"enabled"`
+	LastTestedAt  *time.Time `json:"last_tested_at"`
+	LastTestOK    *bool      `json:"last_test_ok"`
+	LastTestError string     `json:"last_test_error"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 type DirectoryIntegration struct {

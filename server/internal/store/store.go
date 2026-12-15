@@ -387,17 +387,27 @@ const nodeColumns = `
 	 AND p.advisory_id <> 'OPENPATCH-SELFTEST'),
 	(SELECT count(*)::int FROM node_vulnerabilities nv WHERE nv.node_id = n.id AND nv.status = 'open'),
 	(SELECT count(*)::int FROM node_vulnerabilities nv JOIN vulnerabilities v ON v.cve_id = nv.cve_id
-	 WHERE nv.node_id = n.id AND nv.status = 'open' AND v.severity = 'critical')`
+	 WHERE nv.node_id = n.id AND nv.status = 'open' AND v.severity = 'critical'),
+	COALESCE((
+		SELECT jsonb_build_object(
+			'provider', l.provider, 'host_node', l.host_node, 'guest_type', l.guest_type,
+			'vmid', l.vmid, 'guest_name', l.guest_name, 'matched_by', l.matched_by,
+			'mac_address', l.mac_address, 'last_seen_at', l.last_seen_at
+		)::text
+		FROM node_hypervisor_links l WHERE l.node_id = n.id LIMIT 1
+	), '')`
 
 func scanNode(row pgx.Row) (*model.Node, error) {
 	var n model.Node
 	var tags []byte
+	var hypervisorJSON string
 	err := row.Scan(
 		&n.ID, &n.Hostname, &n.FQDN, &n.ADOU, &n.OSType, &n.OSVersion, &n.OSBuild,
 		&n.KernelVersion, &n.Arch, &n.IPAddress, &n.MACAddress, &n.AgentVersion,
 		&n.AgentPrivilege, &n.Virtualization, &n.Enrolled, &n.NetworkMode, &n.RingID, &n.Status, &n.PendingReboot, &n.LastSeen,
 		&n.LastSeenSecondsAgo, &tags, &n.CreatedAt, &n.UpdatedAt,
 		&n.InstalledAppsCount, &n.PendingPatchesCount, &n.OpenVulnerabilities, &n.CriticalVulnerabilities,
+		&hypervisorJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -406,6 +416,12 @@ func scanNode(row pgx.Row) (*model.Node, error) {
 		tags = []byte("[]")
 	}
 	n.Tags = json.RawMessage(tags)
+	if strings.TrimSpace(hypervisorJSON) != "" {
+		var link model.HypervisorLink
+		if err := json.Unmarshal([]byte(hypervisorJSON), &link); err == nil {
+			n.Hypervisor = &link
+		}
+	}
 	return &n, nil
 }
 

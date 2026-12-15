@@ -530,6 +530,7 @@ func openAPISchemas() map[string]any {
 			"status":                         oasString(),
 			"pending_reboot":                 oasBool(),
 			"virtualization":                 oasString(),
+			"hypervisor":                     map[string]any{"type": "object", "nullable": true},
 			"last_seen":                      oasNullableTime(),
 			"last_seen_seconds_ago":          map[string]any{"type": "integer", "nullable": true},
 			"installed_apps_count":           oasInt(),
@@ -541,6 +542,53 @@ func openAPISchemas() map[string]any {
 			"nodes": oasArray(oasRef("Node")),
 			"total": oasInt(),
 		}, "nodes", "total"),
+		"HypervisorLink": oasObject(map[string]any{
+			"node_id":      oasString(),
+			"hostname":     oasString(),
+			"provider":     oasString(),
+			"host_node":    oasString(),
+			"guest_type":   oasEnum("lxc", "qemu"),
+			"vmid":         oasInt(),
+			"guest_name":   oasString(),
+			"matched_by":   oasString(),
+			"mac_address":  oasString(),
+			"last_seen_at": oasTime(),
+		}, "provider", "host_node", "guest_type", "vmid"),
+		"ProxmoxUpdate": oasObject(map[string]any{
+			"base_url":     oasString(),
+			"token_id":     oasString(),
+			"token_secret": map[string]any{"type": "string", "description": "Write-only Proxmox API token secret; blank preserves the stored sealed secret."},
+			"tls_ca_pem":   oasString(),
+			"tls_insecure": oasBool(),
+			"enabled":      oasBool(),
+		}, "base_url", "token_id"),
+		"HypervisorIntegration": oasObject(map[string]any{
+			"id":              oasString(),
+			"provider":        oasString(),
+			"base_url":        oasString(),
+			"token_id":        oasString(),
+			"secret_set":      oasBool(),
+			"tls_ca_pem":      oasString(),
+			"tls_insecure":    oasBool(),
+			"enabled":         oasBool(),
+			"last_tested_at":  oasNullableTime(),
+			"last_test_ok":    map[string]any{"type": "boolean", "nullable": true},
+			"last_test_error": oasString(),
+			"updated_at":      oasTime(),
+		}, "id", "provider"),
+		"HostRebootRequest": oasObject(map[string]any{
+			"reason": map[string]any{"type": "string", "maxLength": 200, "description": "Optional operator note recorded in the audit trail."},
+		}),
+		"HostRebootOutcome": oasObject(map[string]any{
+			"accepted":   oasBool(),
+			"provider":   oasString(),
+			"host_node":  oasString(),
+			"guest_type": oasEnum("lxc", "qemu"),
+			"vmid":       oasInt(),
+			"guest_name": oasString(),
+			"task_id":    oasString(),
+			"message":    oasString(),
+		}, "accepted", "provider", "task_id"),
 		"NodeIDsRequest": oasObject(map[string]any{
 			"node_ids": oasArray(oasString()),
 			"ring":     oasString(),
@@ -792,6 +840,7 @@ var openAPIRouteSummary = map[string]string{
 	"POST /api/v1/nodes/{id}/pipeline-test":         "Queue the harmless patch pipeline self-test",
 	"POST /api/v1/nodes/{id}/agent-update":          "Queue a signed agent self-update",
 	"POST /api/v1/nodes/{id}/reboot":                "Queue a reboot for an endpoint that reports pending_reboot",
+	"POST /api/v1/nodes/{id}/host-reboot":           "Restart a mapped container endpoint via its host hypervisor",
 	"GET /api/v1/nodes/{id}/vulnerabilities":        "Open vulnerability findings for an endpoint",
 	"POST /api/v1/nodes/{id}/certificate":           "Rotate the endpoint certificate",
 	"POST /api/v1/nodes/{id}/certificates/revoke":   "Revoke every certificate for an endpoint",
@@ -816,6 +865,10 @@ var openAPIRouteSummary = map[string]string{
 	"POST /api/v1/integrations/directory/test":      "Test the directory bind",
 	"POST /api/v1/integrations/directory/discover":  "Discover computers from the directory",
 	"POST /api/v1/integrations/directory/sync":      "Sync directory users and computers",
+	"GET /api/v1/integrations/proxmox":              "Read Proxmox host power adapter settings and endpoint mappings",
+	"PUT /api/v1/integrations/proxmox":              "Save Proxmox host power adapter settings (sealed API token secret)",
+	"POST /api/v1/integrations/proxmox/test":        "Test the saved Proxmox connection",
+	"POST /api/v1/integrations/proxmox/discover":    "Discover Proxmox guests and map endpoints by MAC address",
 	"GET /api/v1/deployments":                       "List remote deployment jobs",
 	"POST /api/v1/deployments":                      "Generate a GPO, WinRM, SSH or Ansible deployment archive",
 	"GET /api/v1/deployments/{id}":                  "Deployment job detail and enrollment progress",
@@ -1081,6 +1134,105 @@ func openAPIRouteDocs() map[string]routeDoc {
 					}, "file", "os_type", "package_name", "version"),
 				},
 			},
+		},
+	}
+	docs["GET /api/v1/integrations/proxmox"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/integrations/proxmox"],
+		Description: "Returns the non-secret Proxmox settings, whether a token secret is stored, and the endpoint-to-guest links created by Discover. The token secret is never returned.",
+		Responses: map[string]any{
+			"200": jsonResponse("Proxmox integration and endpoint mappings", map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"integration": map[string]any{"type": "object", "nullable": true},
+					"links":       oasArray(oasRef("HypervisorLink")),
+					"provider":    oasString(),
+				},
+			}, map[string]any{
+				"provider": "proxmox",
+				"integration": map[string]any{
+					"id": "f0a1b2c3-0000-4000-8000-000000000010", "provider": "proxmox",
+					"base_url": "https://192.168.1.10:8006", "token_id": "root@pam!openpatch",
+					"secret_set": true, "tls_insecure": false, "enabled": true,
+					"last_test_ok": true, "last_test_error": "",
+				},
+				"links": []any{map[string]any{
+					"node_id": "c3d4e5f6-0000-4000-8000-000000000003", "hostname": "web-1.lan",
+					"provider": "proxmox", "host_node": "pve", "guest_type": "lxc",
+					"vmid": 101, "guest_name": "web-1", "matched_by": "mac",
+				}},
+			}),
+		},
+	}
+	docs["PUT /api/v1/integrations/proxmox"] = routeDoc{
+		Summary:     openAPIRouteSummary["PUT /api/v1/integrations/proxmox"],
+		Description: "Saves Proxmox connection settings. token_secret is sealed with OPENPATCH_MASTER_KEY and never returned; leave it blank to keep the existing secret. Requires integrations:write.",
+		RequestBody: jsonRequestBody(oasRef("ProxmoxUpdate"), map[string]any{
+			"save": map[string]any{
+				"base_url": "https://192.168.1.10:8006", "token_id": "root@pam!openpatch",
+				"token_secret": "Proxmox API token secret", "tls_ca_pem": "",
+				"tls_insecure": false, "enabled": true,
+			},
+		}, true),
+		Responses: map[string]any{
+			"200": jsonResponse("Saved Proxmox integration", map[string]any{
+				"type": "object", "properties": map[string]any{"integration": oasRef("HypervisorIntegration")},
+			}, map[string]any{
+				"integration": map[string]any{
+					"id": "f0a1b2c3-0000-4000-8000-000000000010", "provider": "proxmox",
+					"base_url": "https://192.168.1.10:8006", "token_id": "root@pam!openpatch",
+					"secret_set": true, "tls_ca_pem": "", "tls_insecure": false, "enabled": true,
+					"last_test_ok": nil, "last_test_error": "", "updated_at": "2026-12-15T20:30:00Z",
+				},
+			}),
+		},
+	}
+	docs["POST /api/v1/integrations/proxmox/test"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/integrations/proxmox/test"],
+		Description: "Calls Proxmox /version and /cluster/resources with the saved token. A 502 hypervisor_error means the remote call failed; 409 hypervisor_not_configured means credentials are missing.",
+		Responses: map[string]any{
+			"200": jsonResponse("Proxmox connection works", map[string]any{
+				"type": "object", "properties": map[string]any{
+					"ok": oasBool(), "version": oasString(), "guests": oasInt(), "detail": oasString(),
+				},
+			}, map[string]any{
+				"ok": true, "version": "8.2.4", "guests": 12, "detail": "8.2.4/8.2/abc",
+			}),
+		},
+	}
+	docs["POST /api/v1/integrations/proxmox/discover"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/integrations/proxmox/discover"],
+		Description: "Lists Proxmox LXC and QEMU guests, reads their NIC MAC addresses, and replaces endpoint mappings for enrolled nodes with matching MACs. Requires integrations:write.",
+		Responses: map[string]any{
+			"200": jsonResponse("Discovery and mapping result", map[string]any{
+				"type": "object", "properties": map[string]any{
+					"ok": oasBool(), "guests": oasInt(), "endpoints": oasInt(), "matched": oasInt(),
+					"links": oasArray(oasRef("HypervisorLink")),
+				},
+			}, map[string]any{
+				"ok": true, "guests": 12, "endpoints": 10, "matched": 7,
+				"links": []any{map[string]any{
+					"node_id": "c3d4e5f6-0000-4000-8000-000000000003", "hostname": "web-1.lan",
+					"provider": "proxmox", "host_node": "pve", "guest_type": "lxc",
+					"vmid": 101, "guest_name": "web-1", "matched_by": "mac",
+				}},
+			}),
+		},
+	}
+	docs["POST /api/v1/nodes/{id}/host-reboot"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/nodes/{id}/host-reboot"],
+		Description: "Restarts a mapped container endpoint by calling the configured Proxmox adapter. Requires patches:write, pending_reboot, a container virtualization type, ring reboot_policy not never, and an existing node_hypervisor_links mapping from Discover. Records audit node.host_reboot_requested with the Proxmox task UPID. Returns 409 hypervisor_not_mapped/not_container/reboot_policy_blocked/reboot_not_required or 502 hypervisor_error.",
+		RequestBody: jsonRequestBody(oasRef("HostRebootRequest"), map[string]any{
+			"reason": map[string]any{"reason": "kernel update finished in LXC"},
+		}, false),
+		Responses: map[string]any{
+			"202": jsonResponse("Proxmox restart requested", oasRef("HostRebootOutcome"), map[string]any{
+				"restarted": map[string]any{
+					"accepted": true, "provider": "proxmox", "host_node": "pve",
+					"guest_type": "lxc", "vmid": 101, "guest_name": "web-1",
+					"task_id": "UPID:pve:00001234:00000000:00000000:reboot:101:root@pam:",
+					"message": "Proxmox restart requested for lxc 101 on pve (task UPID:pve:...).",
+				},
+			}),
 		},
 	}
 	docs["GET /api/v1/vulnerabilities"] = routeDoc{
