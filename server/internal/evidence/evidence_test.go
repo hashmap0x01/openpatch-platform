@@ -80,7 +80,7 @@ func TestSignerEnvelopeVerifiesAndRejectsTamper(t *testing.T) {
 		t.Fatalf("embedded public key verification failed: %v", err)
 	}
 	// Tampered payload must fail.
-	env.Payload = append(append([]byte{}, env.Payload...), ' ')
+	env.Payload = json.RawMessage(strings.Replace(string(env.Payload), `"web-1"`, `"web-2"`, 1))
 	if err := VerifyEnvelope(env, signer.PublicBase64); err == nil {
 		t.Fatal("tampered payload verified")
 	}
@@ -95,6 +95,26 @@ func TestSignerEnvelopeVerifiesAndRejectsTamper(t *testing.T) {
 	}
 	if len(body) == 0 || !strings.Contains(string(body), "openpatch-evidence-pack/v1") {
 		t.Fatal("signed body is empty or malformed")
+	}
+	// Round-trip the serialized file the way download/verify does.
+	var parsed Envelope
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		t.Fatalf("serialized envelope is not valid JSON: %v", err)
+	}
+	if err := VerifyEnvelope(parsed, ""); err != nil {
+		t.Fatalf("serialized envelope failed verification: %v", err)
+	}
+	// Re-indenting the file must still verify (payload compaction).
+	indented, err := json.MarshalIndent(parsed, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reparsed Envelope
+	if err := json.Unmarshal(indented, &reparsed); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyEnvelope(reparsed, ""); err != nil {
+		t.Fatalf("indented envelope failed verification: %v", err)
 	}
 }
 

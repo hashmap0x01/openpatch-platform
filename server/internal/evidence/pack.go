@@ -4,6 +4,7 @@
 package evidence
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -461,10 +462,17 @@ func VerifyEnvelope(env Envelope, publicKeyBase64 string) error {
 	if env.PublicKey != "" && publicKeyBase64 != "" && env.PublicKey != publicKeyBase64 {
 		return fmt.Errorf("envelope public key does not match the trusted key")
 	}
-	if err := VerifyBytes(env.Payload, env.Signature, publicKeyBase64); err != nil {
+	// The payload was signed as compact canonical JSON. Compact again so a pack
+	// whose outer JSON was re-indented by an editor/tool still verifies.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, env.Payload); err != nil {
+		return fmt.Errorf("payload is not valid JSON: %w", err)
+	}
+	payload := compact.Bytes()
+	if err := VerifyBytes(payload, env.Signature, publicKeyBase64); err != nil {
 		return err
 	}
-	if env.PayloadSHA256 != "" && SHA256Hex(env.Payload) != env.PayloadSHA256 {
+	if env.PayloadSHA256 != "" && SHA256Hex(payload) != env.PayloadSHA256 {
 		return fmt.Errorf("payload sha256 does not match")
 	}
 	return nil

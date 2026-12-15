@@ -141,7 +141,7 @@ func (s *Signer) SignEnvelope(pack Pack) (Envelope, []byte, error) {
 		Signature:     s.Sign(payload),
 		Payload:       payload,
 	}
-	body, err := json.MarshalIndent(env, "", "  ")
+	body, err := json.Marshal(env)
 	if err != nil {
 		return Envelope{}, nil, err
 	}
