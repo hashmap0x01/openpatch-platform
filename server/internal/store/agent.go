@@ -1340,6 +1340,89 @@ func (s *Store) LatestInstalledPipelineTest(ctx context.Context, nodeID string) 
 	return id, err
 }
 
+// PipelineTestPrune is the result of one retention sweep over self-test data.
+type PipelineTestPrune struct {
+	PatchesRemoved      int64
+	CacheEntriesRemoved int64
+	CacheKeys           []string
+}
+
+// PrunePipelineTests removes pipeline self-test rows and orphaned self-test
+// cache entries older than olderThan. The newest self-test row per endpoint and
+// the newest installed self-test per endpoint are always kept (so the rollback
+// test still has a target and the UI can show the last result), as are rows
+// with a pending or running task. A non-positive duration falls back to 7 days.
+func (s *Store) PrunePipelineTests(ctx context.Context, olderThan time.Duration) (PipelineTestPrune, error) {
+	var out PipelineTestPrune
+	if olderThan <= 0 {
+		olderThan = 7 * 24 * time.Hour
+	}
+	interval := fmt.Sprintf("%d seconds", int(olderThan.Seconds()))
+	if interval == "0 seconds" {
+		interval = "1 seconds"
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM available_patches p
+		WHERE p.advisory_id = $1
+		  AND p.created_at < now() - $2::interval
+		  AND p.id NOT IN (
+		      SELECT DISTINCT ON (node_id) id FROM available_patches
+		      WHERE advisory_id = $1
+		      ORDER BY node_id, created_at DESC
+		  )
+		  AND p.id NOT IN (
+		      SELECT DISTINCT ON (node_id) id FROM available_patches
+		      WHERE advisory_id = $1 AND status = 'installed'
+		      ORDER BY node_id, installed_at DESC NULLS LAST, created_at DESC
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM agent_tasks t
+		      WHERE t.patch_id = p.id AND t.status IN ('pending', 'claimed', 'running')
+		  )`, PipelineTestAdvisory, interval)
+	if err != nil {
+		return out, err
+	}
+	out.PatchesRemoved = tag.RowsAffected()
+
+	rows, err := tx.Query(ctx, `
+		DELETE FROM patch_cache pc
+		WHERE pc.advisory_or_kb_id = $1
+		  AND pc.created_at < now() - $2::interval
+		  AND NOT EXISTS (
+		      SELECT 1 FROM available_patches p WHERE p.patch_cache_id = pc.id
+		  )
+		RETURNING pc.minio_object_key`, PipelineTestAdvisory, interval)
+	if err != nil {
+		return out, err
+	}
+	keys := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return out, err
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	out.CacheEntriesRemoved = int64(len(keys))
+	out.CacheKeys = keys
+	return out, nil
+}
+
 func (s *Store) UpsertCachedPatch(ctx context.Context, item model.PatchCache) (string, error) {
 	var id string
 	err := s.pool.QueryRow(ctx, `

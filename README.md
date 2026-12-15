@@ -244,10 +244,10 @@ The installer asks for sudo once and runs the agent as **root** (Linux/macOS) or
 without those rights can inventory a host but is labelled **no root** and cannot
 patch.
 
-To test the whole pipeline without changing a package, open an endpoint's
-**Missing patches** tab and run **Patch pipeline self-test**. It writes one
+Optionally, to verify the pipeline without changing a package, open an endpoint's
+**Missing patches** tab and expand **Pipeline diagnostics**. It writes one
 harmless marker file through the real cache, task, download, execute and report
-path, then removes it on rollback.
+path, then removes it on rollback. Normal patching does not require it.
 
 ### Android endpoints
 

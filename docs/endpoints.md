@@ -279,17 +279,21 @@ Uploaded artifacts keep their original installer extension (`.msu`, `.msi`,
 `wusa`, `msiexec`, `dpkg`, `rpm`, `apk`, `installer` or `/bin/sh` from that
 extension, so the downloaded file is never left with an unusable name.
 
-### Verify the pipeline without changing a system package
+### Optional: verify the pipeline without changing a system package
 
-Every endpoint drawer has a **Patch pipeline self-test** in **Missing patches**.
-It creates a small server-generated artifact, stores it in the local cache with
-a SHA-256 hash, and dispatches it through the same task, download, execute,
-report and audit path as a real patch. The script only writes one marker file in
-the agent's data directory; **Run rollback test** downloads the same artifact
-again and removes the marker. Both stages report the real exit code, and
-`Push now` overrides the maintenance window for this explicitly confirmed test.
-Use it to prove a new endpoint can receive and run work before approving a
-production update.
+Each endpoint drawer has a collapsed **Pipeline diagnostics** row at the bottom of
+**Missing patches** (hidden for Android). It is a smoke test for onboarding or
+troubleshooting, not a required step for normal patching; it expands by default
+only for a brand-new enrolled endpoint with no patches and no test history. It
+creates a small server-generated artifact, stores it in the local cache with a
+SHA-256 hash, and dispatches it through the same task, download, execute, report
+and audit path as a real patch. The script only writes one marker file in the
+agent's data directory; **Run rollback test** downloads the same artifact again
+and removes the marker. Both stages report the real exit code, and `Push now`
+overrides the maintenance window. Use it to prove a new endpoint can receive and
+run work before approving a production update. Self-test rows and cached scripts
+older than `OPENPATCH_PIPELINE_TEST_RETENTION` (default 7 days) are pruned hourly
+and at server start; the newest test per endpoint is always kept.
 
 ## Air-gapped transfers
 

@@ -44,10 +44,10 @@ const STEPS = [
     icon: Monitor,
   },
   {
-    title: "Prove the patch pipeline safely",
-    body: "In the endpoint drawer, run the patch pipeline self-test. It sends a harmless checksum-verified file through cache, download, execution and reporting, then removes it with rollback.",
+    title: "Optionally verify the patch pipeline",
+    body: "In the endpoint drawer's Missing patches tab, open Pipeline diagnostics and run the self-test. It sends a harmless checksum-verified file through cache, download, execution and reporting, then removes it with rollback. Normal patching does not require it.",
     view: "endpoints" as const,
-    action: "Run the self-test",
+    action: "Open endpoints",
     icon: Sparkles,
   },
   {
@@ -268,7 +268,7 @@ export function Guide() {
           <div className="space-y-2 text-[10.5px] leading-relaxed text-muted">
             <div className="flex items-start gap-2">
               <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-              <span>The patch pipeline self-test installs and removes a harmless marker file.</span>
+              <span>The optional pipeline self-test installs and removes a harmless marker file.</span>
             </div>
             <div className="flex items-start gap-2">
               <HardDrive className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue" />
