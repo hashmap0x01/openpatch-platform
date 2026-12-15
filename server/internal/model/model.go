@@ -149,6 +149,65 @@ func (t *EnrollmentToken) ComputeState(now time.Time) {
 	}
 }
 
+// APITokenScopes maps a scoped API token to the role whose permissions it
+// grants. Tokens never receive the wildcard super_admin permission; the
+// shared admin token remains the break-glass credential.
+var APITokenScopes = map[string]string{
+	"read-only":      "security_auditor",
+	"patch-operator": "patch_operator",
+}
+
+// APITokenScopeNames returns the supported scopes in a stable order for docs
+// and error messages.
+func APITokenScopeNames() []string {
+	return []string{"read-only", "patch-operator"}
+}
+
+// APITokenScopeRole resolves an API token scope to its role name.
+func APITokenScopeRole(scope string) (string, bool) {
+	role, ok := APITokenScopes[scope]
+	return role, ok
+}
+
+// APIToken is a scoped automation credential. Only the prefix and metadata
+// are readable after creation; the token itself is returned exactly once.
+type APIToken struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	TokenPrefix string     `json:"token_prefix"`
+	Scope       string     `json:"scope"`
+	CreatedBy   string     `json:"created_by"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+	RevokedBy   string     `json:"revoked_by"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
+	LastUsedIP  string     `json:"last_used_ip"`
+	CreatedAt   time.Time  `json:"created_at"`
+	State       string     `json:"state"`
+}
+
+func (t *APIToken) ComputeState(now time.Time) {
+	switch {
+	case t.RevokedAt != nil:
+		t.State = "revoked"
+	case t.ExpiresAt != nil && now.After(*t.ExpiresAt):
+		t.State = "expired"
+	default:
+		t.State = "active"
+	}
+}
+
+type APITokenIssued struct {
+	APIToken
+	Token string `json:"token"`
+}
+
+type CreateAPITokenRequest struct {
+	Name          string `json:"name"`
+	Scope         string `json:"scope"`
+	ExpiresInDays int    `json:"expires_in_days"`
+}
+
 type TokenIssued struct {
 	EnrollmentToken
 	Token string `json:"token"`

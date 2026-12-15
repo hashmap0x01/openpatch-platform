@@ -34,11 +34,20 @@ verification, `OPENPATCH_CLIENT_CA_FILE`.
 ## 2. Enroll an agent and rotate its certificate
 
 ```bash
-ADMIN_TOKEN='change-me-admin-token' # value from .env
+# Break-glass token from .env; used here once to create a scoped credential.
+ADMIN_TOKEN='change-me-admin-token'
+
+# Create a patch-operator API token for the examples (see docs/api.md). Use a
+# read-only token for inspection and keep the shared admin token out of scripts.
+OP_TOKEN=$(curl -s -X POST http://localhost:3000/api/v1/api-tokens \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"security-guide","scope":"patch-operator","expires_in_days":30}' \
+  | jq -r .token)
 
 # Issue a one-use enrollment token.
 ENROLL=$(curl -s -X POST http://localhost:3000/api/v1/tokens \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $OP_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"note":"linux canary","expires_in_hours":24,"max_uses":1}' \
   | jq -r .token)
@@ -57,11 +66,11 @@ expiry. To inspect or revoke certificates:
 
 ```bash
 curl -s http://localhost:3000/api/v1/certificates \
-  -H "Authorization: Bearer $ADMIN_TOKEN" | jq '.certificates[] | {serial,hostname,state,expires_at}'
+  -H "Authorization: Bearer $OP_TOKEN" | jq '.certificates[] | {serial,hostname,state,expires_at}'
 
 SERIAL=1234567890 # from the previous command
 curl -s -X POST "http://localhost:3000/api/v1/certificates/$SERIAL/revoke" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $OP_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"reason":"key_compromise"}'
 
@@ -71,9 +80,12 @@ curl -s http://localhost:3000/api/v1/pki/crl.pem \
 
 ## 3. Test RBAC
 
-The admin token is a `super_admin`. For real operators, sign in with a local or
-directory account. Session tokens start with `op_sess_` and expire after
-`OPENPATCH_SESSION_TTL` (default 12h).
+The admin token is a `super_admin` break-glass credential. For real operators,
+sign in with a local or directory account; for automation, create a scoped
+`op_api_` token (`read-only` or `patch-operator`) under **Security & access →
+API tokens**. Session tokens start with `op_sess_` and expire after
+`OPENPATCH_SESSION_TTL` (default 12h). The machine-readable API description is
+at `GET /api/v1/openapi.json`; full examples are in [docs/api.md](docs/api.md).
 
 ```bash
 LOGIN=$(curl -s -X POST http://localhost:3000/api/v1/auth/login \
@@ -124,7 +136,9 @@ docker run --rm -d --name openpatch-ldap -p 1389:389 \
   -e LDAP_ADMIN_PASSWORD='admin-password' osixia/openldap:1.5.0
 ```
 
-Save the integration (use your real host and service account):
+Save the integration (use your real host and service account). Saving needs
+`directory:write`, which only a super admin holds; use an admin session or the
+break-glass token for these writes:
 
 ```bash
 # Optional: pin a private CA instead of relying on system trust.

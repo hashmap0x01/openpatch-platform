@@ -51,10 +51,10 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Android endpoint agent | **Added in 0.4.0, tested (phone + TV)** | Inventory and 11 hardening checks (no CVE feed for Android packages); APK installs via PackageInstaller with on-device approval; OS updates guided, not silent |
 | Proxmox / VM one-command install | **Done, tested (package path)** | Unattended `.deb` install verified on PVE 9.3.1 + Debian 13; Docker path inside LXC not yet run |
 | Debian package (`make deb`) | **Done, tested** | Server, dashboard, migrations, agents, PostgreSQL/Redis setup and systemd unit |
-| Scoped API tokens | **Missing** | One admin token, or a user session |
+| Scoped API tokens | **Added in Unreleased** | `read-only` and `patch-operator` tokens with optional expiry, revocation, last-used timestamp and audit entry on every use; managed in **Security & access** or `/api/v1/api-tokens`; see [api.md](api.md) |
 | Agent self-update | **Added in Unreleased** | Signed Ed25519 manifest + `UPDATE_AGENT`; Linux systemd verified in a Debian 13 container; macOS/Windows service helpers implemented, exercised in T0.3 |
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
-| OpenAPI schema | **Missing** | Endpoints documented in `docs/endpoints.md` |
+| OpenAPI schema | **Added in Unreleased** | OpenAPI 3.0.3 generated from the server router at `/api/v1/openapi.json`, with routes, permissions and operator/agent examples |
 | Agent sync v2 + presence fast path | **Added in Unreleased** | `POST /api/v1/agents/sync` long-poll/gzip/jitter, Redis presence flushed in bulk, async task-result pool; 5,000-node target met in `docs/benchmarks.md`; legacy v1 endpoints kept |
 | Backup automation | **Documented** | `pg_dump` + data folder; no scheduler in the UI |
 
@@ -94,10 +94,9 @@ dependency closure.
   reported, but nothing schedules a reboot or shows a deferral dialog. Keep
   automatic reboot opt-in; a "request reboot" task with an explicit operator
   confirmation is the safer next step.
-- **SSO.** TOTP now removes the shared admin token from daily use. OIDC/SAML
-  and scoped API tokens are the remaining identity work.
-- **Scoped API tokens.** Automation currently needs the full admin token.
-  Read-only and patch-operator tokens with an expiry would reduce blast radius.
+- **SSO.** TOTP and scoped API tokens now remove the shared admin token from
+  daily use. OIDC/SAML SSO is the remaining identity work; local, LDAP and API
+  token authentication stay.
 - **Agent self-update.** Implemented in the roadmap's T0.2: signed manifest,
   SHA-256 and version checks, atomic swap with a `.bak` fallback and service
   restart; pushed with `POST /api/v1/nodes/{id}/agent-update`.
@@ -157,7 +156,7 @@ Pick one:
 
 1. **Windows offline path** — implement `wsusscn2.cab` download, scan and cached
    `.msu` install, then test on one disconnected Windows VM.
-2. **Notifications** — add a signed webhook channel with a test button and
-   alerts for failed patches, paused rings and new KEV findings.
-3. **Identity hardening** — add TOTP MFA and read-only API tokens, then retire
-   the shared admin token from daily operator use.
+2. **Transactional health-gated patching** — roadmap Phase 1 (T1.1–T1.5):
+   snapshots, health probes and automatic rollback on a Debian 13 lab guest.
+3. **OIDC/SAML SSO** — add authorization-code + PKCE for human accounts while
+   keeping local, LDAP, TOTP and scoped API tokens working.

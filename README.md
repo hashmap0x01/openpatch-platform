@@ -59,9 +59,11 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   Live updates arrive over server-sent events; the theme follows your choice,
   and fleet tables export to CSV or print from the browser.
 - **Operator safety.** RBAC (`super_admin`, `patch_operator`,
-  `security_auditor`), an append-only audit log, sealed directory passwords,
-  a rate-limited sign-in, authenticator-based two-step sign-in with one-time
-  recovery codes, and signed webhooks for failed patches and paused rollouts.
+  `security_auditor`), scoped API tokens for automation, a generated OpenAPI
+  description at `/api/v1/openapi.json`, an append-only audit log, sealed
+  directory passwords, a rate-limited sign-in, authenticator-based two-step
+  sign-in with one-time recovery codes, and signed webhooks for failed patches
+  and paused rollouts.
 - **Optional AI copilot.** Point it at Ollama, vLLM or any OpenAI-compatible
   gateway. The key is sealed with AES-256-GCM on the server and never returned
   to the browser; with no model configured the same buttons return a
@@ -136,15 +138,21 @@ network.
 
 ### Sign in from another computer
 
-Open `http://<server-address>:3000` and choose **Connection**. Use either:
+Open `http://<server-address>:3000` and choose **Connection**. Sign in with:
 
-- the value of `OPENPATCH_ADMIN_TOKEN` from `.env` (break-glass automation
-  credential), or
 - an operator email and password, created on first start with
-  `OPENPATCH_BOOTSTRAP_EMAIL` and `OPENPATCH_BOOTSTRAP_PASSWORD`.
+  `OPENPATCH_BOOTSTRAP_EMAIL` and `OPENPATCH_BOOTSTRAP_PASSWORD`, or
+- a local or directory account after one has been created.
 
-Automatic sign-in is deliberately refused for LAN and public host names, so the
-token is never handed to a remote browser.
+The value of `OPENPATCH_ADMIN_TOKEN` from `.env` is a break-glass super-admin
+credential: use it to create the first users or recover access, not for daily
+work. Automatic sign-in is deliberately refused for LAN and public host names,
+so the token is never handed to a remote browser.
+
+For CI, scripts and monitoring, create a scoped **API token** (`read-only` or
+`patch-operator`) under **Security & access → API tokens**. Scopes, optional
+expiry, revocation, audit-on-use and the generated OpenAPI document are
+documented in **[docs/api.md](docs/api.md)**.
 
 ### Two-step sign-in and webhook alerts
 
@@ -328,6 +336,7 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Upload an installer or move an air-gap bundle | **Patch cache** |
 | Issue an enrollment token, GPO package or Android install steps | **Deploy & directory** |
 | Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
+| Create a scoped token for CI or monitoring | **Security & access** → API tokens |
 | Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |
@@ -344,7 +353,7 @@ most deployments touch:
 
 | Setting | Purpose |
 | --- | --- |
-| `OPENPATCH_ADMIN_TOKEN` | Bearer token for automation and the dashboard |
+| `OPENPATCH_ADMIN_TOKEN` | Break-glass super-admin token for bootstrap and recovery; use scoped API tokens for automation |
 | `OPENPATCH_MASTER_KEY` | Seals saved AD/LDAP bind passwords (AES-256-GCM) |
 | `POSTGRES_PASSWORD` | Password for the private PostgreSQL service |
 | `OPENPATCH_PUBLIC_URL` | Stable URL used in agent download commands |
@@ -364,9 +373,10 @@ The full reference, including TLS, reverse proxy, backups and upgrades, is in
 
 ### Monitoring
 
-The server exposes Prometheus text metrics at `/metrics`. It is protected by
-the same admin authentication as the API, so a scraper sends the admin token (or
-a super-admin session):
+The server exposes Prometheus text metrics at `/metrics`. Create a `read-only`
+API token under **Security & access → API tokens** and point the scraper at it;
+the token has the `metrics:read` permission and the shared admin token is not
+needed:
 
 ```yaml
 # prometheus.yml
@@ -377,6 +387,10 @@ scrape_configs:
     static_configs:
       - targets: ["openpatch.example.internal:3000"]
 ```
+
+The credentials file holds `op_api_<token>` (or a super-admin session token).
+Scoped tokens, expiry, revocation and the OpenAPI document are in
+**[docs/api.md](docs/api.md)**.
 
 Useful series: `openpatch_http_requests_total`,
 `openpatch_http_request_duration_seconds`, `openpatch_nodes_online_total`,
@@ -425,8 +439,8 @@ tested. The following are **not** in this version:
 - silent Android system updates (Android requires device-owner provisioning; the
   agent reports the patch level and opens the updater instead), and Android app
   CVE scanning (OSV has no Android package feed);
-- OIDC/SAML and scoped API tokens (TOTP two-step sign-in and signed webhooks are
-  included);
+- OIDC/SAML SSO (TOTP two-step sign-in, scoped API tokens, the generated
+  OpenAPI document and signed webhooks are included);
 - a signed Android release APK (the source builds a debug APK; add your own
   signing key for distribution).
 
@@ -493,6 +507,7 @@ GitHub Actions.
 | Guide | Contents |
 | --- | --- |
 | [Deployment](docs/deployment.md) | Full stack, environment settings, TLS, backups, upgrades, troubleshooting |
+| [API and tokens](docs/api.md) | Authentication, scoped API tokens, OpenAPI document, operator and agent examples |
 | [Endpoints](docs/endpoints.md) | Agent enrollment, GPO/WinRM/SSH/Ansible, rings, rollback, air-gap bundles |
 | [Directory](docs/directory.md) | AD/LDAP connection, discovery, group-to-role mapping |
 | [Dashboard](docs/web-console.md) | Views, two-step sign-in, alerts, first-run and live mode, connecting, hosting |

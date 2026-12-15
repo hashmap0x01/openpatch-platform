@@ -21,7 +21,7 @@ deployment needs no CORS settings and no nginx tier.
 | Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs and AD/LDAP discovery |
-| Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, users, roles, active sessions and CRL download |
+| Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions and CRL download |
 | Alerts | Signed webhook channels, event subscriptions, test delivery and the last 50 delivery attempts |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |
 | AI copilot | Saved OpenAI-compatible endpoint, model and sealed API key, live chat, fleet and endpoint briefs, root-cause analysis and recipe generation |
@@ -35,9 +35,10 @@ that points to Deploy, so the first real client appears the moment it enrolls.
 When the browser is on the same machine as the server and the page is opened at
 `localhost`, the server hands the dashboard a console token automatically and
 the page is connected immediately. A request through a LAN address or a public
-host name is refused; use **Connection** there and sign in with the admin token,
-or choose **Email and password** for a local or AD/LDAP account. The browser
-session token is stored in `sessionStorage`, not persisted to disk.
+host name is refused; use **Connection** there and sign in with **Email and
+password** for a local or AD/LDAP account. The shared admin token is the
+break-glass option. The browser session token is stored in `sessionStorage`,
+not persisted to disk.
 
 Live mode reads nodes, patches, cache entries, CVEs, tokens, certificates,
 users, roles, directory settings, PKI status, rings, deployments and feeds from
@@ -83,9 +84,16 @@ The mode is remembered in this browser only. The session token is kept in
 1. Open http://localhost:3000 with the stack running.
 2. Choose **Connect server**. The Server URL is prefilled with the page origin;
    leave it empty or unchanged for the normal same-origin deployment.
-3. Paste `OPENPATCH_ADMIN_TOKEN` from the server `.env`.
-4. Choose **Connect**. A 401 means the token does not match. A network error
-   means the server is not running or the URL is wrong.
+3. Sign in with your operator email and password (a local account created by
+   `OPENPATCH_BOOTSTRAP_EMAIL` / `OPENPATCH_BOOTSTRAP_PASSWORD` or a directory
+   account). Use `OPENPATCH_ADMIN_TOKEN` from `.env` only as the break-glass
+   connection credential.
+4. Choose **Connect**. A 401 means the credential does not match. A network
+   error means the server is not running or the URL is wrong.
+
+For automation, sign in and create a scoped API token under **Security &
+access → API tokens** instead of copying the admin token into scripts. See
+[api.md](api.md) for the scopes and curl examples.
 
 The URL only needs changing when the dashboard is hosted somewhere other than
 the OpenPatch server. In that case set `OPENPATCH_ALLOWED_ORIGIN` to that exact
@@ -135,6 +143,14 @@ any TOTP authenticator. Confirm one code, then store the ten recovery codes.
 Later sign-ins ask for the password and the current code. Turning it off needs a
 current code as well. The admin token remains a break-glass credential and
 cannot hold a second factor.
+
+**API tokens** on the same screen issue scoped credentials for CI, scripts and
+Prometheus. Choose `read-only` or `patch-operator`, an optional expiry, and
+copy the token once when the create dialog shows it. The table lists prefix,
+scope, expiry, last use and state, and **Revoke** disables a token immediately.
+Only a `super_admin` can manage tokens; every use is written to the audit
+trail. The machine-readable API description is served at
+`GET /api/v1/openapi.json`.
 
 **Alerts** sends a signed POST for `patch.failed` and `rollout.paused`. Add a
 channel with a name, URL and optional signing secret; when the secret is left

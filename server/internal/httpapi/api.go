@@ -57,6 +57,8 @@ type API struct {
 	waiters     *agentWaiters
 	resultQueue chan taskResultJob
 	runtimeOnce sync.Once
+	openapiOnce sync.Once
+	openapiJSON []byte
 }
 
 func New(cfg config.Config, st *store.Store, logger *slog.Logger) (*API, error) {
@@ -170,128 +172,14 @@ func (a *API) StartBackgroundWorkers(ctx context.Context) {
 
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /healthz", a.healthz)
-	mux.HandleFunc("GET /api/v1/health", a.health)
-	// One authenticated notification stream keeps the dashboard live without
-	// polling every table on every open tab.
-	mux.Handle("GET /api/v1/events", a.requirePerm("", http.HandlerFunc(a.eventsStream)))
-	// Prometheus scrape endpoint. It uses the same admin/session auth as the
-	// API so fleet counts are not exposed anonymously on the LAN.
-	mux.Handle("GET /metrics", a.requirePerm("*", http.HandlerFunc(a.metricsPage)))
-
-	// Agent-facing endpoints. Every call is authenticated with the node's
-	// single-use enrollment secret or its persistent agent bearer token;
-	// agents never open an inbound listener.
-	mux.HandleFunc("POST /api/v1/agents/register", a.registerAgent)
-	mux.HandleFunc("POST /api/v1/agents/heartbeat", a.heartbeat)
-	mux.HandleFunc("POST /api/v1/agents/sync", a.agentSync)
-	mux.HandleFunc("POST /api/v1/agents/inventory", a.submitInventory)
-	mux.HandleFunc("GET /api/v1/agents/tasks", a.listAgentTasks)
-	mux.HandleFunc("POST /api/v1/agents/tasks/{id}/result", a.completeAgentTask)
-	mux.HandleFunc("GET /api/v1/agents/patches/{id}", a.downloadCachedPatch)
-	mux.HandleFunc("GET /api/v1/agents/releases/manifest", a.agentReleaseManifest)
-	mux.HandleFunc("GET /api/v1/agents/install.sh", a.installScript)
-	mux.HandleFunc("GET /api/v1/agents/install.ps1", a.installScript)
-	mux.HandleFunc("GET /api/v1/agents/{binary}", a.downloadAgentBinary)
-	mux.HandleFunc("POST /api/v1/agents/{id}/certificate", a.rotateAgentCertificate)
-
-	// Public authentication and certificate revocation surface. The CRL is
-	// unsigned data about serials only and is safe for agents to poll.
-	mux.HandleFunc("GET /api/v1/pki/crl.pem", a.crl)
-	mux.HandleFunc("POST /api/v1/auth/login", a.login)
-	mux.HandleFunc("POST /api/v1/auth/mfa/verify", a.verifyMFA)
-	// The dashboard served on this machine's loopback address asks for a
-	// console token so it opens already connected. A request that arrives
-	// through a LAN address or a public host name is refused.
-	mux.HandleFunc("GET /api/v1/auth/local", a.localConsoleToken)
-
-	// Console/admin endpoints. Every route names the permission it needs, so a
-	// patch operator cannot change access control and an auditor cannot deploy.
-	mux.Handle("POST /api/v1/auth/logout", a.requirePerm("", http.HandlerFunc(a.logout)))
-	mux.Handle("GET /api/v1/auth/me", a.requirePerm("", http.HandlerFunc(a.me)))
-	mux.Handle("GET /api/v1/auth/mfa", a.requirePerm("", http.HandlerFunc(a.mfaStatus)))
-	mux.Handle("POST /api/v1/auth/mfa/enroll", a.requirePerm("", http.HandlerFunc(a.enrollMFA)))
-	mux.Handle("POST /api/v1/auth/mfa/confirm", a.requirePerm("", http.HandlerFunc(a.confirmMFA)))
-	mux.Handle("POST /api/v1/auth/mfa/disable", a.requirePerm("", http.HandlerFunc(a.disableMFA)))
-	mux.Handle("GET /api/v1/auth/sessions", a.requirePerm("", http.HandlerFunc(a.listMySessions)))
-
-	mux.Handle("GET /api/v1/users", a.requirePerm("users:read", http.HandlerFunc(a.listUsers)))
-	mux.Handle("POST /api/v1/users", a.requirePerm("users:write", http.HandlerFunc(a.createUser)))
-	mux.Handle("PATCH /api/v1/users/{id}", a.requirePerm("users:write", http.HandlerFunc(a.updateUser)))
-	mux.Handle("GET /api/v1/roles", a.requirePerm("users:read", http.HandlerFunc(a.listRoles)))
-
-	mux.Handle("POST /api/v1/tokens", a.requirePerm("tokens:write", http.HandlerFunc(a.createToken)))
-	mux.Handle("GET /api/v1/tokens", a.requirePerm("tokens:read", http.HandlerFunc(a.listTokens)))
-	mux.Handle("DELETE /api/v1/tokens/{id}", a.requirePerm("tokens:write", http.HandlerFunc(a.revokeToken)))
-
-	mux.Handle("GET /api/v1/nodes", a.requirePerm("nodes:read", http.HandlerFunc(a.listNodes)))
-	mux.Handle("POST /api/v1/nodes/ring", a.requirePerm("patches:write", http.HandlerFunc(a.moveNodesToRing)))
-	mux.Handle("GET /api/v1/nodes/{id}", a.requirePerm("nodes:read", http.HandlerFunc(a.getNode)))
-	mux.Handle("GET /api/v1/nodes/{id}/apps", a.requirePerm("nodes:read", http.HandlerFunc(a.nodeApps)))
-	mux.Handle("GET /api/v1/nodes/{id}/patches", a.requirePerm("patches:read", http.HandlerFunc(a.nodePatches)))
-	mux.Handle("POST /api/v1/nodes/{id}/pipeline-test", a.requirePerm("patches:write", http.HandlerFunc(a.pipelineTest)))
-	mux.Handle("POST /api/v1/nodes/{id}/agent-update", a.requirePerm("patches:write", http.HandlerFunc(a.nodeAgentUpdate)))
-	mux.Handle("GET /api/v1/nodes/{id}/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.nodeVulnerabilities)))
-	mux.Handle("POST /api/v1/nodes/{id}/certificate", a.requirePerm("certificates:write", http.HandlerFunc(a.rotateCertificate)))
-	mux.Handle("POST /api/v1/nodes/{id}/certificates/revoke", a.requirePerm("certificates:write", http.HandlerFunc(a.revokeNodeCertificates)))
-
-	mux.Handle("GET /api/v1/certificates", a.requirePerm("certificates:read", http.HandlerFunc(a.listCertificates)))
-	mux.Handle("POST /api/v1/certificates/{serial}/revoke", a.requirePerm("certificates:write", http.HandlerFunc(a.revokeCertificate)))
-	mux.Handle("GET /api/v1/pki/status", a.requirePerm("certificates:read", http.HandlerFunc(a.pkiStatus)))
-
-	mux.Handle("GET /api/v1/patches", a.requirePerm("patches:read", http.HandlerFunc(a.listPatches)))
-	mux.Handle("POST /api/v1/patches/{id}/actions", a.requirePerm("patches:write", http.HandlerFunc(a.patchAction)))
-	mux.Handle("GET /api/v1/patch-cache", a.requirePerm("cache:read", http.HandlerFunc(a.listPatchCache)))
-	mux.Handle("POST /api/v1/patch-cache", a.requirePerm("cache:write", http.HandlerFunc(a.uploadPatchCache)))
-	mux.Handle("GET /api/v1/patch-cache/{id}/download", a.requirePerm("cache:read", http.HandlerFunc(a.adminDownloadPatchCache)))
-	mux.Handle("GET /api/v1/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.listVulnerabilities)))
-	mux.Handle("GET /api/v1/rings", a.requirePerm("rings:read", http.HandlerFunc(a.listRings)))
-	mux.Handle("GET /api/v1/rings/activity", a.requirePerm("rings:read", http.HandlerFunc(a.listRingActivity)))
-	mux.Handle("POST /api/v1/rings", a.requirePerm("rings:write", http.HandlerFunc(a.createRing)))
-	mux.Handle("PATCH /api/v1/rings/{id}", a.requirePerm("rings:write", http.HandlerFunc(a.updateRing)))
-	mux.Handle("POST /api/v1/rings/{id}/actions", a.requirePerm("rings:write", http.HandlerFunc(a.ringAction)))
-	mux.Handle("GET /api/v1/feeds", a.requirePerm("feeds:read", http.HandlerFunc(a.listFeeds)))
-	mux.Handle("POST /api/v1/feeds/sync", a.requirePerm("feeds:write", http.HandlerFunc(a.syncFeeds)))
-	mux.Handle("GET /api/v1/integrations/directory", a.requirePerm("directory:read", http.HandlerFunc(a.getDirectory)))
-	mux.Handle("PUT /api/v1/integrations/directory", a.requirePerm("directory:write", http.HandlerFunc(a.putDirectory)))
-	mux.Handle("POST /api/v1/integrations/directory/test", a.requirePerm("directory:read", http.HandlerFunc(a.testDirectory)))
-	mux.Handle("POST /api/v1/integrations/directory/discover", a.requirePerm("directory:read", http.HandlerFunc(a.discoverDirectory)))
-	mux.Handle("POST /api/v1/integrations/directory/sync", a.requirePerm("directory:write", http.HandlerFunc(a.syncDirectory)))
-	mux.Handle("GET /api/v1/deployments", a.requirePerm("deployment:read", http.HandlerFunc(a.listDeployments)))
-	mux.Handle("POST /api/v1/deployments", a.requirePerm("deployment:write", http.HandlerFunc(a.createDeployment)))
-	mux.Handle("GET /api/v1/deployments/{id}", a.requirePerm("deployment:read", http.HandlerFunc(a.getDeployment)))
-	mux.Handle("GET /api/v1/deployments/{id}/artifact", a.requirePerm("deployment:read", http.HandlerFunc(a.downloadDeploymentArtifact)))
-	mux.Handle("POST /api/v1/deployments/{id}/status", a.requirePerm("deployment:write", http.HandlerFunc(a.updateDeploymentStatus)))
-	mux.Handle("POST /api/v1/integrations/ollama", a.requirePerm("patches:read", http.HandlerFunc(a.testOllama)))
-	mux.Handle("GET /api/v1/integrations/ai", a.requirePerm("ai:read", http.HandlerFunc(a.getAISettings)))
-	mux.Handle("PUT /api/v1/integrations/ai", a.requirePerm("ai:write", http.HandlerFunc(a.putAISettings)))
-	mux.Handle("POST /api/v1/integrations/ai/test", a.requirePerm("ai:read", http.HandlerFunc(a.testAISettings)))
-	mux.Handle("GET /api/v1/integrations/ai/models", a.requirePerm("ai:read", http.HandlerFunc(a.listAIModels)))
-	mux.Handle("POST /api/v1/integrations/ai/models", a.requirePerm("ai:read", http.HandlerFunc(a.listAIModels)))
-	mux.Handle("POST /api/v1/ai/chat", a.requirePerm("ai:read", http.HandlerFunc(a.aiChat)))
-	mux.Handle("GET /api/v1/dashboard/totals", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTotals)))
-	mux.Handle("GET /api/v1/dashboard/trend", a.requirePerm("nodes:read", http.HandlerFunc(a.dashboardTrend)))
-	mux.Handle("GET /api/v1/audit-logs", a.requirePerm("audit:read", http.HandlerFunc(a.listAuditLogs)))
-
-	// Air-gap transfer and operator downloads. Exporting and importing touch
-	// the patch cache, so they need cache:write; the read-only audit and
-	// compliance exports need reports:read.
-	mux.Handle("GET /api/v1/airgap/bundles", a.requirePerm("cache:read", http.HandlerFunc(a.listAirgapBundles)))
-	mux.Handle("POST /api/v1/airgap/bundles", a.requirePerm("cache:write", http.HandlerFunc(a.exportAirgapBundle)))
-	mux.Handle("POST /api/v1/airgap/bundles/import", a.requirePerm("cache:write", http.HandlerFunc(a.importAirgapBundle)))
-	mux.Handle("GET /api/v1/airgap/bundles/{id}/download", a.requirePerm("cache:read", http.HandlerFunc(a.downloadAirgapBundle)))
-	mux.Handle("GET /api/v1/reports/export", a.requirePerm("reports:read", http.HandlerFunc(a.exportReport)))
-	mux.Handle("GET /api/v1/reports/gpo", a.requirePerm("reports:read", http.HandlerFunc(a.exportGPO)))
-
-	mux.Handle("GET /api/v1/notifications", a.requirePerm("*", http.HandlerFunc(a.listNotificationChannels)))
-	mux.Handle("POST /api/v1/notifications/channels", a.requirePerm("*", http.HandlerFunc(a.createNotificationChannel)))
-	mux.Handle("PATCH /api/v1/notifications/channels/{id}", a.requirePerm("*", http.HandlerFunc(a.updateNotificationChannel)))
-	mux.Handle("DELETE /api/v1/notifications/channels/{id}", a.requirePerm("*", http.HandlerFunc(a.deleteNotificationChannel)))
-	mux.Handle("POST /api/v1/notifications/channels/{id}/test", a.requirePerm("*", http.HandlerFunc(a.testNotificationChannel)))
-	mux.Handle("GET /api/v1/notifications/deliveries", a.requirePerm("*", http.HandlerFunc(a.listNotificationDeliveries)))
-
-	mux.Handle("GET /api/v1/keygen", a.requirePerm("*", http.HandlerFunc(a.generateKey)))
+	for _, rt := range a.routeSpecs() {
+		pattern := rt.Method + " " + rt.Path
+		if rt.Auth == routeOperator {
+			mux.Handle(pattern, a.requirePerm(rt.Permission, http.HandlerFunc(rt.Handler)))
+			continue
+		}
+		mux.HandleFunc(pattern, rt.Handler)
+	}
 
 	// Unknown API paths stay JSON instead of falling through to the dashboard.
 	mux.HandleFunc("GET /api/", a.apiNotFound)
