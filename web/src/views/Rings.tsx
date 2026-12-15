@@ -169,10 +169,10 @@ export function Rings() {
     }
   };
 
-  const act = async (ring: Ring, action: "pause" | "resume" | "retry" | "rollback") => {
+  const act = async (ring: Ring, action: "pause" | "resume" | "retry" | "rollback", runNow = false) => {
     setBusy(`${ring.id}:${action}`);
     try {
-      const outcome = (await ringAction(ring.id, action)) as {
+      const outcome = (await ringAction(ring.id, action, { runNow })) as {
         reason?: string;
         updated?: number;
         state?: string;
@@ -367,10 +367,20 @@ export function Rings() {
 
                 <div className="mt-auto flex gap-2 pt-4">
                   {paused ? (
-                    <button className="btn-primary h-8 flex-1" onClick={() => act(ring, "resume")} disabled={busy !== null}>
-                      {busy === `${ring.id}:resume` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                      Resume
-                    </button>
+                    <>
+                      <button className="btn-primary h-8 flex-1" onClick={() => act(ring, "resume")} disabled={busy !== null}>
+                        {busy === `${ring.id}:resume` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                        Resume
+                      </button>
+                      <button
+                        className="btn h-8"
+                        onClick={() => act(ring, "resume", true)}
+                        disabled={busy !== null}
+                        title="Resume and release queued tasks immediately, overriding the maintenance window"
+                      >
+                        <Zap className="h-3 w-3" /> Run now
+                      </button>
+                    </>
                   ) : live ? (
                     <button className="btn h-8 flex-1" onClick={() => act(ring, "pause")} disabled={busy !== null}>
                       {busy === `${ring.id}:pause` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CirclePause className="h-3 w-3" />}

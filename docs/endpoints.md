@@ -207,15 +207,25 @@ The task ledger is available at `GET /api/v1/rings/activity`, including each
 task's status, exit code and truncated agent output, plus fleet-wide counts.
 
 ```bash
-# Pause, resume, retry or roll back a ring.
+# Pause, resume, retry or roll back a ring. Add "run_now": true to a resume,
+# retry or start to release queued tasks immediately instead of waiting for
+# the ring's next maintenance window.
 curl -s -X POST "$BASE/api/v1/rings/canary/actions" \
   -H "Authorization: Bearer $OP_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"action":"pause"}'
+  -d '{"action":"resume","run_now":true}'
 ```
 
 The ring list exposes `total_patches`, `completed_patches`, `failures`,
 `pending_tasks`, `running_tasks`, `succeeded_tasks`, `failed_tasks`,
 `last_error`, `progress`, `within_window`, `next_window` and `timezone`.
+`total_patches`, `completed_patches`, `failures` and `progress` cover the
+current rollout attempt only: unapproved/pending updates and older
+installed/failed history are excluded. The failure budget only counts failed
+install/rollback/download tasks since the operator last resumed (a reboot or
+agent-update failure never pauses a ring), and a resume starts a fresh failure
+baseline while keeping the attempt's install progress. The console shows
+**Resume** (next window) and **Run now** (release queued tasks immediately)
+when a ring is paused.
 `GET /api/v1/rings/activity` returns the newest tasks across all rings with
 hostname, package, exit code and output. Every action is audited with the
 authenticated actor.

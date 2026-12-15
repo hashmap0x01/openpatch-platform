@@ -248,7 +248,7 @@ func (s *Store) InventoryForOSV(ctx context.Context) ([]model.InstalledApp, erro
 // records the result. Rollback also reverses installed patches for every node
 // in the ring; the agent-side uninstall is queued separately when an artifact
 // is available.
-func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip string) (*model.RingActionOutcome, error) {
+func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip string, runNow bool) (*model.RingActionOutcome, error) {
 	var name, state, cron, timezone string
 	err := s.pool.QueryRow(ctx, `
 		SELECT r.name, COALESCE(ro.state,'scheduled'), r.maintenance_window_cron,
@@ -276,8 +276,10 @@ func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip s
 		pauseReason = "paused by operator"
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO ring_rollouts (ring_id, state, pause_reason, started_at, finished_at, updated_at)
+		INSERT INTO ring_rollouts (ring_id, state, pause_reason, started_at, attempt_started_at, failure_baseline_at, finished_at, updated_at)
 		VALUES ($1, $2, $3,
+		        CASE WHEN $2 = 'in_progress' THEN now() ELSE NULL END,
+		        CASE WHEN $2 = 'in_progress' THEN now() ELSE NULL END,
 		        CASE WHEN $2 = 'in_progress' THEN now() ELSE NULL END,
 		        CASE WHEN $2 IN ('complete','rolled_back') THEN now() ELSE NULL END,
 		        now())
@@ -285,6 +287,15 @@ func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip s
 			state = EXCLUDED.state,
 			pause_reason = EXCLUDED.pause_reason,
 			started_at = CASE WHEN EXCLUDED.state = 'in_progress' THEN COALESCE(ring_rollouts.started_at, now()) ELSE ring_rollouts.started_at END,
+			attempt_started_at = CASE
+				WHEN EXCLUDED.state = 'in_progress' AND ring_rollouts.state NOT IN ('paused', 'in_progress')
+				THEN now()
+				ELSE COALESCE(ring_rollouts.attempt_started_at, EXCLUDED.attempt_started_at, now())
+			END,
+			failure_baseline_at = CASE
+				WHEN EXCLUDED.state = 'in_progress' THEN now()
+				ELSE COALESCE(ring_rollouts.failure_baseline_at, EXCLUDED.failure_baseline_at, now())
+			END,
 			finished_at = EXCLUDED.finished_at,
 			updated_at = now()`,
 		ringID, next, pauseReason); err != nil {
@@ -349,14 +360,25 @@ func (s *Store) ApplyRingAction(ctx context.Context, ringID, action, actor, ip s
 	// against the ring's current window instead of leaving an old opening
 	// timestamp that the operator already changed.
 	if action == "resume" || action == "retry" || action == "start" {
-		rescheduled, err := s.ReschedulePendingRingTasks(ctx, ringID, time.Now().UTC())
+		now := time.Now().UTC()
+		var rescheduled int
+		var err error
+		if runNow {
+			rescheduled, err = s.ReleasePendingRingTasks(ctx, ringID, now)
+		} else {
+			rescheduled, err = s.ReschedulePendingRingTasks(ctx, ringID, now)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("re-time queued rollout tasks: %w", err)
 		}
 		updated += rescheduled
 		loc, _ := orchestrator.ResolveLocation(timezone)
-		gate := orchestrator.EvaluatePushIn(next, cron, time.Now(), loc)
+		gate := orchestrator.EvaluatePushIn(next, cron, now, loc)
 		switch {
+		case runNow && rescheduled > 0:
+			reason = fmt.Sprintf("rollout resumed; %d queued task(s) released immediately (maintenance window overridden)", rescheduled)
+		case runNow:
+			reason = "rollout resumed; no queued install tasks were waiting"
 		case gate.WithinWindow && rescheduled > 0:
 			reason = fmt.Sprintf("rollout resumed; %d queued task(s) released to agents", rescheduled)
 		case !gate.WithinWindow && !gate.NextOpening.IsZero():

@@ -32,6 +32,11 @@ const ringSelect = `
 		FROM available_patches ap
 		JOIN nodes n ON n.id = ap.node_id
 		WHERE n.ring_id = r.id AND ap.advisory_id <> 'OPENPATCH-SELFTEST'
+		  AND (
+		    ap.status IN ('scheduled', 'installing')
+		    OR (ap.status IN ('installed', 'failed')
+		        AND ap.updated_at >= COALESCE(ro.attempt_started_at, ro.started_at, now()))
+		  )
 	) p ON true
 	LEFT JOIN LATERAL (
 		SELECT count(*) FILTER (WHERE t.status = 'pending')::int AS pending,
@@ -223,6 +228,23 @@ func (s *Store) ReschedulePendingRingTasks(ctx context.Context, ringID string, n
 	return int(tag.RowsAffected()), nil
 }
 
+// ReleasePendingRingTasks makes queued patch work available immediately. Used
+// when an operator explicitly resumes a ring with run_now, overriding the
+// maintenance window instead of waiting for the next opening.
+func (s *Store) ReleasePendingRingTasks(ctx context.Context, ringID string, now time.Time) (int, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE agent_tasks t SET available_at = $2, updated_at = now()
+		FROM nodes n
+		WHERE t.node_id = n.id
+		  AND n.ring_id = $1
+		  AND t.status = 'pending'
+		  AND t.kind IN ('INSTALL_PATCH', 'ROLLBACK_PATCH')`, ringID, now)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // RescheduleAllPendingRingTasks repairs queued work at server start, including
 // tasks created before the timezone-aware scheduler. Agents then see them at
 // the next poll instead of at a stale opening time.
@@ -269,13 +291,19 @@ func (s *Store) startRingRollout(ctx context.Context, ringID string) error {
 		return nil
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO ring_rollouts (ring_id, state, pause_reason, started_at, updated_at)
-		VALUES ($1, 'in_progress', '', now(), now())
+		INSERT INTO ring_rollouts (ring_id, state, pause_reason, started_at, attempt_started_at, failure_baseline_at, updated_at)
+		VALUES ($1, 'in_progress', '', now(), now(), now(), now())
 		ON CONFLICT (ring_id) DO UPDATE SET
 			state = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete') THEN 'in_progress' ELSE ring_rollouts.state END,
 			pause_reason = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete') THEN '' ELSE ring_rollouts.pause_reason END,
 			started_at = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete') OR ring_rollouts.started_at IS NULL
 			                  THEN now() ELSE ring_rollouts.started_at END,
+			attempt_started_at = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete', 'rolled_back')
+			                               OR ring_rollouts.attempt_started_at IS NULL
+			                          THEN now() ELSE ring_rollouts.attempt_started_at END,
+			failure_baseline_at = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete', 'rolled_back')
+			                                 OR ring_rollouts.failure_baseline_at IS NULL
+			                            THEN now() ELSE ring_rollouts.failure_baseline_at END,
 			finished_at = CASE WHEN ring_rollouts.state IN ('scheduled', 'complete') THEN NULL ELSE ring_rollouts.finished_at END,
 			updated_at = now()`, ringID)
 	return err
@@ -298,14 +326,15 @@ func (s *Store) maybeCompleteRing(ctx context.Context, nodeID string) {
 		FROM available_patches ap JOIN nodes n ON n.id = ap.node_id
 		WHERE n.ring_id = $1
 		  AND ap.advisory_id <> 'OPENPATCH-SELFTEST'
-		  AND ap.status IN ('pending','approved','caching','cached_ready','scheduled','installing')`,
+		  AND ap.status IN ('scheduled','installing')`,
 		ringID).Scan(&remaining); err != nil {
 		return
 	}
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*)::int
 		FROM agent_tasks t JOIN nodes n ON n.id = t.node_id
-		WHERE n.ring_id = $1 AND t.status IN ('pending','running')`, ringID).Scan(&tasks); err != nil {
+		WHERE n.ring_id = $1 AND t.status IN ('pending','running')
+		  AND t.kind IN ('INSTALL_PATCH','ROLLBACK_PATCH','DOWNLOAD_PATCH')`, ringID).Scan(&tasks); err != nil {
 		return
 	}
 	if remaining > 0 || tasks > 0 {

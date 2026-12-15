@@ -750,6 +750,7 @@ func (a *API) listRings(w http.ResponseWriter, r *http.Request) {
 func (a *API) ringAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
+		RunNow bool   `json:"run_now"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -767,7 +768,7 @@ func (a *API) ringAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ringID := r.PathValue("id")
 	actor, _ := a.actor(r)
-	outcome, err := a.store.ApplyRingAction(r.Context(), ringID, action, actor, clientIP(r))
+	outcome, err := a.store.ApplyRingAction(r.Context(), ringID, action, actor, clientIP(r), req.RunNow)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "patch ring not found")

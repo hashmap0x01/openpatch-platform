@@ -584,6 +584,10 @@ func openAPISchemas() map[string]any {
 		}, "queued", "task_id", "already_queued"),
 		"RingActionRequest": oasObject(map[string]any{
 			"action": oasEnum("resume", "pause", "rollback", "retry"),
+			"run_now": map[string]any{
+				"type":        "boolean",
+				"description": "For resume/retry/start: release queued install and rollback tasks immediately instead of waiting for the ring's next maintenance window.",
+			},
 		}, "action"),
 		"RingActionOutcome": oasObject(map[string]any{
 			"ring_id": oasString(),
@@ -1034,7 +1038,8 @@ func openAPIRouteDocs() map[string]routeDoc {
 	docs["POST /api/v1/rings/{id}/actions"] = routeDoc{
 		Summary: openAPIRouteSummary["POST /api/v1/rings/{id}/actions"],
 		RequestBody: jsonRequestBody(oasRef("RingActionRequest"), map[string]any{
-			"pause": map[string]any{"action": "pause"},
+			"pause":      map[string]any{"action": "pause"},
+			"resume_now": map[string]any{"action": "resume", "run_now": true},
 		}, true),
 		Responses: map[string]any{
 			"200": jsonResponse("Ring action applied", oasRef("RingActionOutcome"), map[string]any{
