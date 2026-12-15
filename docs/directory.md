@@ -13,6 +13,11 @@ domain-join rights.
 The examples use `example.com` and `192.0.2.10`, which are placeholders. Replace
 them with your own domain and server.
 
+Saving or changing the directory connector needs `directory:write`, which is a
+`super_admin` action. Use a signed-in super-admin session or the break-glass
+`OPENPATCH_ADMIN_TOKEN` for the commands below; read-only and patch-operator
+API tokens can test, discover and view the configuration but cannot save it.
+
 | Field | Value |
 | --- | --- |
 | Host | `192.0.2.10` or `dc01.example.com` |

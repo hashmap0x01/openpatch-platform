@@ -1,6 +1,8 @@
 import type {
   AIChatResponse,
   AISettings,
+  APIToken,
+  APITokenList,
   BundleTransfer,
   CertificateRecord,
   DeploymentJob,
@@ -137,8 +139,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const body = await response.text().catch(() => "");
     throw new ApiError(
       response.status === 401
-        ? "The admin token was not accepted. Copy the token value from the server .env and try again."
-        : `This token is valid but lacks permission for ${path}. (${body.slice(0, 120)})`,
+        ? "The credential was not accepted. Sign in again or use a valid API token."
+        : `This credential is valid but lacks permission for ${path}. (${body.slice(0, 120)})`,
       response.status,
       response.status === 401 ? "unauthorized" : "forbidden",
     );
@@ -557,6 +559,27 @@ export async function createToken(note: string, maxUses: number, ttlHours: numbe
 
 export async function revokeToken(id: string) {
   return request<void>(`/api/v1/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function loadApiTokens(): Promise<APITokenList> {
+  return request<APITokenList>("/api/v1/api-tokens?limit=100");
+}
+
+export async function createApiToken(input: {
+  name: string;
+  scope: "read-only" | "patch-operator";
+  expires_in_days: number;
+}): Promise<APIToken> {
+  return request<APIToken>("/api/v1/api-tokens", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function revokeApiToken(id: string): Promise<{ id: string; revoked: boolean }> {
+  return request<{ id: string; revoked: boolean }>(`/api/v1/api-tokens/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 export async function revokeCertificate(serial: string, reason: string) {

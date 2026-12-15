@@ -74,17 +74,23 @@ make migrate
 
 ## First sign-in
 
-The console accepts either the admin token or an operator account.
+The console accepts an operator account, a break-glass admin token, or a scoped
+API token (for the API).
 
-- **Admin token.** The value of `OPENPATCH_ADMIN_TOKEN` in `.env`. Paste it into
-  the console connection panel and press **Connect**. It is a break-glass
-  credential, not a user account.
 - **Operator account.** Set `OPENPATCH_BOOTSTRAP_EMAIL` and
   `OPENPATCH_BOOTSTRAP_PASSWORD` before the first start to create one local
   `super_admin`. The account is created only if it does not already exist;
   remove both variables afterwards. Sign in with the email and password.
 - **Directory account.** Configure LDAP/AD in the Deploy view and map groups to
   roles. See [directory.md](directory.md).
+- **Admin token (break-glass).** The value of `OPENPATCH_ADMIN_TOKEN` in
+  `.env`. Paste it into the console connection panel only to create the first
+  users or recover access. It is a `super_admin` credential, not a user
+  account; keep it out of daily automation.
+- **Scoped API token (automation).** Sign in as a super admin and create a
+  `read-only` or `patch-operator` token under **Security & access → API
+  tokens**. Use it in `Authorization: Bearer op_api_...`; see
+  [api.md](api.md).
 
 Without an admin token and without a bootstrap account, the API accepts local
 development calls.
@@ -99,7 +105,7 @@ development calls.
 | `SERVER_PORT` | `3000` | Published dashboard and API port |
 | `OPENPATCH_ADDR` | `:3000` | Listen address inside the server process |
 | `OPENPATCH_WEB_DIR` | empty | Optional external dashboard build to serve |
-| `OPENPATCH_ADMIN_TOKEN` | generated | Admin bearer token |
+| `OPENPATCH_ADMIN_TOKEN` | generated | Break-glass super-admin bearer token; use scoped API tokens for automation |
 | `OPENPATCH_MASTER_KEY` | generated | AES-256-GCM key for sealed secrets |
 | `OPENPATCH_ALLOWED_ORIGIN` | `http://localhost:3000` | Allowed origin when the console is hosted separately |
 | `OPENPATCH_PUBLIC_URL` | empty | Stable URL used in agent links |
@@ -203,8 +209,9 @@ restore drill and record the recovery time, not just the backup success message.
 3. Set `OPENPATCH_PUBLIC_URL` if a reverse proxy is in use.
 4. Mount TLS certificates and enable HTTPS.
 5. Remove the bootstrap account variables after the first sign-in.
-6. Put SSO/OIDC in front of human accounts where possible, and keep the local
-   admin token for break-glass use only.
+6. Put SSO/OIDC in front of human accounts where possible, give automation a
+   scoped `read-only` or `patch-operator` API token with an expiry, and keep
+   the local admin token for break-glass use only.
 7. Review super-admin membership quarterly and require two-person approval for
    production pushes and ring rollback.
 8. Export audit records to an off-box write-once location.

@@ -207,6 +207,28 @@ export interface EnrollmentToken {
   token?: string;
 }
 
+export interface APIToken {
+  id: string;
+  name: string;
+  token_prefix: string;
+  scope: "read-only" | "patch-operator" | string;
+  created_by: string;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  revoked_by?: string;
+  last_used_at?: string | null;
+  last_used_ip?: string;
+  created_at: string;
+  state: string;
+  token?: string;
+}
+
+export interface APITokenList {
+  api_tokens: APIToken[];
+  total: number;
+  scopes: string[];
+}
+
 export interface AuditLog {
   id: number;
   actor_id: string;

@@ -20,6 +20,8 @@ type Principal struct {
 	Role        string
 	Via         string
 	SessionID   string
+	TokenID     string
+	TokenPrefix string
 	Permissions []string
 }
 
@@ -39,6 +41,9 @@ func principalFrom(r *http.Request) *Principal {
 // actor returns a stable identifier for audit rows.
 func (a *API) actor(r *http.Request) (string, string) {
 	if p := principalFrom(r); p != nil {
+		if p.Via == "api_token" && p.TokenPrefix != "" {
+			return "api_token:" + p.TokenPrefix, "user"
+		}
 		if p.Email != "" {
 			return p.Email, "user"
 		}
@@ -99,6 +104,38 @@ func (a *API) resolvePrincipal(r *http.Request) (*Principal, int, string) {
 	if a.cfg.AdminToken != "" && presented != "" &&
 		subtle.ConstantTimeCompare([]byte(presented), []byte(a.cfg.AdminToken)) == 1 {
 		return &Principal{Role: "super_admin", Via: "admin_token", Permissions: []string{"*"}}, 0, ""
+	}
+
+	if strings.HasPrefix(presented, "op_api_") {
+		token, err := a.store.AuthenticateAPIToken(r.Context(), presented, clientIP(r))
+		if err != nil {
+			if errors.Is(err, store.ErrInvalidCredentials) {
+				return nil, http.StatusUnauthorized, "API token is invalid, expired, or revoked"
+			}
+			a.log.Error("authenticate API token", "error", err)
+			return nil, http.StatusInternalServerError, "could not verify the API token"
+		}
+		role, ok := model.APITokenScopeRole(token.Scope)
+		if !ok {
+			return nil, http.StatusForbidden, "API token has an unknown scope"
+		}
+		permissions, err := a.store.RolePermissions(r.Context(), role)
+		if err != nil {
+			if errors.Is(err, store.ErrRoleUnknown) {
+				return nil, http.StatusForbidden, "the API token scope has no valid role"
+			}
+			a.log.Error("load API token role permissions", "error", err)
+			return nil, http.StatusInternalServerError, "could not verify the API token"
+		}
+		// Every authenticated use of a scoped token is recorded in the
+		// append-only audit trail, separate from the token's last_used_at.
+		_ = a.store.RecordAudit(r.Context(), "api_token:"+token.TokenPrefix, "user", "api_token.used", "api_token", token.ID, clientIP(r), map[string]any{
+			"name": token.Name, "scope": token.Scope, "method": r.Method, "path": r.URL.Path,
+		})
+		return &Principal{
+			Role: token.Scope, Via: "api_token", Permissions: permissions,
+			TokenID: token.ID, TokenPrefix: token.TokenPrefix,
+		}, 0, ""
 	}
 
 	if strings.HasPrefix(presented, "op_sess_") {

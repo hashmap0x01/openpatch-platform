@@ -8,6 +8,23 @@ semantic versioning.
 
 ### Added
 
+- Scoped API tokens and OpenAPI document (roadmap T0.4): migration 0020 adds
+  `api_tokens`; `POST/GET /api/v1/api-tokens` and
+  `DELETE /api/v1/api-tokens/{id}` create, list and revoke `read-only` or
+  `patch-operator` tokens with optional expiry (1-730 days or never), a
+  SHA-256-only hash at rest, last-used timestamp/IP and audit rows on create,
+  revoke and every use (`api_token.used`). The dashboard **Security & access**
+  view has an API tokens card (create, copy once, revoke). Only super admins
+  hold `api_tokens:*`.
+- Generated OpenAPI 3.0.3 document served at `GET /api/v1/openapi.json` (public
+  so client generators can fetch it). Routes mount from one spec table in
+  `server/internal/httpapi/routes.go`; the document includes every route,
+  permission, security scheme and request/response examples for the operator
+  and agent flows. `docs/api.md` documents authentication, scopes, token
+  management and curl examples.
+- `/metrics` now requires `metrics:read` (held by `security_auditor` through
+  migration 0020 and by `super_admin`), so a `read-only` API token can scrape
+  Prometheus without the break-glass admin token.
 - Agent self-update (roadmap T0.2): signed Ed25519 agent release manifest
   (`agent/cmd/sign-manifest`, served at
   `GET /api/v1/agents/releases/manifest`, shipped in releases and the Debian
@@ -46,6 +63,10 @@ semantic versioning.
 
 ### Changed
 
+- Documentation retires the shared `OPENPATCH_ADMIN_TOKEN` from daily operator
+  use: sign in with an account or use a scoped API token; the admin token is
+  documented as the break-glass credential. Dashboard connection errors refer
+  to the credential rather than only the admin token.
 - Agents now build with the real release version (`config.Version` injected
   from the Makefile/package/Docker version instead of the stale `0.2.0`), and
   heartbeat/sync report `arch` and `os_type` alongside `agent_version`.

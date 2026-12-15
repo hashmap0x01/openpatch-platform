@@ -158,13 +158,35 @@ and the cross-platform claims are true.
     spaces, TLS trust for the internal CA).
   - Update `docs/audit.md` and README claims only after this passes.
 
-- [ ] **T0.4 Scoped API tokens and OpenAPI** (M)
+- [x] **T0.4 Scoped API tokens and OpenAPI** (M)
   - API tokens with role scope (`read-only`, `patch-operator`), optional expiry,
     revocation, last-used timestamp; audit log entry on use.
   - Generate an OpenAPI 3 document from the router and serve it at
     `/api/v1/openapi.json`; link from docs and add request/response examples for
     the agent and operator flows.
   - Retire the shared admin token from daily operator use in docs.
+  - Done 2026-12-15: migration 0020 adds `api_tokens` (SHA-256 hash only,
+    prefix, scope, created_by, expires_at, revoked_at/by, last_used_at/ip) and
+    grants `metrics:read` to `security_auditor`; `POST/GET
+    /api/v1/api-tokens` and `DELETE /api/v1/api-tokens/{id}` require
+    `api_tokens:*` (super_admin only); the resolver authenticates `op_api_`
+    tokens, records `last_used_at/ip` and writes an `api_token.used` audit row
+    (actor `api_token:<prefix>`, method/path/scope metadata). The dashboard
+    Security & access screen has an API tokens card (create, copy once,
+    revoke); docs/api.md documents auth, scopes, the operator and agent flows,
+    and the README/SECURITY/deployment/directory/web-console/endpoints guides
+    now treat `OPENPATCH_ADMIN_TOKEN` as break-glass only. Routes mount from
+    one spec table in `server/internal/httpapi/routes.go`; OpenAPI 3.0.3 at
+    `GET /api/v1/openapi.json` (public) reports 86 paths / 97 operations with
+    permission, security scheme and request/response examples, and a unit test
+    asserts every route and path parameter is documented. Verified on the
+    Docker stack (PostgreSQL 18 + Redis 7 + server 0.4.1): read-only token read
+    `/nodes` and scraped `/metrics` (200) but got 403 on patch and token
+    routes; patch-operator token was allowed to the patch action (404 unknown
+    node, not 403) and got 403 on `/users` and API-token routes; revocation and
+    forced expiry both returned 401; `last_used_at/ip` populated; audit rows
+    `api_token.created` ×2, `api_token.used` with method/path metadata and
+    `api_token.revoked` present; dashboard card rendered with the live stack.
 
 - [x] **T0.5 Agent sync protocol v2** (M)
   - Replace separate heartbeat + task-poll + config requests with one

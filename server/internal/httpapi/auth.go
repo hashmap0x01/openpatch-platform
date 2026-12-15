@@ -211,6 +211,9 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		"role": p.Role, "via": p.Via, "email": p.Email,
 		"permissions": p.Permissions, "session_id": p.SessionID,
 	}
+	if p.TokenID != "" {
+		payload["token"] = map[string]any{"id": p.TokenID, "prefix": p.TokenPrefix}
+	}
 	if p.UserID != "" {
 		if user, err := a.store.GetUserByID(r.Context(), p.UserID); err == nil {
 			payload["user"] = user

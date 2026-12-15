@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Ban,
   CheckCircle2,
+  Copy,
   Download,
   Fingerprint,
   KeyRound,
@@ -17,9 +18,18 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { createUser, downloadWithToken, loadUsers, revokeCertificate, updateUser } from "@/lib/api";
+import {
+  createApiToken,
+  createUser,
+  downloadWithToken,
+  loadApiTokens,
+  loadUsers,
+  revokeApiToken,
+  revokeCertificate,
+  updateUser,
+} from "@/lib/api";
 import { fmtDate, fmtDateTime, humanStatus, relTime, statusTone } from "@/lib/format";
-import type { CertificateRecord, RoleRecord, UserRecord } from "@/lib/types";
+import type { APIToken, CertificateRecord, RoleRecord, UserRecord } from "@/lib/types";
 import { Badge, Card, EmptyState, KeyValue, Modal, ProgressBar } from "@/components/ui";
 import { PageHeader } from "@/components/Layout";
 import { MfaCard } from "@/components/MfaCard";
@@ -50,6 +60,81 @@ export function Security() {
   const users = usersQuery.data?.users ?? [];
   const roles = usersQuery.data?.roles ?? FALLBACK_ROLES;
   const userError = usersQuery.error instanceof Error ? usersQuery.error.message : null;
+
+  const apiTokensQuery = useQuery({
+    queryKey: ["api-tokens", fleet.base],
+    queryFn: loadApiTokens,
+    enabled: fleet.isLive,
+    retry: false,
+    staleTime: 15_000,
+  });
+  const apiTokens = apiTokensQuery.data?.api_tokens ?? [];
+  const apiTokensLoadError = apiTokensQuery.error instanceof Error ? apiTokensQuery.error.message : null;
+  const [apiTokenOpen, setApiTokenOpen] = useState(false);
+  const [apiTokenBusy, setApiTokenBusy] = useState(false);
+  const [apiTokenRevoking, setApiTokenRevoking] = useState<string | null>(null);
+  const [apiTokenError, setApiTokenError] = useState<string | null>(null);
+  const [issuedApiToken, setIssuedApiToken] = useState<APIToken | null>(null);
+  const [apiTokenForm, setApiTokenForm] = useState<{ name: string; scope: "read-only" | "patch-operator"; expiresDays: number }>({
+    name: "",
+    scope: "read-only",
+    expiresDays: 90,
+  });
+
+  const openApiTokenModal = () => {
+    setApiTokenError(null);
+    setIssuedApiToken(null);
+    setApiTokenForm({ name: "", scope: "read-only", expiresDays: 90 });
+    setApiTokenOpen(true);
+  };
+
+  const closeApiTokenModal = () => {
+    setApiTokenOpen(false);
+    setIssuedApiToken(null);
+    setApiTokenError(null);
+  };
+
+  const submitApiToken = async () => {
+    setApiTokenBusy(true);
+    setApiTokenError(null);
+    try {
+      const issued = await createApiToken({
+        name: apiTokenForm.name.trim(),
+        scope: apiTokenForm.scope,
+        expires_in_days: apiTokenForm.expiresDays,
+      });
+      setIssuedApiToken(issued);
+      setApiTokenForm({ name: "", scope: "read-only", expiresDays: 90 });
+      await apiTokensQuery.refetch();
+      toast.push("API token created", "Copy it now; the server stores only a hash.", "success");
+    } catch (error) {
+      setApiTokenError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setApiTokenBusy(false);
+    }
+  };
+
+  const removeApiToken = async (token: APIToken) => {
+    setApiTokenRevoking(token.id);
+    try {
+      await revokeApiToken(token.id);
+      await apiTokensQuery.refetch();
+      toast.push("API token revoked", `${token.name} can no longer authenticate.`, "success");
+    } catch (error) {
+      toast.push("Could not revoke token", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setApiTokenRevoking(null);
+    }
+  };
+
+  const copyApiToken = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.push("Copied", "Copied to the clipboard.", "success");
+    } catch {
+      toast.push("Copy failed", "Select the token and copy it by hand.", "error");
+    }
+  };
 
   const changeRole = async (user: UserRecord, role: string) => {
     setUserBusy(user.id);
@@ -335,6 +420,86 @@ export function Security() {
         </div>
       </Card>
 
+      <Card
+        className="mt-3"
+        title={<span className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-muted" /> API tokens</span>}
+        subtitle="Scoped automation credentials for CI, scripts and monitoring. Only a hash is stored and every use is audited."
+        action={
+          <button className="btn-primary h-8" onClick={openApiTokenModal} disabled={!fleet.isLive}>
+            <KeyRound className="h-3.5 w-3.5" /> New API token
+          </button>
+        }
+        bodyClass="p-0"
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px]">
+            <thead className="border-b border-softline bg-raised/30">
+              <tr>
+                <th className="table-head px-4 py-2.5">Name</th>
+                <th className="table-head px-4 py-2.5">Prefix</th>
+                <th className="table-head px-4 py-2.5">Scope</th>
+                <th className="table-head px-4 py-2.5">Expires</th>
+                <th className="table-head px-4 py-2.5">Last used</th>
+                <th className="table-head px-4 py-2.5">State</th>
+                <th className="table-head px-4 py-2.5"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {apiTokens.map((token) => (
+                <tr key={token.id} className="border-b border-softline last:border-0">
+                  <td className="px-4 py-2.5">
+                    <div className="text-[11.5px] font-medium text-ink">{token.name}</div>
+                    <div className="text-[9px] text-muted">{token.created_by || "—"}</div>
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-[10px] text-soft">{token.token_prefix}</td>
+                  <td className="px-4 py-2.5">
+                    <Badge tone={token.scope === "patch-operator" ? "accent" : "blue"}>{token.scope}</Badge>
+                  </td>
+                  <td className="px-4 py-2.5 text-[10px] text-muted">{token.expires_at ? fmtDate(token.expires_at) : "never"}</td>
+                  <td className="px-4 py-2.5 text-[10px] text-muted">{token.last_used_at ? relTime(token.last_used_at) : "never"}</td>
+                  <td className="px-4 py-2.5">
+                    <Badge tone={token.state === "active" ? "accent" : token.state === "revoked" ? "danger" : "amber"} dot>
+                      {token.state}
+                    </Badge>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {token.state === "active" && (
+                      <button
+                        className="btn-ghost h-7 text-[10px] text-danger"
+                        onClick={() => void removeApiToken(token)}
+                        disabled={apiTokenRevoking === token.id}
+                      >
+                        {apiTokenRevoking === token.id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Revoke"}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {apiTokens.length === 0 && !apiTokensLoadError && (
+          <div className="p-4">
+            <EmptyState
+              icon={<KeyRound className="h-4 w-4" />}
+              title="No API tokens"
+              body="Create a read-only or patch-operator token for automation. The shared admin token is break-glass only."
+              action={<button className="btn-primary" onClick={openApiTokenModal} disabled={!fleet.isLive}>New API token</button>}
+            />
+          </div>
+        )}
+        {apiTokensLoadError && (
+          <div className="border-t border-softline px-4 py-3 text-[10.5px] leading-relaxed text-amber">
+            {apiTokensLoadError} — only super admins can manage API tokens.
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3 border-t border-softline px-4 py-2.5 text-[10px] text-muted">
+          <Lock className="h-3 w-3" />
+          <span>read-only can inspect the fleet, audit trail and /metrics. patch-operator can also approve, cache, push and roll back.</span>
+          <span className="ml-auto">OpenAPI: /api/v1/openapi.json</span>
+        </div>
+      </Card>
+
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
         {roles.map((role) => (
           <Card key={role.name} title={<span className="flex items-center gap-2"><UserCog className="h-4 w-4 text-muted" /> {role.name.replaceAll("_", " ")}</span>} subtitle={role.description}>
@@ -438,6 +603,126 @@ export function Security() {
           </div>
           {userError && <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">{userError}</div>}
         </div>
+      </Modal>
+
+      <Modal
+        open={apiTokenOpen}
+        onClose={closeApiTokenModal}
+        title={issuedApiToken ? "Copy your API token" : "Create an API token"}
+        subtitle={issuedApiToken ? "This plaintext token is shown once and is not stored by the server." : "Pick the smallest scope the automation needs."}
+        footer={
+          issuedApiToken ? (
+            <>
+              <button className="btn" onClick={() => void copyApiToken(issuedApiToken.token ?? "")}>
+                <Copy className="h-3.5 w-3.5" /> Copy token
+              </button>
+              <button className="btn-primary" onClick={closeApiTokenModal}>
+                I saved it
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn" onClick={closeApiTokenModal} disabled={apiTokenBusy}>
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => void submitApiToken()}
+                disabled={apiTokenBusy || !apiTokenForm.name.trim()}
+              >
+                {apiTokenBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                Create token
+              </button>
+            </>
+          )
+        }
+      >
+        {issuedApiToken ? (
+          <div className="space-y-3">
+            <div>
+              <div className="label">Bearer token</div>
+              <div className="mt-1 flex gap-2">
+                <input
+                  className="input font-mono text-[10.5px]"
+                  readOnly
+                  value={issuedApiToken.token ?? ""}
+                  onFocus={(event) => event.target.select()}
+                />
+                <button className="btn shrink-0" onClick={() => void copyApiToken(issuedApiToken.token ?? "")}>
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </button>
+              </div>
+            </div>
+            <div className="rounded-lg border border-amber/25 bg-amber/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-amber">
+              Use it as <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>. Store it in a secret manager;
+              it will not be shown again. Revoke it from this screen if it leaks.
+            </div>
+            <div className="flex flex-wrap gap-2 text-[10px] text-muted">
+              <span className="chip font-mono text-[9px]">{issuedApiToken.token_prefix}</span>
+              <span className="chip font-mono text-[9px]">{issuedApiToken.scope}</span>
+              <span className="chip font-mono text-[9px]">
+                expires {issuedApiToken.expires_at ? fmtDate(issuedApiToken.expires_at) : "never"}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <label className="label" htmlFor="api-token-name">Name</label>
+              <input
+                id="api-token-name"
+                className="input mt-1"
+                value={apiTokenForm.name}
+                onChange={(event) => setApiTokenForm({ ...apiTokenForm, name: event.target.value })}
+                placeholder="nightly-patch-runner"
+                maxLength={120}
+              />
+              <p className="mt-1 text-[9.5px] text-muted">What this token is for; shown in the list and audit trail.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label" htmlFor="api-token-scope">Scope</label>
+                <select
+                  id="api-token-scope"
+                  className="input mt-1"
+                  value={apiTokenForm.scope}
+                  onChange={(event) =>
+                    setApiTokenForm({ ...apiTokenForm, scope: event.target.value as "read-only" | "patch-operator" })
+                  }
+                >
+                  <option value="read-only">read-only</option>
+                  <option value="patch-operator">patch-operator</option>
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="api-token-expiry">Expires</label>
+                <select
+                  id="api-token-expiry"
+                  className="input mt-1"
+                  value={apiTokenForm.expiresDays}
+                  onChange={(event) => setApiTokenForm({ ...apiTokenForm, expiresDays: Number(event.target.value) })}
+                >
+                  <option value={30}>30 days</option>
+                  <option value={90}>90 days</option>
+                  <option value={180}>180 days</option>
+                  <option value={365}>365 days</option>
+                  <option value={730}>730 days</option>
+                  <option value={0}>Never</option>
+                </select>
+              </div>
+            </div>
+            <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
+              <span className="font-mono">read-only</span> can read endpoints, findings, rings, audit and Prometheus
+              metrics. <span className="font-mono">patch-operator</span> can also approve, cache, push and roll back
+              patches and manage enrollment tokens. Neither can create tokens or change users.
+            </div>
+            {apiTokenError && (
+              <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">
+                {apiTokenError}
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </>
   );

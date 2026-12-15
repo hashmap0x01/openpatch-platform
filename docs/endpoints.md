@@ -42,11 +42,14 @@ Tokens are one-use by default and expire. Issue one per machine, or raise
 `max_uses` for a small batch.
 
 ```bash
-ADMIN_TOKEN='<OPENPATCH_ADMIN_TOKEN>'
+# Create a patch-operator API token under Security & access → API tokens,
+# or with POST /api/v1/api-tokens. See docs/api.md. Keep the shared admin
+# token for break-glass use only.
+OP_TOKEN='op_api_<patch-operator-token>'
 BASE=http://localhost:3000
 
 ENROLL=$(curl -s -X POST "$BASE/api/v1/tokens" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $OP_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"note":"linux canary","expires_in_hours":24,"max_uses":1}' | jq -r .token)
 ```
@@ -134,7 +137,7 @@ rights.
 
 ```bash
 curl -s -X POST "$BASE/api/v1/deployments" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $OP_TOKEN" -H 'Content-Type: application/json' \
   -d '{
     "method": "ssh",
     "ring": "Pilot",
@@ -144,9 +147,9 @@ curl -s -X POST "$BASE/api/v1/deployments" \
     ]
   }'
 
-curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -s -H "Authorization: Bearer $OP_TOKEN" \
   "$BASE/api/v1/deployments?limit=50"
-curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -s -H "Authorization: Bearer $OP_TOKEN" \
   -o deployment.zip "$BASE/api/v1/deployments/<job-id>/artifact"
 ```
 
@@ -206,7 +209,7 @@ task's status, exit code and truncated agent output, plus fleet-wide counts.
 ```bash
 # Pause, resume, retry or roll back a ring.
 curl -s -X POST "$BASE/api/v1/rings/canary/actions" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $OP_TOKEN" -H 'Content-Type: application/json' \
   -d '{"action":"pause"}'
 ```
 
@@ -263,7 +266,7 @@ Approve, cache and push are separate deliberate steps:
 
 ```bash
 curl -s -X POST "$BASE/api/v1/patches/approve/actions" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $OP_TOKEN" -H 'Content-Type: application/json' \
   -d '{"action":"approve","node_id":"<node-id>"}'
 ```
 
@@ -299,7 +302,7 @@ the local cache, and vulnerability data comes from the local database.
 
    ```bash
    curl -s -X POST "$BASE/api/v1/airgap/bundles" \
-     -H "Authorization: Bearer $ADMIN_TOKEN" \
+     -H "Authorization: Bearer $OP_TOKEN" \
      -H 'Content-Type: application/json' \
      -d '{"include_artifacts": true, "note": "monthly transfer"}'
    ```
