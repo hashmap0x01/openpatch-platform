@@ -6,6 +6,17 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Ring rollout accounting: progress and totals now cover the current rollout
+  attempt only (unapproved/pending updates and older installed/failed rows are
+  excluded), the failure budget counts only install/rollback/download failures
+  since the operator last resumed (a failed reboot or agent update never pauses
+  a ring), the baseline resets on resume, `maybeCompleteRing` ignores unapproved
+  updates and non-patch tasks, and `POST /api/v1/rings/{id}/actions` accepts
+  `run_now` on resume/retry/start to release queued tasks immediately. The ring
+  card shows **Resume** and **Run now** while paused.
+
 ### Added
 
 - Operator-requested endpoint reboot (first slice of roadmap T3.5):

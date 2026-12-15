@@ -568,10 +568,14 @@ export async function updateRing(id: string, input: RingInput) {
   });
 }
 
-export async function ringAction(ringId: string, action: "pause" | "resume" | "rollback" | "retry") {
+export async function ringAction(
+  ringId: string,
+  action: "pause" | "resume" | "rollback" | "retry",
+  options?: { runNow?: boolean },
+) {
   return request<unknown>(`/api/v1/rings/${encodeURIComponent(ringId)}/actions`, {
     method: "POST",
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, run_now: options?.runNow ?? false }),
   });
 }
 

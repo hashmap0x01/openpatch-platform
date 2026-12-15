@@ -978,7 +978,11 @@ func (s *Store) completeTaskForNode(ctx context.Context, node *model.Node, taskI
 			"kind": kind, "patch_id": patchID, "exit_code": result.ExitCode,
 			"output": truncate(output, 400),
 		})
-		s.evaluateFailureBudget(ctx, node.ID)
+		// Only patch rollout tasks count toward a ring's failure budget. A
+		// failed reboot or agent update must never pause a rollout.
+		if kind == "INSTALL_PATCH" || kind == "ROLLBACK_PATCH" || kind == "DOWNLOAD_PATCH" {
+			s.evaluateFailureBudget(ctx, node.ID)
+		}
 	} else if kind == "INSTALL_PATCH" {
 		s.maybeCompleteRing(ctx, node.ID)
 	}
@@ -986,8 +990,10 @@ func (s *Store) completeTaskForNode(ctx context.Context, node *model.Node, taskI
 }
 
 // evaluateFailureBudget pauses a ring when its failure rate exceeds the
-// configured maximum. The check runs after a failed task so the rollout stops
-// before the next batch is dispatched.
+// configured maximum. The check runs after a failed patch task so the rollout
+// stops before the next batch is dispatched. Failures are scoped to the
+// current attempt (since the operator last resumed) and only count patches in
+// the active rollout, not historical failures or unapproved pending updates.
 func (s *Store) evaluateFailureBudget(ctx context.Context, nodeID string) {
 	var ringID string
 	if err := s.pool.QueryRow(ctx, `
@@ -996,25 +1002,38 @@ func (s *Store) evaluateFailureBudget(ctx context.Context, nodeID string) {
 	}
 	var threshold float64
 	var state, ringName string
+	var attemptStart, failureBaseline time.Time
 	if err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(ro.state,'scheduled'), r.max_failure_percent_threshold::float8, r.name
+		SELECT COALESCE(ro.state,'scheduled'), r.max_failure_percent_threshold::float8, r.name,
+		       COALESCE(ro.attempt_started_at, ro.started_at, now()),
+		       COALESCE(ro.failure_baseline_at, ro.started_at, now())
 		FROM patch_rings r LEFT JOIN ring_rollouts ro ON ro.ring_id = r.id
-		WHERE r.id = $1`, ringID).Scan(&state, &threshold, &ringName); err != nil || state != "in_progress" {
+		WHERE r.id = $1`, ringID).Scan(&state, &threshold, &ringName, &attemptStart, &failureBaseline); err != nil || state != "in_progress" {
 		return
 	}
 	var total, failures int
 	if err := s.pool.QueryRow(ctx, `
-		SELECT count(*)::int, count(*) FILTER (WHERE ap.status = 'failed')::int
-		FROM available_patches ap JOIN nodes n ON n.id = ap.node_id
-		WHERE n.ring_id = $1 AND ap.status IN ('scheduled','installing','installed','failed')
-		  AND ap.advisory_id <> 'OPENPATCH-SELFTEST'`,
-		ringID).Scan(&total, &failures); err != nil {
+		SELECT count(*)::int,
+		       count(*) FILTER (
+		         WHERE p.status = 'failed' AND EXISTS (
+		           SELECT 1 FROM agent_tasks t
+		           WHERE t.patch_id = p.id
+		             AND t.kind IN ('INSTALL_PATCH', 'ROLLBACK_PATCH', 'DOWNLOAD_PATCH')
+		             AND t.status = 'failed'
+		             AND t.finished_at >= $3
+		         )
+		       )::int
+		FROM available_patches p JOIN nodes n ON n.id = p.node_id
+		WHERE n.ring_id = $1 AND p.advisory_id <> 'OPENPATCH-SELFTEST'
+		  AND p.status IN ('scheduled', 'installing', 'installed', 'failed')
+		  AND (p.status IN ('scheduled', 'installing') OR p.updated_at >= $2)`,
+		ringID, attemptStart, failureBaseline).Scan(&total, &failures); err != nil {
 		return
 	}
 	if !orchestrator.ShouldPause(threshold, failures, total) {
 		return
 	}
-	reason := fmt.Sprintf("automatic pause: %d of %d tasks failed (budget %.1f%%)", failures, total, threshold)
+	reason := fmt.Sprintf("automatic pause: %d of %d rollout patches failed (budget %.1f%%)", failures, total, threshold)
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE ring_rollouts SET state = 'paused', pause_reason = $2, updated_at = now()
 		WHERE ring_id = $1 AND state = 'in_progress'`, ringID, reason)

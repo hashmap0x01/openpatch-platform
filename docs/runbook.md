@@ -129,7 +129,10 @@ it.
 4. Select the wider group, move it to Production, and repeat for the final push.
 
 If a ring crosses its failure budget it pauses. Read the error panel, fix the
-cause, then **Resume** or **Retry rollout** from the ring card.
+cause, then **Resume** or **Retry rollout** from the ring card. If the
+maintenance window is closed, **Resume** queues the remaining work for the next
+opening; **Run now** releases it immediately. A resume resets the failure
+baseline so old failures do not re-pause the rollout on the next failure.
 
 ### 7. Exercise the rest of the console
 

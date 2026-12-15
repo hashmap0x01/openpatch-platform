@@ -255,4 +255,7 @@ previous tag and rebuild; database migrations may need a matching restore.
 - **Push is rejected with 409.** The rollout is paused, complete or rolled back.
   Resume or retry it from the Rings view.
 - **Rollout paused by itself.** The failure budget was exceeded. Read the
-  `rings.auto_paused` audit row, fix the failing package, then resume.
+  `rings.auto_paused` audit row, fix the failing package, then resume. The
+  budget only counts patch failures since the last resume; reboots and agent
+  updates never affect it. When the window is closed use **Run now** to release
+  queued tasks immediately.
