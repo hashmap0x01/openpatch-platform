@@ -29,6 +29,13 @@ semantic versioning.
 
 ### Added
 
+- Container-aware reboot guard: Linux agents report `virtualization` from
+  `systemd-detect-virt` (with a `/proc/1/environ` container marker fallback),
+  stored in `nodes.virtualization` (migration 0023) and exposed on the node
+  model/OpenAPI. The console hides **Reboot endpoint** for LXC/docker/podman/
+  systemd-nspawn/openvz endpoints with a host-restart hint, `POST
+  /api/v1/nodes/{id}/reboot` returns 409 `reboot_container_managed`, and the
+  agent refuses a REBOOT task inside a container without scheduling a restart.
 - Operator-requested endpoint reboot (first slice of roadmap T3.5):
   `POST /api/v1/nodes/{id}/reboot` (`patches:write`) queues a `REBOOT` task
   (`migrations/0021_reboot_task.sql` adds the kind and a unique active-reboot

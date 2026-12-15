@@ -87,6 +87,10 @@ type Host struct {
 	AgentPrivilege string `json:"agent_privilege,omitempty"`
 	NetworkMode    string `json:"network_mode,omitempty"`
 	PendingReboot  bool   `json:"pending_reboot,omitempty"`
+	// Virtualization is the host virtualization/container type reported by
+	// systemd-detect-virt on Linux (for example "kvm", "lxc", or "" when bare
+	// metal). Containers cannot reboot themselves; the host restarts them.
+	Virtualization string `json:"virtualization,omitempty"`
 }
 
 type App struct {

@@ -48,6 +48,9 @@ func (a *API) nodeReboot(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrRebootPolicyNever):
 			writeError(w, http.StatusConflict, "reboot_policy_blocked",
 				"the ring's reboot policy is never; change it in Patch rings before requesting a reboot")
+		case errors.Is(err, store.ErrRebootContainer):
+			writeError(w, http.StatusConflict, "reboot_container_managed",
+				"this endpoint runs inside a container; restart it from the host (on Proxmox: pct reboot <vmid>)")
 		case errors.Is(err, store.ErrRebootUnsupported):
 			writeError(w, http.StatusConflict, "unsupported_os",
 				"only enrolled Linux, macOS and Windows endpoints can be rebooted")

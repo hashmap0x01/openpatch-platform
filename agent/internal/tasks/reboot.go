@@ -24,6 +24,8 @@ const (
 	maxRebootDelaySeconds     = 120
 )
 
+var detectContainerForReboot = detectContainer
+
 func clampRebootDelay(seconds int) int {
 	if seconds == 0 {
 		return defaultRebootDelaySeconds
@@ -46,10 +48,34 @@ func supportedRebootOS(goos string) bool {
 	}
 }
 
+// containerRebootBlock explains why a container endpoint cannot restart itself.
+// The host/hypervisor owns the container lifecycle (on Proxmox that is
+// `pct reboot <vmid>`), so attempting systemctl reboot inside LXC either does
+// nothing useful or kills processes without bringing the container back.
+func containerRebootBlock(goos, container string) string {
+	if strings.EqualFold(goos, "linux") && isContainerType(container) {
+		return fmt.Sprintf("reboot is not supported inside a %s container; restart it from the host "+
+			"(on Proxmox: pct reboot <vmid>). No reboot was scheduled.", strings.ToLower(strings.TrimSpace(container)))
+	}
+	return ""
+}
+
+func isContainerType(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "lxc", "lxc-libvirt", "systemd-nspawn", "nspawn", "docker", "podman", "openvz", "container-other":
+		return true
+	default:
+		return false
+	}
+}
+
 // reboot validates the REBOOT task payload and returns a deferred plan. It
 // deliberately does not touch the host; main schedules the restart after the
 // result is reported.
 func (r *Runner) reboot(task client.Task) Result {
+	if blocked := containerRebootBlock(runtime.GOOS, detectContainerForReboot()); blocked != "" {
+		return Result{Status: "failed", ExitCode: intPtr(2), Output: blocked}
+	}
 	plan, err := parseRebootTask(task)
 	if err != nil {
 		return Result{Status: "failed", ExitCode: intPtr(2), Output: err.Error()}

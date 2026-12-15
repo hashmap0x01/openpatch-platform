@@ -92,6 +92,7 @@ func baseHost() client.Host {
 	}
 	host.IPAddress, host.MACAddress = primaryInterface()
 	host.OSVersion, host.OSBuild, host.KernelVersion, host.OSEcosystem = osDetails(context.Background())
+	host.Virtualization = detectVirtualization(context.Background())
 	return host
 }
 

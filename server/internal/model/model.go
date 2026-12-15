@@ -27,11 +27,15 @@ type Node struct {
 	// heartbeat). Directory sync creates an unenrolled node row for every
 	// discovered computer, which is why a physically reachable LAN host can be
 	// "offline" with no heartbeat until the agent is installed.
-	Enrolled                bool              `json:"enrolled"`
-	NetworkMode             string            `json:"network_mode"`
-	RingID                  string            `json:"ring_id"`
-	Status                  string            `json:"status"`
-	PendingReboot           bool              `json:"pending_reboot"`
+	Enrolled      bool   `json:"enrolled"`
+	NetworkMode   string `json:"network_mode"`
+	RingID        string `json:"ring_id"`
+	Status        string `json:"status"`
+	PendingReboot bool   `json:"pending_reboot"`
+	// Virtualization is reported by the Linux agent (kvm, lxc, ...), empty on
+	// bare metal/other OSes or older agents. Container endpoints cannot reboot
+	// themselves; the console hides the action and the API rejects it.
+	Virtualization          string            `json:"virtualization,omitempty"`
 	LastSeen                *time.Time        `json:"last_seen"`
 	LastSeenSecondsAgo      *int64            `json:"last_seen_seconds_ago"`
 	Tags                    json.RawMessage   `json:"tags"`
@@ -336,6 +340,7 @@ type InventoryHost struct {
 	AgentPrivilege string `json:"agent_privilege"`
 	NetworkMode    string `json:"network_mode"`
 	PendingReboot  bool   `json:"pending_reboot"`
+	Virtualization string `json:"virtualization"`
 }
 
 type InventoryApp struct {

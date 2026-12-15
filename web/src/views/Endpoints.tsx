@@ -68,6 +68,14 @@ import { useToast } from "@/components/Toast";
 
 const OS_FILTERS = ["all", "windows", "linux", "macos", "android"] as const;
 
+const CONTAINER_VIRTUALIZATION = new Set([
+  "lxc", "lxc-libvirt", "systemd-nspawn", "nspawn", "docker", "podman", "openvz", "container-other",
+]);
+
+function isContainerVirtualization(value?: string) {
+  return !!value && CONTAINER_VIRTUALIZATION.has(value.trim().toLowerCase());
+}
+
 export function Endpoints() {
   const fleet = useFleet();
   const shell = useShell();
@@ -797,6 +805,10 @@ function EndpointDrawer({
                   (ring?.reboot_policy === "never" ? (
                     <span className="shrink-0 self-center text-[10px] text-muted">
                       Ring policy is never reboot — change it in Patch rings.
+                    </span>
+                  ) : isContainerVirtualization(node.virtualization) ? (
+                    <span className="shrink-0 self-center text-[10px] text-muted">
+                      Runs in a {node.virtualization} container — restart it from the host (Proxmox: pct reboot &lt;vmid&gt;).
                     </span>
                   ) : (
                     <button className="btn-primary h-8 shrink-0" onClick={openRebootModal}>

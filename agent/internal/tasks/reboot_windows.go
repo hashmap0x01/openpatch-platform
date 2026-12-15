@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+func detectContainer() string { return "" }
+
 func rebootCommand(delay int, reason string) (string, []string) {
 	args := []string{"/r", "/t", strconv.Itoa(delay)}
 	if comment := sanitizeRebootComment(reason); comment != "" {

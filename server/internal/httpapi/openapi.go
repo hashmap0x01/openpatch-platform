@@ -529,6 +529,7 @@ func openAPISchemas() map[string]any {
 			"ring_id":                        oasString(),
 			"status":                         oasString(),
 			"pending_reboot":                 oasBool(),
+			"virtualization":                 oasString(),
 			"last_seen":                      oasNullableTime(),
 			"last_seen_seconds_ago":          map[string]any{"type": "integer", "nullable": true},
 			"installed_apps_count":           oasInt(),
@@ -1004,7 +1005,7 @@ func openAPIRouteDocs() map[string]routeDoc {
 	}
 	docs["POST /api/v1/nodes/{id}/reboot"] = routeDoc{
 		Summary:     openAPIRouteSummary["POST /api/v1/nodes/{id}/reboot"],
-		Description: "Only valid while the endpoint reports pending_reboot. The ring's reboot_policy must not be never (409 reboot_policy_blocked). Outside the maintenance window the task is queued for the next opening unless run_now is true. One active REBOOT task per endpoint; the agent reports the task result and then restarts after delay_seconds.",
+		Description: "Only valid while the endpoint reports pending_reboot. The ring's reboot_policy must not be never (409 reboot_policy_blocked). Containers (lxc, docker, podman, systemd-nspawn, ...) are rejected with 409 reboot_container_managed: restart them from the host (Proxmox: pct reboot <vmid>). Outside the maintenance window the task is queued for the next opening unless run_now is true. One active REBOOT task per endpoint; the agent reports the task result and then restarts after delay_seconds.",
 		RequestBody: jsonRequestBody(oasRef("RebootRequest"), map[string]any{
 			"next_window": map[string]any{"reason": "kernel update finished", "run_now": false},
 			"reboot_now":  map[string]any{"reason": "kernel update finished", "run_now": true, "delay_seconds": 10},
