@@ -52,7 +52,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Proxmox / VM one-command install | **Done, tested (package path)** | Unattended `.deb` install verified on PVE 9.3.1 + Debian 13; Docker path inside LXC not yet run |
 | Debian package (`make deb`) | **Done, tested** | Server, dashboard, migrations, agents, PostgreSQL/Redis setup and systemd unit |
 | Scoped API tokens | **Missing** | One admin token, or a user session |
-| Agent self-update | **Missing** | Reinstall or push a new binary |
+| Agent self-update | **Added in Unreleased** | Signed Ed25519 manifest + `UPDATE_AGENT`; Linux systemd verified in a Debian 13 container; macOS/Windows service helpers implemented, exercised in T0.3 |
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
 | OpenAPI schema | **Missing** | Endpoints documented in `docs/endpoints.md` |
 | Agent sync v2 + presence fast path | **Added in Unreleased** | `POST /api/v1/agents/sync` long-poll/gzip/jitter, Redis presence flushed in bulk, async task-result pool; 5,000-node target met in `docs/benchmarks.md`; legacy v1 endpoints kept |
@@ -98,8 +98,9 @@ dependency closure.
   and scoped API tokens are the remaining identity work.
 - **Scoped API tokens.** Automation currently needs the full admin token.
   Read-only and patch-operator tokens with an expiry would reduce blast radius.
-- **Agent self-update.** The server already ships six agent binaries. An agent
-  could compare its version at heartbeat and stage a signed replacement.
+- **Agent self-update.** Implemented in the roadmap's T0.2: signed manifest,
+  SHA-256 and version checks, atomic swap with a `.bak` fallback and service
+  restart; pushed with `POST /api/v1/nodes/{id}/agent-update`.
 
 ## Priority 3 — scale and operations
 

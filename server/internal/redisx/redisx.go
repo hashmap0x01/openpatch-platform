@@ -95,6 +95,7 @@ func (c *Client) TouchPresence(ctx context.Context, presence model.NodePresence,
 	}
 	for field, value := range map[string]string{
 		"arch":            presence.Arch,
+		"os_type":         presence.OSType,
 		"ip_address":      presence.IPAddress,
 		"os_build":        presence.OSBuild,
 		"agent_version":   presence.AgentVersion,
@@ -151,6 +152,7 @@ func (c *Client) PopDirtyPresence(ctx context.Context, limit int) ([]model.NodeP
 			NodeID:         id,
 			Status:         normaliseStatus(fields["status"]),
 			Arch:           fields["arch"],
+			OSType:         fields["os_type"],
 			IPAddress:      fields["ip_address"],
 			OSBuild:        fields["os_build"],
 			AgentVersion:   fields["agent_version"],

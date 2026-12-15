@@ -8,6 +8,19 @@ semantic versioning.
 
 ### Added
 
+- Agent self-update (roadmap T0.2): signed Ed25519 agent release manifest
+  (`agent/cmd/sign-manifest`, served at
+  `GET /api/v1/agents/releases/manifest`, shipped in releases and the Debian
+  package), `POST /api/v1/nodes/{id}/agent-update` queueing an `UPDATE_AGENT`
+  task with the matching signed entry (migration 0019), and an agent updater
+  that verifies the signature, SHA-256 and staged `version` output, keeps
+  `<executable>.bak`, swaps atomically and restarts systemd/launchd/Windows
+  service, reporting the task before restart and confirming the new version on
+  startup. Release workflow signs the manifest with the
+  `OPENPATCH_RELEASE_SIGNING_KEY` secret; the embedded public key can be
+  overridden with ldflags. Verified on a Debian 13 systemd container: push
+  0.4.2-lab -> 0.4.3-lab, failed signature leaves the old binary running and
+  reports failure; Android endpoints stay on the APK path.
 - Agent sync protocol v2 (`POST /api/v1/agents/sync`, roadmap T0.5): one
   request per cycle carries presence, metadata and finished task results and
   returns newly claimed tasks; optional 25 s long-poll woken over Redis pub/sub
@@ -33,6 +46,9 @@ semantic versioning.
 
 ### Changed
 
+- Agents now build with the real release version (`config.Version` injected
+  from the Makefile/package/Docker version instead of the stale `0.2.0`), and
+  heartbeat/sync report `arch` and `os_type` alongside `agent_version`.
 - `/healthz` is now a dependency-free liveness probe (container health check);
   `/api/v1/health` remains the readiness check for PostgreSQL, Redis and cache.
 - Legacy `/heartbeat` uses the Redis presence path when available and shares

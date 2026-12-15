@@ -135,19 +135,20 @@ type RegisterResult struct {
 }
 
 type Task struct {
-	ID             string `json:"id"`
-	PatchID        string `json:"patch_id"`
-	Kind           string `json:"kind"`
-	Status         string `json:"status"`
-	PackageName    string `json:"package_name"`
-	CurrentVersion string `json:"current_version"`
-	TargetVersion  string `json:"target_version"`
-	AdvisoryID     string `json:"advisory_id"`
-	SHA256         string `json:"sha256"`
-	FileSize       int64  `json:"file_size_bytes"`
-	CacheID        string `json:"cache_id"`
-	DownloadURL    string `json:"download_url"`
-	FileName       string `json:"file_name,omitempty"`
+	ID             string          `json:"id"`
+	PatchID        string          `json:"patch_id"`
+	Kind           string          `json:"kind"`
+	Status         string          `json:"status"`
+	PackageName    string          `json:"package_name"`
+	CurrentVersion string          `json:"current_version"`
+	TargetVersion  string          `json:"target_version"`
+	AdvisoryID     string          `json:"advisory_id"`
+	SHA256         string          `json:"sha256"`
+	FileSize       int64           `json:"file_size_bytes"`
+	CacheID        string          `json:"cache_id"`
+	DownloadURL    string          `json:"download_url"`
+	FileName       string          `json:"file_name,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -288,6 +289,7 @@ func (c *Client) Heartbeat(ctx context.Context, host Host, pendingReboot bool) e
 		"status": "online", "pending_reboot": pendingReboot,
 		"ip_address": host.IPAddress, "os_build": host.OSBuild,
 		"agent_version": config.Version, "kernel_version": host.KernelVersion,
+		"arch": host.Arch, "os_type": host.OSType,
 		"agent_privilege": host.AgentPrivilege,
 	}
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/agents/heartbeat", c.cfg.AgentSecret, payload, nil)
@@ -323,6 +325,7 @@ func (c *Client) Sync(ctx context.Context, host Host, pendingReboot bool, result
 		"status":          "online",
 		"pending_reboot":  pendingReboot,
 		"arch":            host.Arch,
+		"os_type":         host.OSType,
 		"ip_address":      host.IPAddress,
 		"os_build":        host.OSBuild,
 		"agent_version":   config.Version,
@@ -422,6 +425,45 @@ func (c *Client) Download(ctx context.Context, task Task) (string, error) {
 		return "", err
 	}
 	return finalPath, nil
+}
+
+// FetchAsset streams a release asset URL (relative to the server or absolute).
+// It is used by the self-update task; the same TLS client (mTLS/insecure/CA)
+// that talks to the control plane is reused.
+func (c *Client) FetchAsset(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		return nil, errors.New("empty asset URL")
+	}
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return nil, err
+	}
+	if !parsed.IsAbs() {
+		target = strings.TrimRight(c.cfg.ServerURL, "/") + "/" + strings.TrimLeft(target, "/")
+		parsed, err = url.Parse(target)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("unsupported asset URL scheme %q", parsed.Scheme)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "OpenPatch-Agent/"+config.Version)
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		message, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
+		return nil, fmt.Errorf("asset download returned %s: %s", response.Status, strings.TrimSpace(string(message)))
+	}
+	return response.Body, nil
 }
 
 func matchesSHA256(path, expected string) bool {

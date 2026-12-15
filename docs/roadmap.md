@@ -115,7 +115,7 @@ and the cross-platform claims are true.
     identity; govulncheck CI job green with Go 1.27.5; klauspost/compress
     upgraded to v1.21.0 for GO-2026-6865.
 
-- [ ] **T0.2 Agent self-update** (M)
+- [x] **T0.2 Agent self-update** (M)
   - Heartbeat already sends `agent_version`; add `arch` and `os` if missing.
   - Server publishes a signed agent release manifest (version, os, arch, url,
     sha256, signature). New task kind `UPDATE_AGENT` with the manifest entry.
@@ -128,6 +128,26 @@ and the cross-platform claims are true.
   - Verify: push `UPDATE_AGENT` to CT139 (Linux) and the enrolled phone APK
     path stays separate; heartbeat shows new version; failed signature leaves
     the old binary running and reports failure.
+  - Done 2026-12-15: `agent/internal/selfupdate` verifies an Ed25519-signed
+    manifest entry (embedded `PublicKeyBase64`, overridable with ldflags),
+    downloads with the server client, checks SHA-256/size, runs the staged
+    binary's `version` command, keeps `<exe>.bak`, swaps atomically and
+    restarts systemd/launchd/Windows service; `UPDATE_AGENT` task payload
+    carries the manifest entry; server endpoints
+    `GET /api/v1/agents/releases/manifest` and
+    `POST /api/v1/nodes/{id}/agent-update`; release workflow signs the
+    manifest with `OPENPATCH_RELEASE_SIGNING_KEY`, Debian package ships it, and
+    Makefile/package/Docker builds inject the real agent version. Verified in a
+    Debian 13 systemd container on dev-vps: 0.4.2-lab -> 0.4.3-lab via API
+    push, service active, `.bak` kept, next start logged
+    `self-update to 0.4.3-lab confirmed`, server node reported `0.4.3-lab`;
+    tampered manifest entry failed the task (`release signature does not match
+    the embedded release public key`) with the binary hash unchanged and the
+    agent still running; a supervised local agent repeated both paths. Android
+    nodes are rejected with `409 unsupported_platform` (no manifest asset).
+    CT139 itself was not touched to respect the PVE ask-first rule; repeat the
+    same API push there when cluster access is approved. Windows/macOS restart
+    helpers are implemented but remain unverified until T0.3.
 
 - [ ] **T0.3 Real-host verification: Windows and macOS** (L)
   - Create a Windows 11 VM (PVE or workstation) and a macOS host/VM.

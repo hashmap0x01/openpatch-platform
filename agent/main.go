@@ -17,6 +17,7 @@ import (
 	"github.com/openpatch/agent/internal/client"
 	"github.com/openpatch/agent/internal/config"
 	"github.com/openpatch/agent/internal/report"
+	"github.com/openpatch/agent/internal/selfupdate"
 	"github.com/openpatch/agent/internal/service"
 	"github.com/openpatch/agent/internal/tasks"
 )
@@ -92,7 +93,10 @@ func main() {
 	}
 
 	log.Printf("OpenPatch agent %s starting as node %s", config.Version, cfg.NodeID)
-	runner := &tasks.Runner{Client: api}
+	if message, handled := selfupdate.ReconcilePending(cfg.DataDir, config.Version); handled {
+		log.Print(message)
+	}
+	runner := &tasks.Runner{Client: api, DataDir: cfg.DataDir}
 	if !runV2(ctx, cfg, api, runner) {
 		log.Print("server does not support sync v2; using the legacy heartbeat loop")
 		runLegacy(ctx, cfg, api, runner)
@@ -196,6 +200,7 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 		}
 		started = true
 		api.SetCompress(true)
+		deliveredResults := len(pending) > 0
 		pending = nil
 		if response.HeartbeatIntervalSeconds >= 10 {
 			interval = time.Duration(response.HeartbeatIntervalSeconds) * time.Second
@@ -232,6 +237,16 @@ func runV2(ctx context.Context, cfg *config.Config, api *client.Client, runner *
 			// Report the finished task results on the next sync immediately;
 			// the server long-poll timeout then paces the following cycle.
 			continue
+		}
+		if deliveredResults {
+			if handled, err := selfupdate.RestartIfPending(ctx, cfg.DataDir); handled {
+				if err != nil {
+					log.Printf("self-update restart: %v", err)
+				} else {
+					log.Print("restarting after self-update")
+					return true
+				}
+			}
 		}
 		delay := interval - elapsed
 		if delay < time.Second {
@@ -309,6 +324,13 @@ func runLegacy(ctx context.Context, cfg *config.Config, api *client.Client, runn
 				// and report the new SBOM on the next heartbeat, not in six hours.
 				report.InvalidateUpdateCache()
 				lastInventory = time.Time{}
+			}
+		}
+		if handled, err := selfupdate.RestartIfPending(ctx, cfg.DataDir); handled {
+			if err != nil {
+				log.Printf("self-update restart: %v", err)
+			} else {
+				log.Print("restarting after self-update")
 			}
 		}
 	}

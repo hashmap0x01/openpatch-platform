@@ -5,6 +5,14 @@ enrolls once, stores a client certificate and a secret, then polls the control
 plane for inventory and patch tasks. Every connection is outbound, so a managed
 machine needs no inbound port and works behind NAT.
 
+Agents report their platform (`arch`, `os_type`) and `agent_version` on every
+heartbeat/sync. The signed self-update manifest is published at
+`GET /api/v1/agents/releases/manifest`; an operator queues an update with
+`POST /api/v1/nodes/{id}/agent-update` (optional body `{"version":"...","force":false}`),
+which returns 202 with the task id and queues an `UPDATE_AGENT` task containing
+the signed manifest entry. Result rows appear in `agent_tasks` and the node's
+`agent_version` updates after the agent restarts.
+
 Current agents use protocol v2: one `POST /api/v1/agents/sync` per cycle carries
 presence, metadata and finished task results, returns newly claimed tasks in
 the same response, compresses request bodies with gzip and can long-poll for up

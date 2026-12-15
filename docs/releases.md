@@ -11,11 +11,53 @@ GitHub release.
 | Asset | What it is |
 | --- | --- |
 | `openpatch-agent-<os>-<arch>[.exe]` | Cross-built agent binaries for linux/darwin/windows on amd64/arm64 |
+| `openpatch-agent-manifest.json` | Signed self-update manifest: one Ed25519-signed entry per binary (`version`, `os`, `arch`, `url`, `sha256`, `size`, `signature`) |
 | `openpatch-server_<version>-<revision>_amd64.deb` | Debian package with the server, embedded dashboard, migrations, agents and systemd unit |
 | `openpatch-server_<version>-<revision>_arm64.deb` | Same for arm64 |
 | `openpatch-sbom.cdx.json` | CycloneDX JSON SBOM of the source tree: server and agent Go modules, web npm packages, GitHub Actions references |
 | `SHA256SUMS` | SHA-256 of every other release asset |
 | `SHA256SUMS.sigstore.json` | Sigstore bundle (certificate, signature, transparency log proof) for `SHA256SUMS` |
+
+## Agent self-update manifest
+
+Releases sign an agent release manifest so enrolled endpoints can update
+themselves without trusting the server with their binaries (roadmap T0.2):
+
+- `agent/cmd/sign-manifest` builds `openpatch-agent-manifest.json` from
+  `dist/agent/` and signs each asset entry with Ed25519. The release workflow
+  runs it before packaging, using the repository secret
+  `OPENPATCH_RELEASE_SIGNING_KEY` (base64 32-byte seed). The public key is
+  embedded in the agent (`agent/internal/selfupdate/manifest.go`,
+  `PublicKeyBase64`); override it at build time with
+  `-ldflags "-X github.com/openpatch/agent/internal/selfupdate.PublicKeyBase64=<base64 public key>"`
+  for forks or private builds.
+- The manifest is served unchanged at `GET /api/v1/agents/releases/manifest`
+  and shipped in the Debian package next to the binaries. Operators queue an
+  update with `POST /api/v1/nodes/{id}/agent-update`; the server copies the
+  signed entry into an `UPDATE_AGENT` task.
+- The agent verifies the signature and SHA-256, runs the staged binary's
+  `version` command to confirm it reports the manifest version, keeps the old
+  binary at `<executable>.bak`, swaps atomically and restarts the service
+  (`systemctl restart openpatch-agent` on Linux, `launchctl kickstart -k
+  system/com.openpatch.agent` on macOS, a detached `sc.exe` helper on Windows).
+  The task result is reported before the restart; the new process confirms the
+  version and clears the pending marker. A failed signature, checksum or
+  version check leaves the old binary and running process untouched and reports
+  a failed task.
+- Generate a signing key for a fork:
+  `cd agent && go run ./cmd/sign-manifest -generate-key` (store the output as
+  a secret; never commit it), then sign locally with
+  `KEY_FILE=/secure/key make agent-manifest`. Rotate by publishing a release
+  whose agent embeds the new public key and updating
+  `OPENPATCH_RELEASE_SIGNING_KEY` in the same release.
+- Compose-built servers do not have the private key at image build time. Install
+  a manifest signed with your key next to the agent binaries
+  (`OPENPATCH_AGENT_DIR`, default `data/agent` or `/data/agent`) to enable
+  self-update there. If the agent runs under a custom supervisor instead of
+  systemd/launchd, set `OPENPATCH_SELFUPDATE_RESTART_COMMAND` to a command that
+  restarts it.
+- Android endpoints stay on the APK path: the manifest has no Android asset, so
+  `agent-update` returns `409 unsupported_platform` for them.
 
 ## Verify a download
 

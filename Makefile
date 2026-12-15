@@ -1,9 +1,10 @@
 # OpenPatch developer shortcuts. Run from the repository root.
 VERSION ?= 0.4.1
 LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
+AGENT_LDFLAGS := -s -w -X github.com/openpatch/agent/internal/config.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents agent agent-root init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom loadtest
+.PHONY: help all build bundle agents agent agent-root agent-manifest init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom loadtest
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -41,19 +42,25 @@ agents:
 	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
 		os="$${target%/*}"; arch="$${target#*/}"; suffix=""; \
 		if [ "$$os" = "windows" ]; then suffix=".exe"; fi; \
-		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags="-s -w" \
+		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags="$(AGENT_LDFLAGS)" \
 			-o "../dist/agent/openpatch-agent-$${os}-$${arch}$${suffix}" . || exit 1; \
 	done
 	@echo "Cross-built the agent for linux, macOS and Windows into dist/agent"
 
 # Keep a current-platform copy for `./openpatch-agent version` and quick tests.
 agent:
-	cd agent && go build -o ../openpatch-agent .
+	cd agent && go build -trimpath -ldflags="$(AGENT_LDFLAGS)" -o ../openpatch-agent .
 
 # Install the agent on this computer as a root system service. The server must
 # already be running on :3000 and .env must hold OPENPATCH_ADMIN_TOKEN.
 agent-root:
 	./scripts/install-agent-root.sh
+
+# Sign dist/agent/openpatch-agent-manifest.json with the release key.
+# CI uses OPENPATCH_RELEASE_SIGNING_KEY; locally pass KEY_FILE=/path/to/key.
+agent-manifest:
+	@if [ -z "$(KEY_FILE)" ]; then echo "KEY_FILE=<base64 Ed25519 key file> make agent-manifest" >&2; exit 1; fi
+	cd agent && go run ./cmd/sign-manifest -dir ../dist/agent -version "$(VERSION)" -key-file "$(KEY_FILE)"
 
 bundle:
 	rm -rf server/internal/webui/dist

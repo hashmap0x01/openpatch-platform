@@ -372,6 +372,7 @@ func (a *API) agentSync(w http.ResponseWriter, r *http.Request) {
 		Status:         strings.TrimSpace(req.Status),
 		PendingReboot:  req.PendingReboot,
 		Arch:           strings.TrimSpace(req.Arch),
+		OSType:         strings.TrimSpace(req.OSType),
 		IPAddress:      strings.TrimSpace(req.IPAddress),
 		OSBuild:        strings.TrimSpace(req.OSBuild),
 		AgentVersion:   strings.TrimSpace(req.AgentVersion),

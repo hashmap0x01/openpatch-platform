@@ -837,7 +837,9 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 		       COALESCE(p.package_name,''), COALESCE(p.current_version,''),
 		       COALESCE(p.target_version,''), COALESCE(p.advisory_id,''),
 		       COALESCE(c.id::text,''), COALESCE(c.sha256_hash,''), COALESCE(c.file_size_bytes,0),
-		       COALESCE(c.minio_object_key,''), t.created_at, t.claimed_at
+		       COALESCE(c.minio_object_key,''),
+		       CASE WHEN t.payload = '{}'::jsonb THEN '' ELSE t.payload::text END,
+		       t.created_at, t.claimed_at
 		FROM claimed t
 		LEFT JOIN available_patches p ON p.id = t.patch_id
 		LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
@@ -849,11 +851,14 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 	tasks := []model.AgentTask{}
 	for rows.Next() {
 		var task model.AgentTask
-		var objectKey string
+		var objectKey, payload string
 		if err := rows.Scan(&task.ID, &task.PatchID, &task.Kind, &task.Status, &task.PackageName,
 			&task.CurrentVersion, &task.TargetVersion, &task.AdvisoryID, &task.CacheID, &task.SHA256, &task.FileSize,
-			&objectKey, &task.CreatedAt, &task.ClaimedAt); err != nil {
+			&objectKey, &payload, &task.CreatedAt, &task.ClaimedAt); err != nil {
 			return nil, err
+		}
+		if payload != "" {
+			task.Payload = json.RawMessage(payload)
 		}
 		if task.CacheID != "" {
 			task.DownloadURL = strings.TrimRight(publicURL, "/") + "/api/v1/agents/patches/" + task.CacheID
@@ -866,6 +871,39 @@ func (s *Store) ListAgentTasks(ctx context.Context, secret, publicURL string, he
 		tasks = append(tasks, task)
 	}
 	return tasks, rows.Err()
+}
+
+// EnqueueAgentUpdate creates an UPDATE_AGENT task carrying one signed release
+// manifest entry. If an update task for the node is already pending or running
+// it returns that task id with alreadyQueued=true instead of duplicating it.
+func (s *Store) EnqueueAgentUpdate(ctx context.Context, nodeID string, payload []byte, version, actor, ip string) (string, bool, error) {
+	var existing string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id::text FROM agent_tasks
+		WHERE node_id = $1::uuid AND kind = 'UPDATE_AGENT'
+		  AND status IN ('pending', 'claimed', 'running')
+		ORDER BY created_at DESC LIMIT 1`, nodeID).Scan(&existing)
+	if err == nil {
+		return existing, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	var taskID string
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO agent_tasks (node_id, kind, payload, available_at)
+		SELECT $1::uuid, 'UPDATE_AGENT', $2::jsonb, now()
+		WHERE EXISTS (SELECT 1 FROM nodes WHERE id = $1::uuid)
+		RETURNING id::text`, nodeID, string(payload)).Scan(&taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, err
+	}
+	_ = s.RecordAudit(ctx, nodeID, actor, "agent.update_queued", "agent_task", taskID, ip,
+		map[string]any{"version": version})
+	return taskID, false, nil
 }
 
 func (s *Store) CompleteTask(ctx context.Context, secret, taskID string, result model.TaskResultRequest) error {
