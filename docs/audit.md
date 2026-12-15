@@ -55,6 +55,15 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Agent self-update | **Added in Unreleased** | Signed Ed25519 manifest + `UPDATE_AGENT`; Linux systemd verified in a Debian 13 container; macOS/Windows service helpers implemented, exercised in T0.3 |
 | UI paging beyond 500 endpoints | **Missing** | API supports limit/offset; the dashboard asks for 500 |
 | OpenAPI schema | **Added in Unreleased** | OpenAPI 3.0.3 generated from the server router at `/api/v1/openapi.json`, with routes, permissions and operator/agent examples |
+| Container reboot guard | **Added in 0.4.2** | Linux agents report `virtualization`; LXC/docker/podman/systemd-nspawn/openvz nodes hide Reboot endpoint, API rejects with `reboot_container_managed`, agent refuses self-reboot |
+| Host power adapters (Proxmox / VMware / Hyper-V) | **Planned — P1** | Server-side adapter interface; Proxmox v1 maps nodes by MAC and restarts LXC guests via scoped API token; credentials never enter agents |
+| Auditor evidence packs | **Missing — P1** | Signed exportable patch/reboot/CVE/hardening evidence with offline verification and framework mapping |
+| Four-eyes approvals | **Missing — P1** | Second approver for production pushes/reboots plus optional external change ticket reference |
+| Windows real-host verification / installer | **Missing — P2** | Agent exists; MSI/MSIX packaging and Windows 11/Server verification pending (roadmap T0.3) |
+| Third-party application patching | **Partial — P2** | OS package updates work; signed third-party catalogue v1 pending |
+| CIS hardening remediation | **Partial — P3** | Checks/evidence exist; approved auto-fix scripts with rollback pending |
+| Risk exceptions and SLA workflow | **Missing — P3** | Asset criticality, risk acceptance/expiry and aging reports pending |
+| Mobile MDM posture ingest | **Missing — P3** | No iOS agent (impossible for silent OS updates); ingest Intune/Jamf compliance as evidence instead |
 | Agent sync v2 + presence fast path | **Added in Unreleased** | `POST /api/v1/agents/sync` long-poll/gzip/jitter, Redis presence flushed in bulk, async task-result pool; 5,000-node target met in `docs/benchmarks.md`; legacy v1 endpoints kept |
 | Backup automation | **Documented** | `pg_dump` + data folder; no scheduler in the UI |
 
@@ -91,9 +100,11 @@ dependency closure.
   is no `.pkg`/`.dmg` cache flow, Installomator integration or exported PPPC
   profile.
 - **Reboot policy.** An operator can now request a reboot for an endpoint that
-  reports `pending_reboot` (respecting `reboot_policy` and maintenance windows).
-  Automatic reboot without an operator and the desktop deferral
-  dialog/notification remain missing; keep automatic reboot opt-in.
+  reports `pending_reboot` (respecting `reboot_policy` and maintenance windows),
+  and containers are refused with a host-restart hint; the P1 host power
+  adapter adds Proxmox-driven LXC restarts. Automatic reboot without an operator
+  and the desktop deferral dialog/notification remain missing; keep automatic
+  reboot opt-in.
 - **SSO.** TOTP and scoped API tokens now remove the shared admin token from
   daily use. OIDC/SAML SSO is the remaining identity work; local, LDAP and API
   token authentication stay.
