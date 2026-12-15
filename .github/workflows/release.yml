@@ -52,7 +52,22 @@ jobs:
           npm run build
 
       - name: Build the endpoint agents
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: make agents
+
+      - name: Sign the agent release manifest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          OPENPATCH_RELEASE_SIGNING_KEY: ${{ secrets.OPENPATCH_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$OPENPATCH_RELEASE_SIGNING_KEY" ]; then
+            echo "repository secret OPENPATCH_RELEASE_SIGNING_KEY is not set" >&2
+            exit 1
+          fi
+          cd agent
+          go run ./cmd/sign-manifest -dir ../dist/agent -version "$VERSION" -key-env OPENPATCH_RELEASE_SIGNING_KEY
+          test -s ../dist/agent/openpatch-agent-manifest.json
 
       - name: Build Debian packages
         env:

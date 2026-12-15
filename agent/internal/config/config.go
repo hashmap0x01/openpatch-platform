@@ -15,7 +15,9 @@ import (
 	"time"
 )
 
-const Version = "0.2.0"
+// Version is the agent release version. Release builds inject the tag with
+// -ldflags "-X github.com/openpatch/agent/internal/config.Version=<version>".
+var Version = "0.4.1"
 
 type Config struct {
 	ServerURL      string        `json:"server_url"`

@@ -5,6 +5,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,10 +15,12 @@ import (
 	"time"
 
 	"github.com/openpatch/agent/internal/client"
+	"github.com/openpatch/agent/internal/selfupdate"
 )
 
 type Runner struct {
-	Client *client.Client
+	Client  *client.Client
+	DataDir string
 }
 
 type Result struct {
@@ -34,8 +37,37 @@ func (r *Runner) Run(ctx context.Context, task client.Task) Result {
 		return r.install(ctx, task)
 	case "ROLLBACK_PATCH":
 		return r.rollback(ctx, task)
+	case "UPDATE_AGENT":
+		return r.updateAgent(ctx, task)
 	default:
 		return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unknown task kind " + task.Kind}
+	}
+}
+
+// updateAgent verifies the signed manifest entry in the task payload, swaps in
+// the new binary and writes a restart marker. The caller reports the result to
+// the server and then invokes selfupdate.RestartIfPending so the task ledger
+// records the outcome before the process stops.
+func (r *Runner) updateAgent(ctx context.Context, task client.Task) Result {
+	if len(task.Payload) == 0 {
+		return Result{Status: "failed", ExitCode: intPtr(2), Output: "UPDATE_AGENT task has no manifest payload"}
+	}
+	var entry selfupdate.Entry
+	if err := json.Unmarshal(task.Payload, &entry); err != nil {
+		return Result{Status: "failed", ExitCode: intPtr(2), Output: "invalid UPDATE_AGENT manifest payload: " + err.Error()}
+	}
+	applied, err := selfupdate.Apply(ctx, entry, selfupdate.Options{
+		DataDir: r.DataDir,
+		Fetch:   r.Client.FetchAsset,
+	})
+	if err != nil {
+		return Result{Status: "failed", ExitCode: intPtr(1), Output: "agent update refused: " + err.Error()}
+	}
+	return Result{
+		Status:   "succeeded",
+		ExitCode: intPtr(0),
+		Output: fmt.Sprintf("agent updated to %s; previous binary kept at %s; restart pending",
+			applied.Version, applied.BackupPath),
 	}
 }
 

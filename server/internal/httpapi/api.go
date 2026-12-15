@@ -190,6 +190,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/agents/tasks", a.listAgentTasks)
 	mux.HandleFunc("POST /api/v1/agents/tasks/{id}/result", a.completeAgentTask)
 	mux.HandleFunc("GET /api/v1/agents/patches/{id}", a.downloadCachedPatch)
+	mux.HandleFunc("GET /api/v1/agents/releases/manifest", a.agentReleaseManifest)
 	mux.HandleFunc("GET /api/v1/agents/install.sh", a.installScript)
 	mux.HandleFunc("GET /api/v1/agents/install.ps1", a.installScript)
 	mux.HandleFunc("GET /api/v1/agents/{binary}", a.downloadAgentBinary)
@@ -230,6 +231,7 @@ func (a *API) Routes() http.Handler {
 	mux.Handle("GET /api/v1/nodes/{id}/apps", a.requirePerm("nodes:read", http.HandlerFunc(a.nodeApps)))
 	mux.Handle("GET /api/v1/nodes/{id}/patches", a.requirePerm("patches:read", http.HandlerFunc(a.nodePatches)))
 	mux.Handle("POST /api/v1/nodes/{id}/pipeline-test", a.requirePerm("patches:write", http.HandlerFunc(a.pipelineTest)))
+	mux.Handle("POST /api/v1/nodes/{id}/agent-update", a.requirePerm("patches:write", http.HandlerFunc(a.nodeAgentUpdate)))
 	mux.Handle("GET /api/v1/nodes/{id}/vulnerabilities", a.requirePerm("vulnerabilities:read", http.HandlerFunc(a.nodeVulnerabilities)))
 	mux.Handle("POST /api/v1/nodes/{id}/certificate", a.requirePerm("certificates:write", http.HandlerFunc(a.rotateCertificate)))
 	mux.Handle("POST /api/v1/nodes/{id}/certificates/revoke", a.requirePerm("certificates:write", http.HandlerFunc(a.revokeNodeCertificates)))
@@ -720,6 +722,8 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		NodeID:         nodeID,
 		Status:         strings.TrimSpace(req.Status),
 		PendingReboot:  req.PendingReboot,
+		Arch:           stringValue(req.Arch),
+		OSType:         stringValue(req.OSType),
 		IPAddress:      stringValue(req.IPAddress),
 		OSBuild:        stringValue(req.OSBuild),
 		AgentVersion:   stringValue(req.AgentVersion),

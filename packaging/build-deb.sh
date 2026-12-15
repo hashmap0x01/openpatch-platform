@@ -11,7 +11,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-0.4.0}"
+VERSION="${VERSION:-0.4.1}"
 DEB_REVISION="${DEB_REVISION:-3}"
 ARCH="${ARCH:-$(dpkg --print-architecture 2>/dev/null || uname -m)}"
 
@@ -57,20 +57,47 @@ mkdir -p "${BUILD}/usr/bin"
         -o "${BUILD}/usr/bin/openpatch-server" ./cmd/server
 )
 
-echo "==> building endpoint agents"
+echo "==> staging endpoint agents"
 mkdir -p "${BUILD}/usr/lib/openpatch/agent"
-(
-    cd "${ROOT}/agent"
+REUSE_AGENTS=1
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+    os="${target%/*}"
+    goarch="${target#*/}"
+    suffix=""
+    [ "$os" = "windows" ] && suffix=".exe"
+    if [ ! -f "${ROOT}/dist/agent/openpatch-agent-${os}-${goarch}${suffix}" ]; then
+        REUSE_AGENTS=0
+    fi
+done
+if [ "$REUSE_AGENTS" = "1" ]; then
+    # Release builds already cross-compiled and signed dist/agent; package the
+    # exact binaries the self-update manifest refers to.
     for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
         os="${target%/*}"
         goarch="${target#*/}"
         suffix=""
         [ "$os" = "windows" ] && suffix=".exe"
-        CGO_ENABLED=0 GOOS="$os" GOARCH="$goarch" \
-            go build -trimpath -ldflags="-s -w" \
-            -o "${BUILD}/usr/lib/openpatch/agent/openpatch-agent-${os}-${goarch}${suffix}" .
+        cp "${ROOT}/dist/agent/openpatch-agent-${os}-${goarch}${suffix}" "${BUILD}/usr/lib/openpatch/agent/"
     done
-)
+else
+    (
+        cd "${ROOT}/agent"
+        for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${target%/*}"
+            goarch="${target#*/}"
+            suffix=""
+            [ "$os" = "windows" ] && suffix=".exe"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$goarch" \
+                go build -trimpath \
+                -ldflags="-s -w -X github.com/openpatch/agent/internal/config.Version=${VERSION}" \
+                -o "${BUILD}/usr/lib/openpatch/agent/openpatch-agent-${os}-${goarch}${suffix}" .
+        done
+    )
+fi
+
+if [ -f "${ROOT}/dist/agent/openpatch-agent-manifest.json" ]; then
+    cp "${ROOT}/dist/agent/openpatch-agent-manifest.json" "${BUILD}/usr/lib/openpatch/agent/openpatch-agent-manifest.json"
+fi
 
 echo "==> assembling the package"
 install -d "${BUILD}/usr/lib/openpatch/migrations"

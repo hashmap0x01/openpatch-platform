@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -62,10 +63,11 @@ func (s *Store) TouchPresence(ctx context.Context, presence model.NodePresence) 
 			agent_privilege = COALESCE(NULLIF($8, ''), agent_privilege),
 			network_mode = COALESCE(NULLIF($9, ''), network_mode),
 			arch = COALESCE(NULLIF($10, ''), arch),
+			os_type = COALESCE(NULLIF($11, ''), os_type),
 			updated_at = now()
 		WHERE id = $1::uuid`,
 		presence.NodeID, status, presence.PendingReboot, presence.IPAddress, presence.OSBuild,
-		presence.AgentVersion, presence.KernelVersion, presence.AgentPrivilege, presence.NetworkMode, presence.Arch)
+		presence.AgentVersion, presence.KernelVersion, presence.AgentPrivilege, presence.NetworkMode, presence.Arch, presence.OSType)
 	return err
 }
 
@@ -87,6 +89,7 @@ func (s *Store) BulkTouchPresence(ctx context.Context, records []model.NodePrese
 	privileges := make([]string, len(records))
 	networkModes := make([]string, len(records))
 	arches := make([]string, len(records))
+	osTypes := make([]string, len(records))
 	for i, record := range records {
 		ids[i] = record.NodeID
 		statuses[i] = record.Status
@@ -104,6 +107,7 @@ func (s *Store) BulkTouchPresence(ctx context.Context, records []model.NodePrese
 		privileges[i] = record.AgentPrivilege
 		networkModes[i] = record.NetworkMode
 		arches[i] = record.Arch
+		osTypes[i] = record.OSType
 	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE nodes n SET
@@ -117,12 +121,13 @@ func (s *Store) BulkTouchPresence(ctx context.Context, records []model.NodePrese
 			agent_privilege = COALESCE(NULLIF(v.agent_privilege, ''), n.agent_privilege),
 			network_mode = COALESCE(NULLIF(v.network_mode, ''), n.network_mode),
 			arch = COALESCE(NULLIF(v.arch, ''), n.arch),
+			os_type = COALESCE(NULLIF(v.os_type, ''), n.os_type),
 			updated_at = now()
 		FROM unnest($1::text[]::uuid[], $2::text[], $3::boolean[], $4::boolean[],
-			$5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[])
-			AS v(id, status, reboot, has_reboot, ip, os_build, agent_version, kernel_version, agent_privilege, network_mode, arch)
+			$5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[])
+			AS v(id, status, reboot, has_reboot, ip, os_build, agent_version, kernel_version, agent_privilege, network_mode, arch, os_type)
 		WHERE n.id = v.id`,
-		ids, statuses, reboots, hasReboot, ips, osBuilds, versions, kernels, privileges, networkModes, arches)
+		ids, statuses, reboots, hasReboot, ips, osBuilds, versions, kernels, privileges, networkModes, arches, osTypes)
 	return err
 }
 
@@ -161,7 +166,9 @@ func (s *Store) ListAgentTasksForNode(ctx context.Context, nodeID, publicURL str
 		       COALESCE(p.package_name,''), COALESCE(p.current_version,''),
 		       COALESCE(p.target_version,''), COALESCE(p.advisory_id,''),
 		       COALESCE(c.id::text,''), COALESCE(c.sha256_hash,''), COALESCE(c.file_size_bytes,0),
-		       COALESCE(c.minio_object_key,''), t.created_at, t.claimed_at
+		       COALESCE(c.minio_object_key,''),
+		       CASE WHEN t.payload = '{}'::jsonb THEN '' ELSE t.payload::text END,
+		       t.created_at, t.claimed_at
 		FROM claimed t
 		LEFT JOIN available_patches p ON p.id = t.patch_id
 		LEFT JOIN patch_cache c ON c.id = p.patch_cache_id
@@ -173,11 +180,14 @@ func (s *Store) ListAgentTasksForNode(ctx context.Context, nodeID, publicURL str
 	tasks := []model.AgentTask{}
 	for rows.Next() {
 		var task model.AgentTask
-		var objectKey string
+		var objectKey, payload string
 		if err := rows.Scan(&task.ID, &task.PatchID, &task.Kind, &task.Status, &task.PackageName,
 			&task.CurrentVersion, &task.TargetVersion, &task.AdvisoryID, &task.CacheID, &task.SHA256, &task.FileSize,
-			&objectKey, &task.CreatedAt, &task.ClaimedAt); err != nil {
+			&objectKey, &payload, &task.CreatedAt, &task.ClaimedAt); err != nil {
 			return nil, err
+		}
+		if payload != "" {
+			task.Payload = json.RawMessage(payload)
 		}
 		if task.CacheID != "" {
 			task.DownloadURL = strings.TrimRight(publicURL, "/") + "/api/v1/agents/patches/" + task.CacheID

@@ -208,6 +208,8 @@ type HeartbeatRequest struct {
 	NodeID         string   `json:"node_id"`
 	Status         string   `json:"status"`
 	PendingReboot  *bool    `json:"pending_reboot"`
+	Arch           *string  `json:"arch"`
+	OSType         *string  `json:"os_type"`
 	IPAddress      *string  `json:"ip_address"`
 	OSBuild        *string  `json:"os_build"`
 	AgentVersion   *string  `json:"agent_version"`
@@ -284,21 +286,22 @@ type InventoryApp struct {
 }
 
 type AgentTask struct {
-	ID             string     `json:"id"`
-	PatchID        string     `json:"patch_id"`
-	Kind           string     `json:"kind"`
-	Status         string     `json:"status"`
-	PackageName    string     `json:"package_name"`
-	CurrentVersion string     `json:"current_version"`
-	TargetVersion  string     `json:"target_version"`
-	AdvisoryID     string     `json:"advisory_id"`
-	SHA256         string     `json:"sha256,omitempty"`
-	FileSize       int64      `json:"file_size_bytes,omitempty"`
-	CacheID        string     `json:"cache_id,omitempty"`
-	DownloadURL    string     `json:"download_url,omitempty"`
-	FileName       string     `json:"file_name,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`
+	ID             string          `json:"id"`
+	PatchID        string          `json:"patch_id"`
+	Kind           string          `json:"kind"`
+	Status         string          `json:"status"`
+	PackageName    string          `json:"package_name"`
+	CurrentVersion string          `json:"current_version"`
+	TargetVersion  string          `json:"target_version"`
+	AdvisoryID     string          `json:"advisory_id"`
+	SHA256         string          `json:"sha256,omitempty"`
+	FileSize       int64           `json:"file_size_bytes,omitempty"`
+	CacheID        string          `json:"cache_id,omitempty"`
+	DownloadURL    string          `json:"download_url,omitempty"`
+	FileName       string          `json:"file_name,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	ClaimedAt      *time.Time      `json:"claimed_at,omitempty"`
 }
 
 type TaskResultRequest struct {
@@ -755,6 +758,7 @@ type NodePresence struct {
 	Status         string
 	PendingReboot  *bool
 	Arch           string
+	OSType         string
 	IPAddress      string
 	OSBuild        string
 	AgentVersion   string
@@ -771,6 +775,7 @@ type AgentSyncRequest struct {
 	Status         string            `json:"status,omitempty"`
 	PendingReboot  *bool             `json:"pending_reboot,omitempty"`
 	Arch           string            `json:"arch,omitempty"`
+	OSType         string            `json:"os_type,omitempty"`
 	IPAddress      string            `json:"ip_address,omitempty"`
 	OSBuild        string            `json:"os_build,omitempty"`
 	AgentVersion   string            `json:"agent_version,omitempty"`
