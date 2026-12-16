@@ -109,6 +109,7 @@ func (s *Store) ListRings(ctx context.Context) ([]model.Ring, error) {
 		var r model.Ring
 		if err := rows.Scan(&r.ID, &r.Name, &r.PriorityOrder, &r.AutoApproveSeverity,
 			&r.MaintenanceWindowCron, &r.Timezone, &r.MaxFailurePercent, &r.RebootPolicy,
+			&r.RequireSecondApproval, &r.RequireChangeTicket,
 			&r.NodeCount, &r.State, &r.PauseReason, &r.StartedAt, &r.UpdatedAt,
 			&r.Total, &r.Completed, &r.Failures,
 			&r.PendingTasks, &r.RunningTasks, &r.SucceededTasks, &r.FailedTasks,
