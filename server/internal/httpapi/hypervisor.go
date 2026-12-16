@@ -229,13 +229,14 @@ func (a *API) writeProxmoxSetupError(w http.ResponseWriter, err error) {
 }
 
 // nodeHostReboot restarts a container endpoint by asking its host hypervisor
-// (Proxmox v1) to reboot the mapped guest. Unlike nodeReboot this does not
-// queue an agent task; the operator confirmation is the explicit action and the
-// Proxmox task UPID is recorded in the audit trail.
+// (Proxmox v1) to reboot the mapped guest. Ring policy may require a change
+// ticket and/or a second approver (four-eyes); otherwise the operator request
+// executes immediately and the Proxmox task UPID is recorded in the audit trail.
 func (a *API) nodeHostReboot(w http.ResponseWriter, r *http.Request) {
 	nodeID := r.PathValue("id")
 	var req struct {
-		Reason string `json:"reason"`
+		Reason       string `json:"reason"`
+		ChangeTicket string `json:"change_ticket"`
 	}
 	if r.ContentLength > 0 {
 		if err := decodeJSON(w, r, &req); err != nil {
@@ -248,71 +249,103 @@ func (a *API) nodeHostReboot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_fields", "reason must be 200 characters or fewer")
 		return
 	}
-	target, err := a.store.GetHostRebootTarget(r.Context(), nodeID)
+	actor, _ := a.actor(r)
+	ip := clientIP(r)
+	var policy *store.ApprovalPolicy
+	if found, err := a.store.GetApprovalPolicy(r.Context(), nodeID); err == nil {
+		policy = found
+	}
+	ticket, ok := a.changeTicketFor(w, policy, req.ChangeTicket)
+	if !ok {
+		return
+	}
+	if policy != nil && policy.RequireSecondApproval {
+		summary := "Restart host guest for " + policy.Hostname
+		if policy.RingName != "" {
+			summary += " (" + policy.RingName + ")"
+		}
+		if a.gateSecondApproval(w, r, policy, "node.host_reboot", summary, ticket, req.Reason,
+			map[string]any{"reason": req.Reason}, actor, ip) {
+			return
+		}
+	}
+	payload, status, code, message := a.performHostReboot(r.Context(), nodeID, req.Reason, actor, ip)
+	if status != http.StatusAccepted {
+		writeError(w, status, code, message)
+		return
+	}
+	if ticket != "" {
+		a.store.ApprovalAuditTicket(r.Context(), actor, nodeID, "node.host_reboot", ticket,
+			map[string]any{"reason": req.Reason, "task_id": payload["task_id"]}, ip)
+	}
+	writeJSON(w, http.StatusAccepted, payload)
+}
+
+func (a *API) performHostReboot(ctx context.Context, nodeID, reason, actor, ip string) (map[string]any, int, string, string) {
+	target, err := a.store.GetHostRebootTarget(ctx, nodeID)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "node not found")
+			return nil, http.StatusNotFound, "not_found", "node not found"
 		case errors.Is(err, store.ErrRebootNotRequired):
-			writeError(w, http.StatusConflict, "reboot_not_required",
-				"this endpoint has not reported a pending reboot; refresh if a patch just finished")
+			return nil, http.StatusConflict, "reboot_not_required", "this endpoint has not reported a pending reboot; refresh if a patch just finished"
 		case errors.Is(err, store.ErrRebootPolicyNever):
-			writeError(w, http.StatusConflict, "reboot_policy_blocked",
-				"the ring's reboot policy is never; change it in Patch rings before requesting a restart")
+			return nil, http.StatusConflict, "reboot_policy_blocked", "the ring's reboot policy is never; change it in Patch rings before requesting a restart"
 		case errors.Is(err, store.ErrRebootUnsupported):
-			writeError(w, http.StatusConflict, "unsupported_os", "only Linux container endpoints can be restarted via the hypervisor")
+			return nil, http.StatusConflict, "unsupported_os", "only Linux container endpoints can be restarted via the hypervisor"
 		case errors.Is(err, store.ErrHostRebootNotContainer):
-			writeError(w, http.StatusConflict, "not_container",
-				"this endpoint is not a container; use POST /api/v1/nodes/{id}/reboot for VMs and bare metal")
+			return nil, http.StatusConflict, "not_container", "this endpoint is not a container; use POST /api/v1/nodes/{id}/reboot for VMs and bare metal"
 		case errors.Is(err, store.ErrHostRebootNotMapped):
-			writeError(w, http.StatusConflict, "hypervisor_not_mapped",
-				"this endpoint is not mapped to a Proxmox guest; configure the Proxmox integration and run Discover in Deploy & directory")
+			return nil, http.StatusConflict, "hypervisor_not_mapped", "this endpoint is not mapped to a Proxmox guest; configure the Proxmox integration and run Discover in Deploy & directory"
 		default:
 			a.log.Error("load host reboot target", "error", err, "node_id", nodeID)
-			writeError(w, http.StatusInternalServerError, "database_error", "could not load the endpoint")
+			return nil, http.StatusInternalServerError, "database_error", "could not load the endpoint"
 		}
-		return
 	}
-	client, err := a.buildProxmoxClient(r.Context(), true)
+	client, err := a.buildProxmoxClient(ctx, true)
 	if err != nil {
-		a.writeProxmoxSetupError(w, err)
-		return
+		switch {
+		case errors.Is(err, store.ErrHypervisorNotConfigured):
+			return nil, http.StatusConflict, "hypervisor_not_configured", "configure and enable the Proxmox integration first, including the API token secret"
+		case hypervisor.IsConfigError(err):
+			return nil, http.StatusConflict, "hypervisor_config_error", err.Error()
+		default:
+			a.log.Error("build Proxmox client", "error", err)
+			return nil, http.StatusInternalServerError, "hypervisor_error", "could not build the Proxmox client"
+		}
 	}
 	if _, busy := a.hostRebootLocks.LoadOrStore(target.NodeID, true); busy {
-		writeError(w, http.StatusConflict, "reboot_recent", "a host restart request for this endpoint is already in progress")
-		return
+		return nil, http.StatusConflict, "reboot_recent", "a host restart request for this endpoint is already in progress"
 	}
 	defer a.hostRebootLocks.Delete(target.NodeID)
 	guest := hypervisor.Guest{
 		HostNode: target.Link.HostNode, GuestType: target.Link.GuestType,
 		VMID: target.Link.VMID, Name: target.Link.GuestName,
 	}
-	actor, _ := a.actor(r)
-	taskID, err := client.RebootGuest(r.Context(), guest)
+	taskID, err := client.RebootGuest(ctx, guest)
 	if err != nil {
-		_ = a.store.RecordAudit(r.Context(), actor, "user", "node.host_reboot_requested", "node", target.NodeID,
-			clientIP(r), map[string]any{
+		_ = a.store.RecordAudit(ctx, actor, "user", "node.host_reboot_requested", "node", target.NodeID,
+			ip, map[string]any{
 				"provider": proxmoxProvider, "hostname": target.Hostname, "host_node": guest.HostNode,
 				"guest_type": guest.GuestType, "vmid": guest.VMID, "guest_name": guest.Name,
-				"reason": req.Reason, "success": false, "error": truncate(err.Error(), 300),
+				"reason": reason, "success": false, "error": truncate(err.Error(), 300),
 			})
-		writeError(w, http.StatusBadGateway, "hypervisor_error", "Proxmox restart failed: "+truncate(err.Error(), 300))
-		return
+		return nil, http.StatusBadGateway, "hypervisor_error", "Proxmox restart failed: " + truncate(err.Error(), 300)
 	}
-	if err := a.store.RecordAudit(r.Context(), actor, "user", "node.host_reboot_requested", "node", target.NodeID,
-		clientIP(r), map[string]any{
+	if err := a.store.RecordAudit(ctx, actor, "user", "node.host_reboot_requested", "node", target.NodeID,
+		ip, map[string]any{
 			"provider": proxmoxProvider, "hostname": target.Hostname, "host_node": guest.HostNode,
 			"guest_type": guest.GuestType, "vmid": guest.VMID, "guest_name": guest.Name,
-			"matched_by": target.Link.MatchedBy, "task_id": taskID, "reason": req.Reason, "success": true,
+			"matched_by": target.Link.MatchedBy, "task_id": taskID, "reason": reason, "success": true,
 		}); err != nil {
 		a.log.Error("record host reboot audit", "error", err, "node_id", target.NodeID)
 	}
 	a.publish("nodes.changed", map[string]any{"node_id": target.NodeID, "action": "host_reboot_requested", "task_id": taskID})
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	return map[string]any{
 		"accepted": true, "provider": proxmoxProvider, "host_node": guest.HostNode,
 		"guest_type": guest.GuestType, "vmid": guest.VMID, "guest_name": guest.Name,
 		"task_id": taskID,
 		"message": fmt.Sprintf("Proxmox restart requested for %s %d on %s (task %s).",
 			guest.GuestType, guest.VMID, guest.HostNode, taskID),
-	})
+	}, http.StatusAccepted, "", ""
 }

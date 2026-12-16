@@ -108,6 +108,10 @@ func (a *API) routeSpecs() []routeSpec {
 
 		{Method: http.MethodGet, Path: "/api/v1/patches", Auth: routeOperator, Permission: "patches:read", Handler: a.listPatches},
 		{Method: http.MethodPost, Path: "/api/v1/patches/{id}/actions", Auth: routeOperator, Permission: "patches:write", Handler: a.patchAction},
+		// Four-eyes approvals for gated patch pushes, reboots and host restarts.
+		{Method: http.MethodGet, Path: "/api/v1/approvals", Auth: routeOperator, Permission: "patches:read", Handler: a.listApprovals},
+		{Method: http.MethodPost, Path: "/api/v1/approvals/{id}/approve", Auth: routeOperator, Permission: "patches:write", Handler: a.approveApproval},
+		{Method: http.MethodPost, Path: "/api/v1/approvals/{id}/reject", Auth: routeOperator, Permission: "patches:write", Handler: a.rejectApproval},
 		{Method: http.MethodGet, Path: "/api/v1/patch-cache", Auth: routeOperator, Permission: "cache:read", Handler: a.listPatchCache},
 		{Method: http.MethodPost, Path: "/api/v1/patch-cache", Auth: routeOperator, Permission: "cache:write", Handler: a.uploadPatchCache},
 		{Method: http.MethodGet, Path: "/api/v1/patch-cache/{id}/download", Auth: routeOperator, Permission: "cache:read", Handler: a.adminDownloadPatchCache},

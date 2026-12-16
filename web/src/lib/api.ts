@@ -23,6 +23,8 @@ import type {
   MfaStatus,
   MfaEnrollment,
   MfaConfirmResult,
+  ApprovalListResponse,
+  ApprovalRequest,
   AlertSettings,
   AlertChannelInput,
   AlertChannelCreateResult,
@@ -498,7 +500,7 @@ export async function moveNodesToRing(nodeIds: string[], ring: string) {
 export async function patchAction(
   nodeId: string,
   action: "approve" | "cache" | "push" | "rollback",
-  options?: { patchId?: string; runNow?: boolean },
+  options?: { patchId?: string; runNow?: boolean; changeTicket?: string },
 ) {
   return request<unknown>(`/api/v1/patches/${encodeURIComponent(nodeId)}/actions`, {
     method: "POST",
@@ -507,6 +509,7 @@ export async function patchAction(
       node_id: nodeId,
       patch_id: options?.patchId,
       run_now: options?.runNow ?? false,
+      change_ticket: options?.changeTicket ?? "",
     }),
   });
 }
@@ -533,17 +536,20 @@ export interface RebootResult {
   delay_seconds?: number;
   reason?: string;
   message?: string;
+  approval_required?: boolean;
+  approval?: ApprovalRequest;
 }
 
 export async function rebootNode(
   nodeId: string,
-  options?: { runNow?: boolean; reason?: string },
+  options?: { runNow?: boolean; reason?: string; changeTicket?: string },
 ): Promise<RebootResult> {
   return request<RebootResult>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/reboot`, {
     method: "POST",
     body: JSON.stringify({
       run_now: options?.runNow ?? false,
       reason: options?.reason ?? "",
+      change_ticket: options?.changeTicket ?? "",
     }),
   });
 }
@@ -556,6 +562,8 @@ export interface RingInput {
   timezone: string;
   max_failure_percent_threshold: number;
   reboot_policy: string;
+  require_second_approval: boolean;
+  require_change_ticket: boolean;
 }
 
 export function browserTimezone(): string {
@@ -861,10 +869,29 @@ export async function discoverProxmox() {
   );
 }
 
-export async function hostRebootNode(nodeId: string, reason?: string) {
-  return request<{ accepted: boolean; provider: string; host_node: string; guest_type: string; vmid: number; guest_name?: string; task_id: string; message: string }>(
+export async function hostRebootNode(nodeId: string, reason?: string, changeTicket?: string) {
+  return request<{
+    accepted?: boolean; provider?: string; host_node?: string; guest_type?: string; vmid?: number;
+    guest_name?: string; task_id?: string; message?: string;
+    approval_required?: boolean; approval?: ApprovalRequest;
+  }>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/host-reboot`,
-    { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
+    { method: "POST", body: JSON.stringify({ reason: reason ?? "", change_ticket: changeTicket ?? "" }) },
+  );
+}
+
+export async function loadApprovals(status = "all"): Promise<ApprovalListResponse> {
+  return request<ApprovalListResponse>(`/api/v1/approvals?status=${encodeURIComponent(status)}&limit=100`);
+}
+
+export async function decideApproval(
+  id: string,
+  decision: "approve" | "reject",
+  note = "",
+) {
+  return request<{ approval: ApprovalRequest; executed?: boolean; rejected?: boolean; message?: string; error?: { message: string } }>(
+    `/api/v1/approvals/${encodeURIComponent(id)}/${decision}`,
+    { method: "POST", body: JSON.stringify({ note }) },
   );
 }
 

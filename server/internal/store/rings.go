@@ -17,6 +17,7 @@ const ringSelect = `
 	SELECT r.id, r.name, r.priority_order, r.auto_approve_severity,
 	       r.maintenance_window_cron, COALESCE(r.timezone, 'local'),
 	       r.max_failure_percent_threshold::float8, r.reboot_policy,
+	       r.require_second_approval, r.require_change_ticket,
 	       (SELECT count(*)::int FROM nodes n WHERE n.ring_id = r.id),
 	       COALESCE(ro.state, 'scheduled'), COALESCE(ro.pause_reason, ''),
 	       ro.started_at, ro.updated_at,
@@ -81,6 +82,7 @@ func scanRing(row pgx.Row) (*model.Ring, error) {
 	var ring model.Ring
 	err := row.Scan(&ring.ID, &ring.Name, &ring.PriorityOrder, &ring.AutoApproveSeverity,
 		&ring.MaintenanceWindowCron, &ring.Timezone, &ring.MaxFailurePercent, &ring.RebootPolicy,
+		&ring.RequireSecondApproval, &ring.RequireChangeTicket,
 		&ring.NodeCount, &ring.State, &ring.PauseReason, &ring.StartedAt, &ring.UpdatedAt,
 		&ring.Total, &ring.Completed, &ring.Failures,
 		&ring.PendingTasks, &ring.RunningTasks, &ring.SucceededTasks, &ring.FailedTasks,
@@ -395,12 +397,22 @@ func (s *Store) CreateRing(ctx context.Context, update model.RingUpdate) (*model
 	if timezone == "" {
 		timezone = "local"
 	}
+	requireSecond := false
+	if update.RequireSecondApproval != nil {
+		requireSecond = *update.RequireSecondApproval
+	}
+	requireTicket := false
+	if update.RequireChangeTicket != nil {
+		requireTicket = *update.RequireChangeTicket
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO patch_rings (id, name, priority_order, auto_approve_severity,
-			maintenance_window_cron, timezone, max_failure_percent_threshold, reboot_policy)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			maintenance_window_cron, timezone, max_failure_percent_threshold, reboot_policy,
+			require_second_approval, require_change_ticket)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		id, name, update.PriorityOrder, update.AutoApproveSeverity,
-		update.MaintenanceWindowCron, timezone, update.MaxFailurePercent, update.RebootPolicy)
+		update.MaintenanceWindowCron, timezone, update.MaxFailurePercent, update.RebootPolicy,
+		requireSecond, requireTicket)
 	if err != nil {
 		return nil, fmt.Errorf("create ring: %w", err)
 	}
@@ -431,11 +443,14 @@ func (s *Store) UpdateRing(ctx context.Context, id string, update model.RingUpda
 			timezone = COALESCE(NULLIF($6, ''), timezone),
 			max_failure_percent_threshold = CASE WHEN $7 >= 0 THEN $7 ELSE max_failure_percent_threshold END,
 			reboot_policy = COALESCE(NULLIF($8, ''), reboot_policy),
+			require_second_approval = COALESCE($9, require_second_approval),
+			require_change_ticket = COALESCE($10, require_change_ticket),
 			updated_at = now()
 		WHERE id = $1`,
 		id, strings.TrimSpace(update.Name), update.PriorityOrder, update.AutoApproveSeverity,
 		update.MaintenanceWindowCron, strings.TrimSpace(update.Timezone),
-		update.MaxFailurePercent, update.RebootPolicy)
+		update.MaxFailurePercent, update.RebootPolicy,
+		nilOrBool(update.RequireSecondApproval), nilOrBool(update.RequireChangeTicket))
 	if err != nil {
 		return nil, fmt.Errorf("update ring: %w", err)
 	}
@@ -457,4 +472,12 @@ func (s *Store) UpdateRing(ctx context.Context, id string, update model.RingUpda
 		}
 	}
 	return ring, nil
+}
+
+// nilOrBool keeps PATCH semantics: nil leaves the stored flag untouched.
+func nilOrBool(value *bool) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }

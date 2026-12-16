@@ -55,6 +55,18 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   tables for **RBI Cyber Security Framework**, **ISO/IEC 27001:2022** and
   **PCI DSS v4.0** (mappings organise evidence; they are not a certification).
   Verify offline with `server/cmd/verify-evidence` and the embedded public key.
+  The pack's `change_management` section links four-eyes approval identities and
+  Jira/ServiceNow change-ticket references captured from the audit trail.
+- **Four-eyes approvals and change tickets.** Each ring can require a second
+  operator approval for patch pushes, endpoint reboots and Proxmox host guest
+  restarts, and/or require a Jira/ServiceNow ticket key or URL. Gated requests
+  wait in **Approvals** without executing; the requester cannot approve their
+  own request (enforced server-side, including for super_admin), rejecting
+  cancels, and approving executes the stored action under the approver's
+  identity. Every request, decision and execution is audited with both
+  identities and the ticket reference (`approval.requested`, `approval.approved`,
+  `approval.rejected`, `approval.executed`, `approval.failed`,
+  `approval.self_approval_blocked`, `change_ticket.linked`).
 - **Alert channels for chat and automation.** Custom webhooks receive signed
   `application/json` events (`patch.failed`, `rollout.paused`) with
   `X-OpenPatch-Signature`; Slack, Discord and Telegram are supported natively
@@ -193,11 +205,23 @@ Both are optional and set up from the dashboard.
   shared admin token cannot hold a second factor and stays a break-glass
   credential. `OPENPATCH_MASTER_KEY` must be set before enrollment; it seals the
   authenticator secret and the recovery-code hashes.
-- **Alerts.** Open **Alerts**, add a webhook URL and optionally a signing
-  secret. The server signs `patch.failed` and `rollout.paused` events with
-  HMAC-SHA256 and retries a failed delivery twice. The view shows the last 50
-  attempts and has a test button. With no secret set, the server generates one
-  and shows it once.
+- **Alerts.** Open **Alerts**, pick Custom webhook, Slack, Discord or Telegram,
+  paste the URL (for Telegram also the chat ID) and optionally a signing secret
+  for custom webhooks. Custom webhooks receive signed `patch.failed` and
+  `rollout.paused` JSON with HMAC-SHA256; chat providers receive native message
+  payloads. Failed deliveries retry twice, the view shows the last 50 attempts
+  and Test delivery works per channel. The server generates and shows a signing
+  secret once when a custom webhook is created without one.
+- **Approval queue.** Open **Patch rings**, edit a ring and tick **Require a
+  second approver (four-eyes)** and/or **Require a Jira/ServiceNow change
+  ticket**. Then pushing patches, rebooting an endpoint or restarting a Proxmox
+  guest from that ring creates a pending request in **Approvals**; add a ticket
+  key or URL in the endpoint drawer footer (push/reboot/host-restart modals also
+  have the field). A second operator opens the request and chooses **Approve &
+  execute** or **Reject**; self-approval is refused with 409
+  `self_approval_forbidden`, missing tickets with 400 `change_ticket_required`.
+  Ring policy flags and approval APIs are documented in OpenAPI at
+  `/api/v1/openapi.json`.
 
 The web-console guide walks through both screens and the exact signature
 headers: **[docs/web-console.md](docs/web-console.md#two-step-sign-in-and-alerts)**.
@@ -365,6 +389,8 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Issue an enrollment token, GPO package or Android install steps | **Deploy & directory** |
 | Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
 | Create a scoped token for CI or monitoring | **Security & access** → API tokens |
+| Require four-eyes approval / change tickets on a ring | **Patch rings** → edit ring → **Change control** checkboxes |
+| Approve or reject a gated push, reboot or host restart | **Approvals** → open request → **Approve & execute** / **Reject** (requester cannot self-approve) |
 | Configure Proxmox host restarts and map LXC endpoints | **Deploy & directory** → **Proxmox host power adapter** → Save, Test connection, Discover & map |
 | Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** (VMs/bare metal) or **Restart via Proxmox** (mapped containers) |
 | Check reboot completion evidence | Endpoint **Overview** → *Last reboot completed*; **Audit & reports** → `node.reboot_completed` / node CSV (`kernel_before`, `rebooted_at`, `boot_id`) |
@@ -472,9 +498,9 @@ tested. The following are **not** in this version:
 - VMware vSphere and Hyper-V host power adapters (Proxmox VE is supported now;
   LXC containers are never allowed to self-reboot);
 - reboot boot-id evidence on Windows/macOS agents (Linux reports it today);
-- enforced four-eyes approval gating and Jira/ServiceNow change-ticket fields
-  (the evidence pack already reserves change-management sections that capture
-  approval/ticket metadata when present; roadmap P1.4);
+- Jira/ServiceNow API write-back (change tickets are stored as keys/URLs,
+  linked to approval requests and audited; OpenPatch does not create or update
+  tickets through an ITSM API);
 - silent Android system updates (Android requires device-owner provisioning; the
   agent reports the patch level and opens the updater instead), and Android app
   CVE scanning (OSV has no Android package feed);

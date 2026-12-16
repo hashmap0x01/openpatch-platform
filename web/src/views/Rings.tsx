@@ -102,6 +102,8 @@ export function Rings() {
     timezone: browserTimezone(),
     max_failure_percent_threshold: 8,
     reboot_policy: "prompt_user_deferrable",
+    require_second_approval: false,
+    require_change_ticket: false,
   });
 
   const activityQuery = useQuery({
@@ -126,6 +128,8 @@ export function Rings() {
       timezone: browserTimezone(),
       max_failure_percent_threshold: 8,
       reboot_policy: "prompt_user_deferrable",
+      require_second_approval: false,
+      require_change_ticket: false,
     });
     setEditing("new");
   };
@@ -139,6 +143,8 @@ export function Rings() {
       timezone: ring.timezone || browserTimezone(),
       max_failure_percent_threshold: ring.max_failure_percent_threshold,
       reboot_policy: ring.reboot_policy,
+      require_second_approval: Boolean(ring.require_second_approval),
+      require_change_ticket: Boolean(ring.require_change_ticket),
     });
     setEditing(ring);
   };
@@ -339,6 +345,14 @@ export function Rings() {
                     <dt className="inline-flex items-center gap-1.5 text-muted"><RotateCcw className="h-3 w-3" /> Reboot</dt>
                     <dd className="max-w-[62%] text-right text-soft">{rebootPolicyLabel(ring.reboot_policy)}</dd>
                   </div>
+                  {(ring.require_second_approval || ring.require_change_ticket) && (
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="inline-flex items-center gap-1.5 text-muted"><ShieldCheck className="h-3 w-3" /> Change control</dt>
+                      <dd className="max-w-[62%] text-right text-soft">
+                        {[ring.require_second_approval ? "Four-eyes approval" : "", ring.require_change_ticket ? "Ticket required" : ""].filter(Boolean).join(" · ")}
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <dt className="inline-flex items-center gap-1.5 text-muted"><Timer className="h-3 w-3" /> Next window</dt>
                     <dd className="text-soft">{windowLabel(ring)}</dd>
@@ -643,6 +657,27 @@ export function Rings() {
               <option value="auto_if_required">Reboot automatically when required</option>
               <option value="never">Never reboot automatically</option>
             </select>
+          </div>
+          <div className="rounded-lg border border-line bg-raised/40 px-3 py-2">
+            <div className="label">Change control</div>
+            <label className="mt-2 flex items-start gap-2 text-[10.5px] text-soft">
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" checked={form.require_second_approval} onChange={(event) => setForm({ ...form, require_second_approval: event.target.checked })} />
+              <span>
+                <span className="font-medium text-ink">Require a second approver (four-eyes)</span>
+                <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted">
+                  Patch pushes, reboots and host restarts in this ring become pending approval requests. The requester cannot approve their own request.
+                </span>
+              </span>
+            </label>
+            <label className="mt-2 flex items-start gap-2 text-[10.5px] text-soft">
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" checked={form.require_change_ticket} onChange={(event) => setForm({ ...form, require_change_ticket: event.target.checked })} />
+              <span>
+                <span className="font-medium text-ink">Require a Jira/ServiceNow change ticket</span>
+                <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted">
+                  Operators must supply a ticket key or URL (for example CHG-123 or a Jira link) when pushing patches, rebooting or restarting a host guest.
+                </span>
+              </span>
+            </label>
           </div>
           <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
             Changing the window or timezone re-times every queued install in this ring to the new opening.

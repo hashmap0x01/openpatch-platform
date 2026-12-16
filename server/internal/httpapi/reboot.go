@@ -21,6 +21,7 @@ func (a *API) nodeReboot(w http.ResponseWriter, r *http.Request) {
 		RunNow       bool   `json:"run_now"`
 		Reason       string `json:"reason"`
 		DelaySeconds int    `json:"delay_seconds"`
+		ChangeTicket string `json:"change_ticket"`
 	}
 	if r.ContentLength > 0 {
 		if err := decodeJSON(w, r, &req); err != nil {
@@ -37,7 +38,27 @@ func (a *API) nodeReboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := a.actor(r)
-	outcome, err := a.store.EnqueueReboot(r.Context(), nodeID, req.RunNow, req.DelaySeconds, req.Reason, a.cfg.WindowJitter, actor, clientIP(r))
+	ip := clientIP(r)
+	var policy *store.ApprovalPolicy
+	if found, err := a.store.GetApprovalPolicy(r.Context(), nodeID); err == nil {
+		policy = found
+	}
+	ticket, ok := a.changeTicketFor(w, policy, req.ChangeTicket)
+	if !ok {
+		return
+	}
+	if policy != nil && policy.RequireSecondApproval {
+		summary := "Reboot endpoint " + policy.Hostname
+		if policy.RingName != "" {
+			summary += " (" + policy.RingName + ")"
+		}
+		if a.gateSecondApproval(w, r, policy, "node.reboot", summary, ticket, req.Reason,
+			map[string]any{"run_now": req.RunNow, "delay_seconds": req.DelaySeconds, "reason": req.Reason},
+			actor, ip) {
+			return
+		}
+	}
+	outcome, err := a.store.EnqueueReboot(r.Context(), nodeID, req.RunNow, req.DelaySeconds, req.Reason, a.cfg.WindowJitter, actor, ip)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
@@ -64,6 +85,10 @@ func (a *API) nodeReboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if ticket != "" {
+		a.store.ApprovalAuditTicket(r.Context(), actor, nodeID, "node.reboot", ticket,
+			map[string]any{"task_id": outcome.TaskID, "reason": req.Reason}, ip)
+	}
 	message := fmt.Sprintf("Reboot scheduled in %d seconds; the endpoint will report the task result and then restart.", outcome.DelaySeconds)
 	if outcome.AlreadyQueued {
 		message = "A reboot task is already queued for this endpoint."

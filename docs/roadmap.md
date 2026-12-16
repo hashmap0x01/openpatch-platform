@@ -641,12 +641,19 @@ agent/package changes ship together and the live/disposable proof is recorded.
      27001:2022 Annex A and PCI DSS v4.0 with explicit non-certification
      disclaimer; before/after patch ledger and pending/completed reboot proof;
      change-management sections reserved and populated from audit metadata;
-     four-eyes gating + Jira/ServiceNow ticket fields remain P1.4. Live proof on
-     CT139 after deploy.
-4. **Four-eyes approval workflow** (M)
-   - Optional second approver for production pushes/reboots/host-restarts;
-     optional external change ticket reference (Jira/ServiceNow URL); audit
-     both approvals; per-ring policy flag.
+     four-eyes gating + Jira/ServiceNow ticket fields implemented in 0.4.7
+     (P1.4). Live proof on CT139 after deploy.
+4. **Four-eyes approval workflow** (M) — **Done in 0.4.7**
+   - Per-ring `require_second_approval` and `require_change_ticket` flags
+     (migration 0028) gate patch pushes, endpoint reboots and Proxmox host
+     restarts. Gated actions create pending approval requests with stored
+     arguments; a different operator approves/rejects (self-approval returns
+     409, enforced server-side). Change tickets accept a Jira/ServiceNow key or
+     URL and are required when policy asks. Approvals queue UI, approve/reject
+     execute endpoints, audit `approval.requested/approved/rejected/executed/
+     failed/self_approval_blocked` and `change_ticket.linked`, and evidence
+     pack `change_management` links approval identities and tickets. Live proof
+     via disposable/live API flow.
 
 ### P2 — Windows and third-party parity
 
