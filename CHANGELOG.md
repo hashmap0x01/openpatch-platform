@@ -8,6 +8,18 @@ semantic versioning.
 
 ### Added
 
+- Console session lifecycle and role-aware visibility: the sidebar now has a
+  **Sign out** action that revokes the current server session
+  (`POST /api/v1/auth/logout`), clears the local/session token and reopens the
+  connection dialog, and the footer shows the signed-in role. The dashboard
+  reads `GET /api/v1/auth/me` into the fleet snapshot and hides operator write
+  controls for read-only roles (deploy/sync actions, ring create and
+  pause/resume/retry/rollback, approval decisions, catalogue release/sync) plus
+  super-admin-only alert channels. Server RBAC remains the enforcement
+  boundary; this is progressive disclosure only.
+
+### Fixed
+
 - Reboot deferral/maintenance policies and SLA evidence (P2.7, migration 0030):
   per-ring `reboot_window_cron` (optional; empty falls back to maintenance
   window) and `reboot_sla_hours` (default 24, 1–168); node

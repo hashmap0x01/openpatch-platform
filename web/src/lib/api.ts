@@ -301,6 +301,14 @@ export async function validateConnection(base: string, token: string): Promise<v
   }
 }
 
+/** Revoke the current server session; the caller then clears local state. */
+export async function logout() {
+  return request<{ signed_out: boolean }>("/api/v1/auth/logout", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
 export async function login(
   base: string,
   email: string,
@@ -423,7 +431,7 @@ export async function testAlertChannel(id: string): Promise<NotificationTestResu
 }
 
 export async function loadSnapshot(): Promise<FleetSnapshot> {
-  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, proxmoxPayload, pkiPayload, sessionsPayload, trendPayload, healthPayload] =
+  const [totals, nodesPayload, vulnerabilitiesPayload, cachePayload, ringsPayload, tokensPayload, auditPayload, certificatesPayload, deploymentsPayload, bundlesPayload, feedsPayload, directoryPayload, proxmoxPayload, pkiPayload, sessionsPayload, trendPayload, healthPayload, mePayload] =
     await Promise.all([
       safeGet("/api/v1/dashboard/totals", {
         nodes: 0,
@@ -449,6 +457,7 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
       safeGet<unknown>("/api/v1/auth/sessions", null),
       safeGet<unknown>("/api/v1/dashboard/trend?days=30", null),
       safeGet<{ version?: string }>("/api/v1/health", {}),
+      safeGet<{ role?: string; permissions?: string[] } | null>("/api/v1/auth/me", null),
     ]);
 
   const directory =
@@ -486,6 +495,11 @@ export async function loadSnapshot(): Promise<FleetSnapshot> {
     pki: mapPki(pkiPayload),
     sessions: asList<SessionInfo>(sessionsPayload, "sessions"),
     trend: asList<TrendPoint>(trendPayload, "points"),
+    role: (mePayload as { role?: string } | null)?.role ?? "",
+    permissions:
+      (mePayload as { permissions?: string[] } | null)?.permissions?.filter(
+        (value): value is string => typeof value === "string",
+      ) ?? [],
   };
 }
 

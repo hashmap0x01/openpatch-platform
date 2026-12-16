@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink, Loader2, RefreshCw, ShieldCheck, UserCheck, XCircle } from "lucide-react";
-import { PageHeader } from "@/components/Layout";
+import { PageHeader, usePermission } from "@/components/Layout";
 import { Badge, Card, EmptyState, Modal } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 import { useShell } from "@/lib/shell";
@@ -44,6 +44,7 @@ function ticketHref(ticket: string) {
 
 export function Approvals() {
   const shell = useShell();
+  const canWrite = usePermission("patches:write");
   const toast = useToast();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<(typeof STATUS_FILTERS)[number]>("all");
@@ -129,7 +130,7 @@ export function Approvals() {
             </div>
           </div>
         </Card>
-        <Card className="xl:col-span-7" title="Change-control settings" subtitle="Per-ring policy flags">
+        {canWrite && <Card className="xl:col-span-7" title="Change-control settings" subtitle="Per-ring policy flags">
           <div className="flex flex-wrap items-center gap-2">
             <button className="btn" onClick={() => shell.navigate("rings")}>
               Open Patch rings
@@ -152,7 +153,7 @@ export function Approvals() {
               <div className="text-[9px] uppercase tracking-wide text-faint">Rejected</div>
             </div>
           </div>
-        </Card>
+        </Card>}
       </div>
 
       <Card
@@ -256,7 +257,7 @@ export function Approvals() {
         title={selected ? actionLabel(selected.action) : "Approval request"}
         subtitle={selected?.summary}
         footer={
-          selected?.status === "pending" ? (
+          canWrite && selected?.status === "pending" ? (
             <>
               <button className="btn" onClick={() => setSelected(null)} disabled={busy !== null}>
                 Cancel

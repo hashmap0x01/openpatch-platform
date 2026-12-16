@@ -622,6 +622,8 @@ export interface FleetSnapshot {
   pki: PkiStatus | null;
   sessions: SessionInfo[];
   trend?: TrendPoint[];
+  role: string;
+  permissions: string[];
 }
 
 export type Mode = "live";

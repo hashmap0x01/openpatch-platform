@@ -22,7 +22,7 @@ deployment needs no CORS settings and no nginx tier.
 | App catalogue | Starter third-party app definitions, operator-published cached release installers with silent/rollback recipes, signed manifest and endpoint sync |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs, AD/LDAP discovery and the Proxmox host power adapter with endpoint-to-guest mappings |
-| Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions and CRL download |
+| Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions, session sign-out and CRL download |
 | Approvals | Four-eyes approval queue for gated patch pushes, endpoint reboots and Proxmox host restarts; each request shows requester, decision, change ticket and execution result, with Approve & execute / Reject actions |
 | Alerts | Custom signed webhook channels plus Slack, Discord and Telegram providers, event subscriptions, test delivery and the last 50 delivery attempts |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |

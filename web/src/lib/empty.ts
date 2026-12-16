@@ -30,4 +30,6 @@ export const EMPTY_SNAPSHOT: FleetSnapshot = {
   proxmox: { integration: null, links: [] },
   pki: null,
   sessions: [],
+  role: "",
+  permissions: [],
 };
