@@ -86,6 +86,20 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   `GET /api/v1/app-catalogue/manifest`, the public key at
   `/api/v1/app-catalogue/signing-key`; API allows operator-defined apps and
   releases. Inventory sync also refreshes catalogue patches automatically.
+- **Reboot deferral, windows and SLA evidence.** Each ring can set an optional
+  separate **Reboot window** cron (empty uses the maintenance window) and a
+  **Reboot-required SLA** in hours (default 24). Agents report
+  `pending_reboot`; the server records `pending_reboot_since` and operators
+  can **Defer** a pending reboot for 1–168 hours with an audited reason
+  (`POST /api/v1/nodes/{id}/reboot/defer`, `node.reboot_deferred`), which
+  increments the deferral count and suppresses overdue alerts until the
+  deferral ends. Pending reboots older than the ring SLA (and not deferred)
+  emit `reboot.overdue` notifications once per 24 hours through alert channels
+  and audit `node.reboot_overdue_notified`. Signed evidence packs include
+  pending-since time, pending duration, SLA hours, overdue flag, deferral
+  count and deferred-until in `reboot_proof`; automatic reboots remain opt-in
+  through the existing policy and are never silently scheduled by this
+  feature.
 - **Alert channels for chat and automation.** Custom webhooks receive signed
   `application/json` events (`patch.failed`, `rollout.paused`) with
   `X-OpenPatch-Signature`; Slack, Discord and Telegram are supported natively
@@ -409,6 +423,7 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Add authenticator two-step sign-in | **Security & access** → two-step sign-in card |
 | Create a scoped token for CI or monitoring | **Security & access** → API tokens |
 | Require four-eyes approval / change tickets on a ring | **Patch rings** → edit ring → **Change control** checkboxes |
+| Defer a pending reboot / set ring reboot SLA | **Endpoints** → endpoint → **Defer** · **Patch rings** → edit ring → **Reboot window / SLA** |
 | Approve or reject a gated push, reboot or host restart | **Approvals** → open request → **Approve & execute** / **Reject** (requester cannot self-approve) |
 | Configure Proxmox host restarts and map LXC endpoints | **Deploy & directory** → **Proxmox host power adapter** → Save, Test connection, Discover & map |
 | Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** (VMs/bare metal) or **Restart via Proxmox** (mapped containers) |

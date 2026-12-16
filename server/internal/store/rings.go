@@ -18,6 +18,7 @@ const ringSelect = `
 	       r.maintenance_window_cron, COALESCE(r.timezone, 'local'),
 	       r.max_failure_percent_threshold::float8, r.reboot_policy,
 	       r.require_second_approval, r.require_change_ticket,
+	       COALESCE(r.reboot_window_cron, ''), r.reboot_sla_hours,
 	       (SELECT count(*)::int FROM nodes n WHERE n.ring_id = r.id),
 	       COALESCE(ro.state, 'scheduled'), COALESCE(ro.pause_reason, ''),
 	       ro.started_at, ro.updated_at,
@@ -83,6 +84,7 @@ func scanRing(row pgx.Row) (*model.Ring, error) {
 	err := row.Scan(&ring.ID, &ring.Name, &ring.PriorityOrder, &ring.AutoApproveSeverity,
 		&ring.MaintenanceWindowCron, &ring.Timezone, &ring.MaxFailurePercent, &ring.RebootPolicy,
 		&ring.RequireSecondApproval, &ring.RequireChangeTicket,
+		&ring.RebootWindowCron, &ring.RebootSLAHours,
 		&ring.NodeCount, &ring.State, &ring.PauseReason, &ring.StartedAt, &ring.UpdatedAt,
 		&ring.Total, &ring.Completed, &ring.Failures,
 		&ring.PendingTasks, &ring.RunningTasks, &ring.SucceededTasks, &ring.FailedTasks,
@@ -110,6 +112,7 @@ func (s *Store) ListRings(ctx context.Context) ([]model.Ring, error) {
 		if err := rows.Scan(&r.ID, &r.Name, &r.PriorityOrder, &r.AutoApproveSeverity,
 			&r.MaintenanceWindowCron, &r.Timezone, &r.MaxFailurePercent, &r.RebootPolicy,
 			&r.RequireSecondApproval, &r.RequireChangeTicket,
+			&r.RebootWindowCron, &r.RebootSLAHours,
 			&r.NodeCount, &r.State, &r.PauseReason, &r.StartedAt, &r.UpdatedAt,
 			&r.Total, &r.Completed, &r.Failures,
 			&r.PendingTasks, &r.RunningTasks, &r.SucceededTasks, &r.FailedTasks,
@@ -406,14 +409,18 @@ func (s *Store) CreateRing(ctx context.Context, update model.RingUpdate) (*model
 	if update.RequireChangeTicket != nil {
 		requireTicket = *update.RequireChangeTicket
 	}
+	rebootSLA := update.RebootSLAHours
+	if rebootSLA <= 0 {
+		rebootSLA = 24
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO patch_rings (id, name, priority_order, auto_approve_severity,
 			maintenance_window_cron, timezone, max_failure_percent_threshold, reboot_policy,
-			require_second_approval, require_change_ticket)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			require_second_approval, require_change_ticket, reboot_window_cron, reboot_sla_hours)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		id, name, update.PriorityOrder, update.AutoApproveSeverity,
 		update.MaintenanceWindowCron, timezone, update.MaxFailurePercent, update.RebootPolicy,
-		requireSecond, requireTicket)
+		requireSecond, requireTicket, strings.TrimSpace(update.RebootWindowCron), rebootSLA)
 	if err != nil {
 		return nil, fmt.Errorf("create ring: %w", err)
 	}
@@ -446,12 +453,15 @@ func (s *Store) UpdateRing(ctx context.Context, id string, update model.RingUpda
 			reboot_policy = COALESCE(NULLIF($8, ''), reboot_policy),
 			require_second_approval = COALESCE($9, require_second_approval),
 			require_change_ticket = COALESCE($10, require_change_ticket),
+			reboot_window_cron = COALESCE($11, reboot_window_cron),
+			reboot_sla_hours = CASE WHEN $12 > 0 THEN $12 ELSE reboot_sla_hours END,
 			updated_at = now()
 		WHERE id = $1`,
 		id, strings.TrimSpace(update.Name), update.PriorityOrder, update.AutoApproveSeverity,
 		update.MaintenanceWindowCron, strings.TrimSpace(update.Timezone),
 		update.MaxFailurePercent, update.RebootPolicy,
-		nilOrBool(update.RequireSecondApproval), nilOrBool(update.RequireChangeTicket))
+		nilOrBool(update.RequireSecondApproval), nilOrBool(update.RequireChangeTicket),
+		nilOrString(strings.TrimSpace(update.RebootWindowCron)), update.RebootSLAHours)
 	if err != nil {
 		return nil, fmt.Errorf("update ring: %w", err)
 	}
@@ -481,4 +491,11 @@ func nilOrBool(value *bool) any {
 		return nil
 	}
 	return *value
+}
+
+func nilOrString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }

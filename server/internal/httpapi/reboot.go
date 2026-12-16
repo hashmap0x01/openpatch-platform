@@ -116,3 +116,51 @@ func (a *API) nodeReboot(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, payload)
 }
+
+// nodeRebootDefer records an operator's decision to postpone a pending reboot.
+// It does not change the endpoint state; the SLA timer continues and the
+// overdue notification is suppressed until reboot_deferred_until.
+func (a *API) nodeRebootDefer(w http.ResponseWriter, r *http.Request) {
+	nodeID := r.PathValue("id")
+	var req struct {
+		Hours  int    `json:"hours"`
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength > 0 {
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+			return
+		}
+	}
+	if req.Hours == 0 {
+		req.Hours = 24
+	}
+	if req.Hours < 1 || req.Hours > 168 {
+		writeError(w, http.StatusBadRequest, "invalid_fields", "hours must be between 1 and 168")
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len(req.Reason) > 200 {
+		writeError(w, http.StatusBadRequest, "invalid_fields", "reason must be 200 characters or fewer")
+		return
+	}
+	actor, _ := a.actor(r)
+	deferrals, until, err := a.store.DeferReboot(r.Context(), nodeID, req.Hours, req.Reason, actor, clientIP(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "node not found")
+		case errors.Is(err, store.ErrRebootNotPending):
+			writeError(w, http.StatusConflict, "reboot_not_required", "this endpoint has not reported a pending reboot; refresh if a patch just finished")
+		default:
+			a.log.Error("defer reboot", "error", err, "node_id", nodeID)
+			writeError(w, http.StatusInternalServerError, "database_error", "could not record the reboot deferral")
+		}
+		return
+	}
+	a.publish("nodes.changed", map[string]any{"node_id": nodeID, "action": "reboot_deferred"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deferred": true, "deferrals": deferrals, "deferred_until": until, "hours": req.Hours,
+		"reason": req.Reason,
+	})
+}

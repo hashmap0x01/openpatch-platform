@@ -86,6 +86,9 @@ export interface Node {
   ring_id: string;
   status: string;
   pending_reboot: boolean;
+  pending_reboot_since?: string | null;
+  reboot_deferrals?: number;
+  reboot_deferred_until?: string | null;
   virtualization?: string;
   kernel_before?: string;
   rebooted_at?: string | null;
@@ -199,6 +202,8 @@ export interface Ring {
   reboot_policy: string;
   require_second_approval: boolean;
   require_change_ticket: boolean;
+  reboot_window_cron: string;
+  reboot_sla_hours: number;
   node_count: number;
   state: string;
   pause_reason: string;

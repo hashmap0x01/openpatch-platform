@@ -104,6 +104,8 @@ export function Rings() {
     reboot_policy: "prompt_user_deferrable",
     require_second_approval: false,
     require_change_ticket: false,
+    reboot_window_cron: "",
+    reboot_sla_hours: 24,
   });
 
   const activityQuery = useQuery({
@@ -130,6 +132,8 @@ export function Rings() {
       reboot_policy: "prompt_user_deferrable",
       require_second_approval: false,
       require_change_ticket: false,
+      reboot_window_cron: "",
+      reboot_sla_hours: 24,
     });
     setEditing("new");
   };
@@ -145,6 +149,8 @@ export function Rings() {
       reboot_policy: ring.reboot_policy,
       require_second_approval: Boolean(ring.require_second_approval),
       require_change_ticket: Boolean(ring.require_change_ticket),
+      reboot_window_cron: ring.reboot_window_cron || "",
+      reboot_sla_hours: ring.reboot_sla_hours || 24,
     });
     setEditing(ring);
   };
@@ -343,7 +349,7 @@ export function Rings() {
                   </div>
                   <div className="flex items-start justify-between gap-2">
                     <dt className="inline-flex items-center gap-1.5 text-muted"><RotateCcw className="h-3 w-3" /> Reboot</dt>
-                    <dd className="max-w-[62%] text-right text-soft">{rebootPolicyLabel(ring.reboot_policy)}</dd>
+                    <dd className="max-w-[62%] text-right text-soft">{rebootPolicyLabel(ring.reboot_policy)} · SLA {ring.reboot_sla_hours || 24}h{ring.reboot_window_cron ? ` · window ${ring.reboot_window_cron}` : ""}</dd>
                   </div>
                   {(ring.require_second_approval || ring.require_change_ticket) && (
                     <div className="flex items-start justify-between gap-2">
@@ -657,6 +663,18 @@ export function Rings() {
               <option value="auto_if_required">Reboot automatically when required</option>
               <option value="never">Never reboot automatically</option>
             </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="ring-reboot-window">Reboot window (optional cron)</label>
+              <input id="ring-reboot-window" className="input mt-1 font-mono text-[11px]" value={form.reboot_window_cron} onChange={(event) => setForm({ ...form, reboot_window_cron: event.target.value })} placeholder="empty = maintenance window" />
+              <p className="mt-1 text-[9.5px] text-muted">Separate five-field cron for operator reboot tasks; empty uses the maintenance window.</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="ring-reboot-sla">Reboot-required SLA (hours)</label>
+              <input id="ring-reboot-sla" className="input mt-1" type="number" min={1} max={168} value={form.reboot_sla_hours} onChange={(event) => setForm({ ...form, reboot_sla_hours: Number(event.target.value) })} />
+              <p className="mt-1 text-[9.5px] text-muted">Pending reboots older than this are flagged overdue and alert channels subscribed to <span className="font-mono">reboot.overdue</span>.</p>
+            </div>
           </div>
           <div className="rounded-lg border border-line bg-raised/40 px-3 py-2">
             <div className="label">Change control</div>

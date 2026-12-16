@@ -59,3 +59,22 @@ func TestValidateRingUpdateChangeControl(t *testing.T) {
 		t.Fatal("change-control flags were not preserved")
 	}
 }
+
+func TestValidateRingUpdateRebootPolicy(t *testing.T) {
+	bad := model.RingUpdate{Name: "Prod", RebootWindowCron: "not a cron"}
+	if err := normalizeRingUpdate(&bad, true); err == nil {
+		t.Fatal("invalid reboot window cron accepted")
+	}
+	tooLong := model.RingUpdate{Name: "Prod", RebootSLAHours: 169}
+	if err := normalizeRingUpdate(&tooLong, true); err == nil {
+		t.Fatal("reboot SLA above 168h accepted")
+	}
+	ok := model.RingUpdate{Name: "Prod", RebootWindowCron: "0 3 * * 0", RebootSLAHours: 12}
+	if err := normalizeRingUpdate(&ok, true); err != nil {
+		t.Fatalf("valid reboot policy rejected: %v", err)
+	}
+	created := model.RingUpdate{Name: "Prod"}
+	if err := normalizeRingUpdate(&created, true); err != nil || created.RebootSLAHours != 24 {
+		t.Fatalf("default reboot SLA not 24: %+v err=%v", created, err)
+	}
+}

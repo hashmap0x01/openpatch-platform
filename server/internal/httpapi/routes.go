@@ -97,6 +97,7 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/pipeline-test", Auth: routeOperator, Permission: "patches:write", Handler: a.pipelineTest},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/agent-update", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeAgentUpdate},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/reboot", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeReboot},
+		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/reboot/defer", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeRebootDefer},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/host-reboot", Auth: routeOperator, Permission: "patches:write", Handler: a.nodeHostReboot},
 		{Method: http.MethodGet, Path: "/api/v1/nodes/{id}/vulnerabilities", Auth: routeOperator, Permission: "vulnerabilities:read", Handler: a.nodeVulnerabilities},
 		{Method: http.MethodPost, Path: "/api/v1/nodes/{id}/certificate", Auth: routeOperator, Permission: "certificates:write", Handler: a.rotateCertificate},

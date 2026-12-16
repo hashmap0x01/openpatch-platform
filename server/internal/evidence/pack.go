@@ -110,6 +110,12 @@ type RebootProof struct {
 	KernelCurrent       string       `json:"kernel_current,omitempty"`
 	KernelChanged       bool         `json:"kernel_changed"`
 	BootID              string       `json:"boot_id,omitempty"`
+	PendingSince        *time.Time   `json:"pending_since,omitempty"`
+	PendingForHours     float64      `json:"pending_for_hours,omitempty"`
+	SLAHours            int          `json:"sla_hours,omitempty"`
+	Overdue             bool         `json:"overdue"`
+	DeferralCount       int          `json:"deferral_count"`
+	DeferredUntil       *time.Time   `json:"deferred_until,omitempty"`
 	Events              []AuditEntry `json:"events"`
 	EvidenceNote        string       `json:"evidence_note"`
 }
@@ -172,6 +178,7 @@ type BuildInput struct {
 	ServerVersion   string
 	SignerKeyID     string
 	FrameworkFilter string
+	RebootSLAHours  int
 }
 
 func BuildPack(in BuildInput) Pack {
@@ -295,11 +302,27 @@ func BuildPack(in BuildInput) Pack {
 	if node.PendingReboot {
 		state = "pending_reboot=true at pack generation; agent reports a reboot marker; completion is not yet evidenced"
 	}
+	slaHours := in.RebootSLAHours
+	if slaHours <= 0 {
+		slaHours = 24
+	}
+	pendingForHours := 0.0
+	overdueReboot := false
+	if node.PendingReboot && node.PendingRebootSince != nil {
+		pendingForHours = in.GeneratedAt.Sub(*node.PendingRebootSince).Hours()
+		if pendingForHours < 0 {
+			pendingForHours = 0
+		}
+		notDeferred := node.RebootDeferredUntil == nil || !node.RebootDeferredUntil.After(in.GeneratedAt)
+		overdueReboot = pendingForHours > float64(slaHours) && notDeferred
+	}
 	pack.RebootProof = RebootProof{
 		PendingReboot: node.PendingReboot, PendingRebootState: state,
 		LastRebootCompleted: node.RebootedAt, KernelBefore: node.KernelBefore,
 		KernelCurrent: node.KernelVersion, KernelChanged: node.KernelBefore != "" && node.KernelBefore != node.KernelVersion,
-		BootID: node.BootID, Events: rebootEvents,
+		BootID: node.BootID, PendingSince: node.PendingRebootSince, PendingForHours: pendingForHours,
+		SLAHours: slaHours, Overdue: overdueReboot, DeferralCount: node.RebootDeferrals,
+		DeferredUntil: node.RebootDeferredUntil, Events: rebootEvents,
 		EvidenceNote: "Kernel reboot completion is derived from the agent-reported boot_id changing between inventories; classic reboot-required markers are cleared when the rebooted agent reports back.",
 	}
 
