@@ -453,7 +453,7 @@ func (s *Store) UpdateRing(ctx context.Context, id string, update model.RingUpda
 			reboot_policy = COALESCE(NULLIF($8, ''), reboot_policy),
 			require_second_approval = COALESCE($9, require_second_approval),
 			require_change_ticket = COALESCE($10, require_change_ticket),
-			reboot_window_cron = COALESCE($11, reboot_window_cron),
+			reboot_window_cron = $11,
 			reboot_sla_hours = CASE WHEN $12 > 0 THEN $12 ELSE reboot_sla_hours END,
 			updated_at = now()
 		WHERE id = $1`,
@@ -461,7 +461,7 @@ func (s *Store) UpdateRing(ctx context.Context, id string, update model.RingUpda
 		update.MaintenanceWindowCron, strings.TrimSpace(update.Timezone),
 		update.MaxFailurePercent, update.RebootPolicy,
 		nilOrBool(update.RequireSecondApproval), nilOrBool(update.RequireChangeTicket),
-		nilOrString(strings.TrimSpace(update.RebootWindowCron)), update.RebootSLAHours)
+		strings.TrimSpace(update.RebootWindowCron), update.RebootSLAHours)
 	if err != nil {
 		return nil, fmt.Errorf("update ring: %w", err)
 	}
@@ -491,11 +491,4 @@ func nilOrBool(value *bool) any {
 		return nil
 	}
 	return *value
-}
-
-func nilOrString(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
 }

@@ -78,3 +78,13 @@ func TestValidateRingUpdateRebootPolicy(t *testing.T) {
 		t.Fatalf("default reboot SLA not 24: %+v err=%v", created, err)
 	}
 }
+
+func TestValidateRingUpdateClearRebootWindow(t *testing.T) {
+	update := model.RingUpdate{Name: "Prod"}
+	if err := normalizeRingUpdate(&update, false); err != nil {
+		t.Fatalf("empty reboot window must be accepted to clear/fallback: %v", err)
+	}
+	if update.RebootWindowCron != "" {
+		t.Fatalf("empty reboot window changed: %q", update.RebootWindowCron)
+	}
+}
