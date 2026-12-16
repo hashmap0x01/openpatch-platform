@@ -60,6 +60,13 @@ func TestSignerEnvelopeVerifiesAndRejectsTamper(t *testing.T) {
 	if len(pack.ChangeManagement.ChangeTickets) != 1 || len(pack.ChangeManagement.FourEyesApprovals) != 1 {
 		t.Fatalf("change management did not capture audit metadata: %+v", pack.ChangeManagement)
 	}
+	if pack.ChangeManagement.FourEyesApprovals[0]["change_ticket"] != "CHG-42" ||
+		pack.ChangeManagement.ChangeTickets[0]["approved_by"] != "ops-lead" {
+		t.Fatalf("approval and ticket were not cross-linked: %+v", pack.ChangeManagement)
+	}
+	if strings.Contains(pack.ChangeManagement.PolicyNote, "P1.4") {
+		t.Fatalf("policy note still describes approvals as planned: %s", pack.ChangeManagement.PolicyNote)
+	}
 	frameworks := map[string]bool{}
 	for _, fw := range pack.Frameworks {
 		frameworks[fw.Framework] = true

@@ -254,7 +254,7 @@ func BuildPack(in BuildInput) Pack {
 	change := ChangeManagement{
 		FourEyesApprovals: []map[string]any{},
 		ChangeTickets:     []map[string]any{},
-		PolicyNote:        "Change-ticket fields and four-eyes approval metadata are captured from audit records when present; full approval gating and Jira/ServiceNow ticket enforcement are planned in roadmap P1.4.",
+		PolicyNote:        "Ring policy can require a second approver (four-eyes) and a Jira/ServiceNow change ticket for patch pushes, reboots and host restarts. Approved requests, both operator identities, decisions, change tickets and execution outcomes are extracted from audit records below; signed evidence pack integrity protects the excerpt.",
 	}
 	for _, item := range entries {
 		if strings.Contains(item.Action, "reboot") {
@@ -263,17 +263,29 @@ func BuildPack(in BuildInput) Pack {
 		if len(item.Metadata) > 0 {
 			var meta map[string]any
 			if json.Unmarshal(item.Metadata, &meta) == nil {
-				if _, ok := meta["change_ticket"]; ok {
-					change.ChangeTickets = append(change.ChangeTickets, map[string]any{
+				if ticket, ok := meta["change_ticket"].(string); ok && strings.TrimSpace(ticket) != "" {
+					entry := map[string]any{
 						"audit_id": item.ID, "action": item.Action, "created_at": item.CreatedAt,
-						"change_ticket": meta["change_ticket"], "actor": item.ActorID,
-					})
+						"change_ticket": ticket, "actor": item.ActorID,
+					}
+					for _, key := range []string{"request_action", "approval_id", "requested_by", "approved_by", "success", "summary"} {
+						if value, exists := meta[key]; exists {
+							entry[key] = value
+						}
+					}
+					change.ChangeTickets = append(change.ChangeTickets, entry)
 				}
-				if _, ok := meta["approved_by"]; ok {
-					change.FourEyesApprovals = append(change.FourEyesApprovals, map[string]any{
+				if approvedBy, ok := meta["approved_by"]; ok && fmt.Sprint(approvedBy) != "" {
+					entry := map[string]any{
 						"audit_id": item.ID, "action": item.Action, "created_at": item.CreatedAt,
-						"approved_by": meta["approved_by"], "requested_by": meta["requested_by"],
-					})
+						"approved_by": approvedBy, "requested_by": meta["requested_by"],
+					}
+					for _, key := range []string{"change_ticket", "request_action", "approval_id", "decision", "status", "success", "executed_by", "note", "error"} {
+						if value, exists := meta[key]; exists {
+							entry[key] = value
+						}
+					}
+					change.FourEyesApprovals = append(change.FourEyesApprovals, entry)
 				}
 			}
 		}
@@ -343,16 +355,16 @@ func frameworkMappings(filter string) []FrameworkMapping {
 	}
 	all := []FrameworkMapping{
 		{Framework: "rbi_csf", FrameworkName: "RBI Cyber Security Framework (BFSI control themes)", ControlID: "RBI-CSF-PM", ControlTitle: "Patch and vulnerability management", EvidenceSections: []string{"patch_ledger", "vulnerability_posture", "reboot_proof"}, Coverage: "partial", Notes: "Evidence demonstrates patch lifecycle, version verification and open CVE posture; validate control wording with your RBI CSF mapping."},
-		{Framework: "rbi_csf", FrameworkName: "RBI Cyber Security Framework (BFSI control themes)", ControlID: "RBI-CSF-CM", ControlTitle: "Change management and approval trail", EvidenceSections: []string{"audit_excerpt", "change_management"}, Coverage: "partial", Notes: "Operator actions are audited; full four-eyes approval and external change-ticket workflow are P1.4."},
+		{Framework: "rbi_csf", FrameworkName: "RBI Cyber Security Framework (BFSI control themes)", ControlID: "RBI-CSF-CM", ControlTitle: "Change management and approval trail", EvidenceSections: []string{"audit_excerpt", "change_management"}, Coverage: "partial", Notes: "Operator actions are audited; per-ring four-eyes approvals and Jira/ServiceNow change tickets are enforced when enabled and extracted into change_management."},
 		{Framework: "rbi_csf", FrameworkName: "RBI Cyber Security Framework (BFSI control themes)", ControlID: "RBI-CSF-LM", ControlTitle: "Logging, monitoring and audit trail", EvidenceSections: []string{"audit_excerpt"}, Coverage: "covered", Notes: "Append-only operator/agent audit rows and export metadata."},
 		{Framework: "rbi_csf", FrameworkName: "RBI Cyber Security Framework (BFSI control themes)", ControlID: "RBI-CSF-AM", ControlTitle: "Asset inventory, configuration and resilience", EvidenceSections: []string{"node", "hardening", "reboot_proof"}, Coverage: "partial", Notes: "Endpoint inventory, hardening checks and reboot evidence; CMDB/asset criticality enrichment is on the roadmap."},
 		{Framework: "iso_27001", FrameworkName: "ISO/IEC 27001:2022 Annex A", ControlID: "A.8.8", ControlTitle: "Management of technical vulnerabilities", EvidenceSections: []string{"patch_ledger", "vulnerability_posture"}, Coverage: "partial", Notes: "Shows patch timeliness and open vulnerability posture; risk-treatment SLA is a customer policy."},
 		{Framework: "iso_27001", FrameworkName: "ISO/IEC 27001:2022 Annex A", ControlID: "A.8.9", ControlTitle: "Configuration management", EvidenceSections: []string{"node", "hardening"}, Coverage: "partial", Notes: "CIS-aligned checks from the endpoint; full configuration baseline/change control needs customer policy."},
-		{Framework: "iso_27001", FrameworkName: "ISO/IEC 27001:2022 Annex A", ControlID: "A.8.32", ControlTitle: "Change management", EvidenceSections: []string{"change_management", "audit_excerpt"}, Coverage: "partial", Notes: "Audited operator actions; four-eyes approvals and ticket references P1.4."},
+		{Framework: "iso_27001", FrameworkName: "ISO/IEC 27001:2022 Annex A", ControlID: "A.8.32", ControlTitle: "Change management", EvidenceSections: []string{"change_management", "audit_excerpt"}, Coverage: "partial", Notes: "Audited operator actions with per-ring four-eyes approvals and Jira/ServiceNow ticket references extracted into change_management."},
 		{Framework: "iso_27001", FrameworkName: "ISO/IEC 27001:2022 Annex A", ControlID: "A.8.15", ControlTitle: "Logging", EvidenceSections: []string{"audit_excerpt", "reboot_proof"}, Coverage: "covered", Notes: "Append-only audit excerpt and signed pack integrity."},
 		{Framework: "pci_dss", FrameworkName: "PCI DSS v4.0", ControlID: "6.3.3", ControlTitle: "All system components protected from known vulnerabilities; patches installed", EvidenceSections: []string{"patch_ledger", "vulnerability_posture", "reboot_proof"}, Coverage: "partial", Notes: "Patch ledger with before/after verification and reboot completion; customer determines risk ranking/installation timeframe."},
 		{Framework: "pci_dss", FrameworkName: "PCI DSS v4.0", ControlID: "2.2", ControlTitle: "Configuration standards for system components", EvidenceSections: []string{"hardening", "node"}, Coverage: "partial", Notes: "CIS-aligned checks and inventory; baseline sign-off belongs to the customer."},
-		{Framework: "pci_dss", FrameworkName: "PCI DSS v4.0", ControlID: "6.5", ControlTitle: "Changes to all system components managed securely", EvidenceSections: []string{"change_management", "audit_excerpt"}, Coverage: "partial", Notes: "Change evidence and audit trail; formal approval/ticket linkage is P1.4."},
+		{Framework: "pci_dss", FrameworkName: "PCI DSS v4.0", ControlID: "6.5", ControlTitle: "Changes to all system components managed securely", EvidenceSections: []string{"change_management", "audit_excerpt"}, Coverage: "partial", Notes: "Change evidence, approval identities, decisions and ticket references are linked through the audit trail in change_management."},
 		{Framework: "pci_dss", FrameworkName: "PCI DSS v4.0", ControlID: "10.2", ControlTitle: "Audit logs recorded and protected", EvidenceSections: []string{"audit_excerpt"}, Coverage: "covered", Notes: "Append-only audit excerpt included and protected by the signed pack."},
 	}
 	if len(disabled) == 0 {
