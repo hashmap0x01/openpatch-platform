@@ -5,6 +5,7 @@ export type ViewId =
   | "vulnerabilities"
   | "rings"
   | "cache"
+  | "catalogue"
   | "deploy"
   | "security"
   | "approvals"
@@ -117,6 +118,59 @@ export interface Vulnerability {
   published_at?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface AppRelease {
+  id: string;
+  app_key: string;
+  app_name?: string;
+  platform: string;
+  version: string;
+  cache_id: string;
+  file_name: string;
+  sha256: string;
+  silent_args: string[];
+  uninstall_args: string[];
+  rollback_mode: string;
+  published: boolean;
+  published_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogueApp {
+  app_key: string;
+  name: string;
+  vendor: string;
+  category: string;
+  description: string;
+  homepage: string;
+  platforms: string[];
+  detect_names: string[];
+  releases: AppRelease[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppCatalogueResponse {
+  apps: CatalogueApp[];
+  total: number;
+  release_count: number;
+  key_id: string;
+  public_key_base64: string;
+  manifest_url: string;
+  signing_key_url: string;
+  note: string;
+}
+
+export interface AppReleaseInput {
+  app_key: string;
+  platform: string;
+  version: string;
+  cache_id: string;
+  silent_args: string[];
+  uninstall_args: string[];
+  rollback_mode: string;
 }
 
 export interface PatchCacheItem {

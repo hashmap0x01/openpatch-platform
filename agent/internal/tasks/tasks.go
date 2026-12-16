@@ -101,16 +101,27 @@ func (r *Runner) install(ctx context.Context, task client.Task) Result {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 
+	recipe := parseAppRecipe(task)
 	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "linux":
-		cmd = linuxInstall(ctx, task, artifact)
-	case "darwin":
-		cmd = darwinInstall(ctx, task, artifact)
-	case "windows":
-		cmd = windowsInstall(ctx, task, artifact)
-	default:
-		return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unsupported operating system: " + runtime.GOOS}
+	if recipe.AppKey != "" {
+		if artifact == "" {
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "third-party app task has no cached artifact"}
+		}
+		cmd = thirdPartyInstallCommand(ctx, artifact, recipe)
+		if cmd == nil {
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "third-party recipe cannot install " + filepath.Base(artifact)}
+		}
+	} else {
+		switch runtime.GOOS {
+		case "linux":
+			cmd = linuxInstall(ctx, task, artifact)
+		case "darwin":
+			cmd = darwinInstall(ctx, task, artifact)
+		case "windows":
+			cmd = windowsInstall(ctx, task, artifact)
+		default:
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "Unsupported operating system: " + runtime.GOOS}
+		}
 	}
 	if cmd == nil {
 		return Result{Status: "failed", ExitCode: intPtr(2), Output: "No installer knows how to handle " + filepath.Base(artifact)}
@@ -250,10 +261,24 @@ func (r *Runner) rollback(ctx context.Context, task client.Task) Result {
 	defer cancel()
 
 	var cmd *exec.Cmd
-	// The built-in pipeline self-test is a signed, checksum-verified script, not
-	// a system package. Download the same artifact again and ask it to undo its
-	// single marker file, so rollback exercises the real task path too.
-	if strings.EqualFold(task.AdvisoryID, "OPENPATCH-SELFTEST") && task.CacheID != "" {
+	recipe := parseAppRecipe(task)
+	if recipe.AppKey != "" {
+		if recipe.RollbackMode == "" || recipe.RollbackMode == "none" {
+			return Result{Status: "failed", ExitCode: intPtr(2),
+				Output: "third-party recipe for " + recipe.AppKey + " does not support automated rollback"}
+		}
+		if task.CacheID == "" {
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "third-party rollback task has no cached artifact"}
+		}
+		path, err := r.Client.Download(ctx, task)
+		if err != nil {
+			return Result{Status: "failed", ExitCode: intPtr(1), Output: "Download failed: " + err.Error()}
+		}
+		cmd = thirdPartyRollbackCommand(ctx, path, recipe)
+		if cmd == nil {
+			return Result{Status: "failed", ExitCode: intPtr(2), Output: "third-party recipe cannot roll back " + filepath.Base(path)}
+		}
+	} else if strings.EqualFold(task.AdvisoryID, "OPENPATCH-SELFTEST") && task.CacheID != "" {
 		path, err := r.Client.Download(ctx, task)
 		if err != nil {
 			return Result{Status: "failed", ExitCode: intPtr(1), Output: "Download failed: " + err.Error()}
@@ -478,6 +503,122 @@ if ($outcome.ResultCode -ne 2) { exit 1 }
 	default:
 		return nil
 	}
+}
+
+// AppRecipe travels in the third-party task payload (available_patches.recipe).
+// It is operator-published catalogue metadata bound to the checksum-verified
+// cached artifact; no shell string is built by concatenating user input.
+type AppRecipe struct {
+	AppKey        string   `json:"app_key"`
+	FileName      string   `json:"file_name"`
+	SilentArgs    []string `json:"silent_args"`
+	UninstallArgs []string `json:"uninstall_args"`
+	RollbackMode  string   `json:"rollback_mode"`
+}
+
+func parseAppRecipe(task client.Task) AppRecipe {
+	var recipe AppRecipe
+	if len(task.Payload) == 0 {
+		return recipe
+	}
+	_ = json.Unmarshal(task.Payload, &recipe)
+	return recipe
+}
+
+type commandSpec struct {
+	name string
+	args []string
+}
+
+func thirdPartySpec(goos, artifact string, recipe AppRecipe, rollback bool) (commandSpec, bool) {
+	ext := strings.ToLower(filepath.Ext(artifact))
+	appendArgs := func(base []string, extra []string) []string {
+		return append(append([]string{}, base...), extra...)
+	}
+	switch goos {
+	case "linux":
+		if ext != ".sh" && !rollback {
+			// Linux package artifacts reuse the host package manager only for install.
+			switch ext {
+			case ".deb":
+				if exists("apt-get") {
+					return commandSpec{"apt-get", appendArgs([]string{"install", "-y"}, append([]string{artifact}, recipe.SilentArgs...))}, true
+				}
+				return commandSpec{"dpkg", appendArgs([]string{"-i", artifact}, recipe.SilentArgs)}, true
+			case ".rpm":
+				if exists("dnf") {
+					return commandSpec{"dnf", appendArgs([]string{"install", "-y"}, append([]string{artifact}, recipe.SilentArgs...))}, true
+				}
+				return commandSpec{"rpm", appendArgs([]string{"-Uvh", artifact}, recipe.SilentArgs)}, true
+			case ".apk":
+				return commandSpec{"apk", appendArgs([]string{"add", "--allow-untrusted", artifact}, recipe.SilentArgs)}, true
+			}
+		}
+		if ext != ".sh" {
+			return commandSpec{}, false
+		}
+		if rollback {
+			return commandSpec{"/bin/sh", append([]string{artifact, "rollback"}, recipe.UninstallArgs...)}, true
+		}
+		return commandSpec{"/bin/sh", append([]string{artifact}, recipe.SilentArgs...)}, true
+	case "windows":
+		switch ext {
+		case ".msi":
+			if rollback {
+				return commandSpec{"msiexec.exe", append([]string{"/x", artifact, "/qn", "/norestart"}, recipe.UninstallArgs...)}, true
+			}
+			return commandSpec{"msiexec.exe", append([]string{"/i", artifact, "/qn", "/norestart"}, recipe.SilentArgs...)}, true
+		case ".ps1":
+			if rollback {
+				return commandSpec{}, false
+			}
+			args := append([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", artifact}, recipe.SilentArgs...)
+			return commandSpec{"powershell.exe", args}, true
+		case ".exe":
+			if rollback {
+				return commandSpec{}, false
+			}
+			return commandSpec{artifact, append([]string{}, recipe.SilentArgs...)}, true
+		}
+		return commandSpec{}, false
+	case "darwin":
+		switch ext {
+		case ".pkg":
+			if rollback {
+				return commandSpec{}, false
+			}
+			return commandSpec{"installer", append([]string{"-pkg", artifact, "-target", "/"}, recipe.SilentArgs...)}, true
+		case ".sh":
+			if rollback {
+				return commandSpec{"/bin/sh", append([]string{artifact, "rollback"}, recipe.UninstallArgs...)}, true
+			}
+			return commandSpec{"/bin/sh", append([]string{artifact}, recipe.SilentArgs...)}, true
+		}
+		return commandSpec{}, false
+	}
+	return commandSpec{}, false
+}
+
+func thirdPartyInstallCommand(ctx context.Context, artifact string, recipe AppRecipe) *exec.Cmd {
+	spec, ok := thirdPartySpec(runtime.GOOS, artifact, recipe, false)
+	if !ok {
+		return nil
+	}
+	return exec.CommandContext(ctx, spec.name, spec.args...)
+}
+
+func thirdPartyRollbackCommand(ctx context.Context, artifact string, recipe AppRecipe) *exec.Cmd {
+	if recipe.RollbackMode == "msi" && runtime.GOOS != "windows" {
+		return nil
+	}
+	if recipe.RollbackMode == "script" && runtime.GOOS == "windows" {
+		return nil
+	}
+	spec, ok := thirdPartySpec(runtime.GOOS, artifact, recipe, true)
+	if !ok {
+		return nil
+	}
+	return exec.CommandContext(ctx, spec.name, spec.args...)
 }
 
 func exists(name string) bool {

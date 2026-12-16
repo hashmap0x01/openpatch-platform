@@ -255,6 +255,8 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 	if err != nil {
 		return insertedApps, insertedChecks, insertedUpdates, nil
 	}
+	// Refresh third-party catalogue patches from the new installed-apps snapshot.
+	_, _ = s.SyncAppPatchesForNode(ctx, node.ID)
 	return insertedApps + matched*0, insertedChecks, insertedUpdates, nil
 }
 
@@ -900,7 +902,9 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		INSERT INTO agent_tasks (node_id, patch_id, kind, payload, available_at)
 		SELECT p.node_id, p.id,
 		       CASE WHEN p.status = 'scheduled' THEN 'INSTALL_PATCH' ELSE 'DOWNLOAD_PATCH' END,
-		       jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')),
+		       CASE WHEN COALESCE(p.recipe, '{}'::jsonb) <> '{}'::jsonb
+		            THEN p.recipe || jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,''))
+		            ELSE jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')) END,
 		       CASE WHEN p.status = 'scheduled' THEN
 		            $2::timestamptz + make_interval(secs => CASE WHEN $5::bigint > 0
 		              THEN MOD(ABS(hashtext($1::text)::bigint), $5::bigint) ELSE 0 END)
@@ -1431,8 +1435,13 @@ func (s *Store) queueRollback(ctx context.Context, nodeID, patchID string) (int,
 	}
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO agent_tasks (node_id, patch_id, kind, available_at)
-			VALUES ($1::uuid, $2::uuid, 'ROLLBACK_PATCH', now())`, nodeID, id); err != nil {
+			INSERT INTO agent_tasks (node_id, patch_id, kind, payload, available_at)
+			SELECT p.node_id, p.id, 'ROLLBACK_PATCH',
+			       CASE WHEN COALESCE(p.recipe, '{}'::jsonb) <> '{}'::jsonb
+			            THEN p.recipe || jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,''))
+			            ELSE '{}'::jsonb END,
+			       now()
+			FROM available_patches p WHERE p.id = $2::uuid`, nodeID, id); err != nil {
 			return 0, err
 		}
 	}

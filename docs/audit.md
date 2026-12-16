@@ -43,7 +43,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Windows offline scan (`wsusscn2.cab`) | **Missing** | See priority 1 |
 | Embedded APT/RPM mirror proxy | **Missing** | See priority 1 |
 | macOS `.pkg` cache / Installomator / PPPC export | **Missing** | See priority 2 |
-| Winget manifest sync and silent install | **Missing** | Inventory via `winget export` only |
+| Winget manifest sync and silent install | **Partial** | Inventory via `winget export`; third-party catalogue v1 uses operator-uploaded cached `.msi/.exe/.ps1` recipes, winget manifest sync not implemented |
 | Reboot on operator request / automatic reboot or user deferral dialog | **Partly added in Unreleased** | **Reboot endpoint** button only when `pending_reboot` is reported: queues a `REBOOT` task, respects ring `reboot_policy` (`never` rejects) and maintenance windows, explicit **Reboot now** override, audited; agent reports result then restarts after a delay. Automatic rebooting without an operator and desktop deferral dialogs are still missing |
 | MFA/TOTP | **Added in 0.4.0** | RFC 6238, recovery codes, login challenges, sealed secrets |
 | Signed outbound webhooks | **Added in 0.4.0** | `patch.failed` and `rollout.paused`, HMAC-SHA256, retries, delivery log |
@@ -60,7 +60,7 @@ community proof) lives in [roadmap.md](roadmap.md).
 | Auditor evidence packs | **Added in Unreleased (v1)** | Signed Ed25519 JSON + printable HTML/PDF pack per endpoint: before/after patch ledger, pending/completed reboot proof, CVE/KEV/EPSS posture, hardening, audit excerpt, retention, and RBI CSF/ISO 27001:2022/PCI DSS v4.0 mapping tables (not a certification); offline verifier `server/cmd/verify-evidence`; four-eyes approval gating and Jira/ServiceNow change-ticket links enforced in 0.4.7 (migration 0028) and extracted from audit metadata |
 | Four-eyes approvals | **Added in Unreleased (0.4.7)** | Per-ring policy requires a second operator for patch pushes, endpoint reboots and Proxmox host restarts; requester cannot self-approve; optional/required Jira/ServiceNow ticket key or URL; approvals queue, approval/change-ticket audit actions and evidence-pack links; migration 0028 |
 | Windows real-host verification / installer | **Missing — P2** | Agent exists; MSI/MSIX packaging and Windows 11/Server verification pending (roadmap T0.3) |
-| Third-party application patching | **Partial — P2** | OS package updates work; signed third-party catalogue v1 pending |
+| Third-party application patching | **Added in Unreleased (0.4.8) — v1** | Signed Ed25519 catalogue manifest, 29 seeded app definitions (metadata/detection only), operator-published release installers from `patch_cache` with SHA-256/checksum binding, silent recipes and rollback for script/MSI recipes; Linux/Windows/macOS task execution; UI, API and evidence/audit; winget manifest sync not included |
 | CIS hardening remediation | **Partial — P3** | Checks/evidence exist; approved auto-fix scripts with rollback pending |
 | Risk exceptions and SLA workflow | **Missing — P3** | Asset criticality, risk acceptance/expiry and aging reports pending |
 | Mobile MDM posture ingest | **Missing — P3** | No iOS agent (impossible for silent OS updates); ingest Intune/Jamf compliance as evidence instead |

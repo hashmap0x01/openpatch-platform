@@ -8,6 +8,26 @@ semantic versioning.
 
 ### Added
 
+- Third-party application patching catalogue v1 (P2.6, migration 0029):
+  `app_catalogue` with 29 seeded high-value app definitions (metadata and
+  detection names only — no invented versions/URLs/checksums), `app_releases`
+  binding a cached installer artifact (`cache_id`, SHA-256, filename) to an
+  app/platform/version with `silent_args`, `uninstall_args` and
+  `rollback_mode` (`script`, `msi`, `none`), and
+  `available_patches.app_key`/`recipe`. Ed25519-signed manifest under a
+  persistent `catalogue-signing.key` with public key/verify-envelope helpers.
+  Routes `GET /api/v1/app-catalogue`, `/manifest`, `/signing-key`;
+  `POST /api/v1/app-catalogue/apps`, `/releases`, `/sync` (`apps:read`,
+  `apps:write`); publishing or inventory sync creates pending third-party
+  patches for installed apps whose detected version differs, flowing through
+  normal approve/cache/push, ring maintenance-window and four-eyes controls.
+  Agent install/rollback accepts recipe payload argv arrays for Linux
+  `.sh/.deb/.rpm/.apk`, Windows `.msi/.ps1/.exe`, macOS `.pkg/.sh`; rollback
+  supports script recipes and Windows MSI. New **App catalogue** console view
+  with app/release listing, publish-release modal, signed manifest download
+  and endpoint sync; README/docs/OpenAPI updated. Proof: manifest/recipe unit
+  tests, live signed test-script release install and rollback task flow.
+
 - Four-eyes approval workflow and external change tickets (P1.4, migration
   0028): per-ring `require_second_approval` and `require_change_ticket` flags
   gate patch pushes, endpoint reboots and Proxmox host restarts. Gated actions
