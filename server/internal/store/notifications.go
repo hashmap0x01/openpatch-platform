@@ -18,13 +18,13 @@ type NotificationTarget struct {
 }
 
 const notificationColumns = `
-	id::text, name, kind, url, events, enabled, secret_ciphertext <> '',
+	id::text, name, kind, url, COALESCE(chat_id, ''), events, enabled, secret_ciphertext <> '',
 	created_at, updated_at, secret_ciphertext`
 
 func scanNotificationChannel(row pgx.Row) (*model.NotificationChannel, string, error) {
 	var channel model.NotificationChannel
 	var cipher string
-	err := row.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL,
+	err := row.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL, &channel.ChatID,
 		&channel.Events, &channel.Enabled, &channel.SecretSet, &channel.CreatedAt,
 		&channel.UpdatedAt, &cipher)
 	if err != nil {
@@ -39,7 +39,7 @@ func scanNotificationChannel(row pgx.Row) (*model.NotificationChannel, string, e
 // ListNotificationChannels returns configured webhooks without secrets.
 func (s *Store) ListNotificationChannels(ctx context.Context) ([]model.NotificationChannel, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, name, kind, url, events, enabled, secret_ciphertext <> '',
+		SELECT id::text, name, kind, url, COALESCE(chat_id, ''), events, enabled, secret_ciphertext <> '',
 		       created_at, updated_at
 		FROM notification_channels ORDER BY created_at`)
 	if err != nil {
@@ -49,7 +49,7 @@ func (s *Store) ListNotificationChannels(ctx context.Context) ([]model.Notificat
 	channels := []model.NotificationChannel{}
 	for rows.Next() {
 		var channel model.NotificationChannel
-		if err := rows.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL,
+		if err := rows.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL, &channel.ChatID,
 			&channel.Events, &channel.Enabled, &channel.SecretSet, &channel.CreatedAt,
 			&channel.UpdatedAt); err != nil {
 			return nil, err
@@ -90,7 +90,7 @@ func (s *Store) ChannelsForEvent(ctx context.Context, event string) ([]Notificat
 	for rows.Next() {
 		var channel model.NotificationChannel
 		var cipher string
-		if err := rows.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL,
+		if err := rows.Scan(&channel.ID, &channel.Name, &channel.Kind, &channel.URL, &channel.ChatID,
 			&channel.Events, &channel.Enabled, &channel.SecretSet, &channel.CreatedAt,
 			&channel.UpdatedAt, &cipher); err != nil {
 			return nil, err
@@ -111,9 +111,9 @@ func (s *Store) CreateNotificationChannel(ctx context.Context, input model.Notif
 		enabled = *input.Enabled
 	}
 	channel, _, err := scanNotificationChannel(s.pool.QueryRow(ctx, `
-		INSERT INTO notification_channels (name, url, secret_ciphertext, events, enabled)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING `+notificationColumns, input.Name, input.URL, cipher, events, enabled))
+		INSERT INTO notification_channels (name, kind, url, chat_id, secret_ciphertext, events, enabled)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING `+notificationColumns, input.Name, input.Kind, input.URL, input.ChatID, cipher, events, enabled))
 	return channel, err
 }
 
@@ -123,14 +123,16 @@ func (s *Store) UpdateNotificationChannel(ctx context.Context, id string, input 
 	channel, _, err := scanNotificationChannel(s.pool.QueryRow(ctx, `
 		UPDATE notification_channels SET
 			name = COALESCE(NULLIF($2,''), name),
-			url = COALESCE(NULLIF($3,''), url),
-			secret_ciphertext = CASE WHEN $4 <> '' THEN $4 ELSE secret_ciphertext END,
-			events = CASE WHEN $5::text[] IS NULL THEN events ELSE $5 END,
-			enabled = COALESCE($6, enabled),
+			kind = COALESCE(NULLIF($3,''), kind),
+			url = COALESCE(NULLIF($4,''), url),
+			chat_id = COALESCE(NULLIF($5,''), chat_id),
+			secret_ciphertext = CASE WHEN $6 <> '' THEN $6 ELSE secret_ciphertext END,
+			events = CASE WHEN $7::text[] IS NULL THEN events ELSE $7 END,
+			enabled = COALESCE($8, enabled),
 			updated_at = now()
 		WHERE id = $1::uuid
 		RETURNING `+notificationColumns,
-		id, input.Name, input.URL, cipher, nullableEvents(input.Events), input.Enabled))
+		id, input.Name, input.Kind, input.URL, input.ChatID, cipher, nullableEvents(input.Events), input.Enabled))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

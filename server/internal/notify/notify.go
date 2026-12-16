@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,14 +86,9 @@ func (d *Dispatcher) Notify(ctx context.Context, event, subject string, data map
 		Version:    version.String(),
 		Data:       data,
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		d.log.Warn("encode alert payload", "event", event, "error", err)
-		return
-	}
 	for _, target := range targets {
 		target := target
-		go d.deliver(ctx, target, event, subject, body, true)
+		go d.deliver(ctx, target, event, subject, payload, true)
 	}
 }
 
@@ -102,19 +98,16 @@ func (d *Dispatcher) Test(ctx context.Context, id string) (*model.NotificationTe
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(Event{
+	payload := Event{
 		Event:      "alert.test",
 		Subject:    "OpenPatch test alert",
 		OccurredAt: time.Now().UTC(),
 		Server:     "OpenPatch",
 		Version:    version.String(),
-		Data:       map[string]any{"channel": target.Name, "message": "Signed delivery path is working."},
-	})
-	if err != nil {
-		return nil, err
+		Data:       map[string]any{"channel": target.Name, "message": "Delivery path is working."},
 	}
 	started := time.Now()
-	delivery := d.deliver(ctx, *target, "alert.test", "OpenPatch test alert", body, true)
+	delivery := d.deliver(ctx, *target, "alert.test", "OpenPatch test alert", payload, true)
 	result := &model.NotificationTestResult{
 		Delivered:  delivery.Status == "delivered",
 		Attempts:   delivery.Attempts,
@@ -136,13 +129,12 @@ func Sign(secretValue string, body []byte, timestamp string) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (d *Dispatcher) deliver(ctx context.Context, target store.NotificationTarget, event, subject string, body []byte, record bool) model.NotificationDelivery {
+func (d *Dispatcher) deliver(ctx context.Context, target store.NotificationTarget, event, subject string, payload Event, record bool) model.NotificationDelivery {
 	delivery := model.NotificationDelivery{
 		ChannelID:   target.ID,
 		ChannelName: target.Name,
 		Event:       event,
 		Subject:     subject,
-		Payload:     body,
 	}
 	signingSecret := ""
 	if target.SecretCiphertext != "" {
@@ -167,6 +159,16 @@ func (d *Dispatcher) deliver(ctx context.Context, target store.NotificationTarge
 		signingSecret = decrypted
 	}
 
+	body, err := formatPayload(target, payload)
+	if err != nil {
+		delivery.Status = "failed"
+		delivery.Error = err.Error()
+		if record {
+			_ = d.store.RecordNotificationDelivery(context.WithoutCancel(ctx), delivery)
+		}
+		return delivery
+	}
+	delivery.Payload = body
 	backoff := 500 * time.Millisecond
 	for attempt := 1; attempt <= MaxAttempts; attempt++ {
 		delivery.Attempts = attempt
@@ -229,6 +231,99 @@ func (d *Dispatcher) deliver(ctx context.Context, target store.NotificationTarge
 		d.log.Warn("alert delivery failed", "channel", target.Name, "event", event, "error", delivery.Error)
 	}
 	return delivery
+}
+
+// NormaliseKind maps legacy/empty kinds to a supported provider. Empty or
+// "webhook" detects Slack/Discord/Telegram from the URL, otherwise custom.
+func NormaliseKind(kind, rawURL string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "custom", "slack", "discord", "telegram":
+		return strings.ToLower(strings.TrimSpace(kind))
+	case "":
+		// fall through to URL detection
+	case "webhook":
+		// legacy rows/callers: detect known chat providers, else custom
+	default:
+		return "custom"
+	}
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	switch {
+	case strings.Contains(lower, "discord.com/api/webhooks/") || strings.Contains(lower, "discordapp.com/api/webhooks/"):
+		return "discord"
+	case strings.Contains(lower, "hooks.slack.com/services/"):
+		return "slack"
+	case strings.Contains(lower, "api.telegram.org/bot"):
+		return "telegram"
+	default:
+		return "custom"
+	}
+}
+
+type slackPayload struct {
+	Text string `json:"text"`
+}
+
+type discordPayload struct {
+	Content string `json:"content"`
+}
+
+type telegramPayload struct {
+	ChatID string `json:"chat_id"`
+	Text   string `json:"text"`
+}
+
+// formatPayload builds the provider-specific JSON body. Custom/webhook keeps
+// the signed Event JSON; Slack, Discord and Telegram receive their native
+// message shape so incoming webhooks and bots accept the alert.
+func formatPayload(target store.NotificationTarget, event Event) ([]byte, error) {
+	summary := formatSummary(event)
+	switch NormaliseKind(target.Kind, target.URL) {
+	case "slack":
+		return json.Marshal(slackPayload{Text: truncateText("*OpenPatch · "+event.Event+"*\n*"+event.Subject+"*\n"+summary, 3800)})
+	case "discord":
+		return json.Marshal(discordPayload{Content: truncateText("**OpenPatch · "+event.Event+"**\n**"+event.Subject+"**\n"+summary, 1900)})
+	case "telegram":
+		chatID := strings.TrimSpace(target.ChatID)
+		if chatID == "" {
+			return nil, fmt.Errorf("Telegram channel is missing chat_id")
+		}
+		return json.Marshal(telegramPayload{ChatID: chatID, Text: truncateText("OpenPatch · "+event.Event+"\n"+event.Subject+"\n\n"+summary, 3900)})
+	default:
+		return json.Marshal(event)
+	}
+}
+
+func formatSummary(event Event) string {
+	if len(event.Data) == 0 {
+		return ""
+	}
+	// Keep only scalar-ish context compactly; full structured data is in the
+	// delivery log and signed custom webhooks.
+	keys := make([]string, 0, len(event.Data))
+	for key := range event.Data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		raw, err := json.Marshal(event.Data[key])
+		if err != nil {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s", key, truncateText(string(raw), 300)))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func truncateText(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	if limit <= 1 {
+		return string(runes[:limit])
+	}
+	return string(runes[:limit-1]) + "…"
 }
 
 func truncate(text string, limit int) string {

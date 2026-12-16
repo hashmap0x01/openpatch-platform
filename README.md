@@ -55,6 +55,12 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   tables for **RBI Cyber Security Framework**, **ISO/IEC 27001:2022** and
   **PCI DSS v4.0** (mappings organise evidence; they are not a certification).
   Verify offline with `server/cmd/verify-evidence` and the embedded public key.
+- **Alert channels for chat and automation.** Custom webhooks receive signed
+  `application/json` events (`patch.failed`, `rollout.paused`) with
+  `X-OpenPatch-Signature`; Slack, Discord and Telegram are supported natively
+  (incoming webhook URL for Slack/Discord, Telegram Bot API
+  `sendMessage` URL + chat id) with Test delivery and a delivery log. Secrets
+  for custom webhooks are sealed with the server master key.
 - **Local patch cache.** Installers are checksum-verified, stored on local
   disk, served with resumable downloads and evicted by LRU when the cache
   fills.
