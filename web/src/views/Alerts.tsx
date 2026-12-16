@@ -35,10 +35,24 @@ const EVENT_LABELS: Record<string, string> = {
 
 const ALL_EVENTS = ["patch.failed", "rollout.paused"];
 
+const PROVIDERS = [
+  { id: "custom", label: "Custom webhook", hint: "Signed JSON to any endpoint", urlHint: "http://alerts.internal:9090/openpatch" },
+  { id: "slack", label: "Slack", hint: "Incoming webhook", urlHint: "https://hooks.slack.com/services/T000/B000/XXXX" },
+  { id: "discord", label: "Discord", hint: "Channel webhook", urlHint: "https://discord.com/api/webhooks/ID/TOKEN" },
+  { id: "telegram", label: "Telegram", hint: "Bot API sendMessage", urlHint: "https://api.telegram.org/bot<TOKEN>/sendMessage" },
+] as const;
+
+function providerLabel(kind: string) {
+  const found = PROVIDERS.find((item) => item.id === (kind === "webhook" ? "custom" : kind));
+  return found?.label ?? "Custom webhook";
+}
+
 type Draft = {
   id?: string;
   name: string;
+  kind: string;
   url: string;
+  chat_id: string;
   secret: string;
   events: string[];
   enabled: boolean;
@@ -46,7 +60,9 @@ type Draft = {
 
 const emptyDraft: Draft = {
   name: "",
+  kind: "custom",
   url: "",
+  chat_id: "",
   secret: "",
   events: [...ALL_EVENTS],
   enabled: true,
@@ -83,7 +99,9 @@ export function Alerts() {
     setDraft({
       id: channel.id,
       name: channel.name,
+      kind: channel.kind === "webhook" ? "custom" : channel.kind,
       url: channel.url,
+      chat_id: channel.chat_id ?? "",
       secret: "",
       events: channel.events,
       enabled: channel.enabled,
@@ -92,14 +110,20 @@ export function Alerts() {
   const save = async () => {
     if (!draft) return;
     if (!draft.name.trim() || !draft.url.trim()) {
-      toast.push("Missing details", "Give the webhook a name and a reachable URL.", "error");
+      toast.push("Missing details", "Give the channel a name and a reachable URL.", "error");
+      return;
+    }
+    if (draft.kind === "telegram" && !draft.chat_id.trim()) {
+      toast.push("Missing chat id", "Telegram needs the target chat id (for example 123456789 or @channelname).", "error");
       return;
     }
     setBusy(true);
     const payload: AlertChannelInput = {
       name: draft.name.trim(),
+      kind: draft.kind,
       url: draft.url.trim(),
-      secret: draft.secret.trim() || undefined,
+      chat_id: draft.kind === "telegram" ? draft.chat_id.trim() : "",
+      secret: draft.kind === "custom" ? draft.secret.trim() || undefined : undefined,
       events: draft.events,
       enabled: draft.enabled,
     };
@@ -153,7 +177,9 @@ export function Alerts() {
     try {
       await updateAlertChannel(channel.id, {
         name: channel.name,
+        kind: channel.kind === "webhook" ? "custom" : channel.kind,
         url: channel.url,
+        chat_id: channel.chat_id ?? "",
         events: channel.events,
         enabled: !channel.enabled,
       });
@@ -195,11 +221,11 @@ export function Alerts() {
     <div className="space-y-4">
       <PageHeader
         title="Alerts"
-        subtitle="Signed webhooks tell the people who run the fleet when a patch fails or a rollout pauses."
+        subtitle="Signed webhooks plus Slack, Discord and Telegram channels tell the people who run the fleet when a patch fails or a rollout pauses."
         badges={
           <>
             <Badge tone={channels.length ? "accent" : "neutral"} dot>
-              {channels.length} webhook{channels.length === 1 ? "" : "s"}
+              {channels.length} channel{channels.length === 1 ? "" : "s"}
             </Badge>
             {deliveries.length > 0 && (
               <Badge tone={failed > 0 ? "amber" : "accent"}>
@@ -220,7 +246,7 @@ export function Alerts() {
             </button>
             <button className="btn-primary" onClick={openCreate} disabled={!fleet.isLive}>
               <Plus className="h-3.5 w-3.5" />
-              Add webhook
+              Add channel
             </button>
           </>
         }
@@ -245,8 +271,8 @@ export function Alerts() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <Card
-            title="Webhook channels"
-            subtitle="Each request is signed over the raw body. Receivers should reject a signature that does not match."
+            title="Alert channels"
+            subtitle="Custom webhooks are signed over the raw body; Slack, Discord and Telegram receive native message payloads."
             action={
               <Badge tone="neutral">
                 {channels.filter((channel) => channel.enabled).length} enabled
@@ -259,10 +285,10 @@ export function Alerts() {
                 <EmptyState
                   icon={<Webhook className="h-4 w-4" />}
                   title="No alert channels yet"
-                  body="Add a webhook for your chat relay, ticketing system or automation. Failed patches and automatic rollout pauses will arrive as signed JSON."
+                  body="Add a custom signed webhook, or connect Slack, Discord or Telegram. Failed patches and automatic rollout pauses are delivered as JSON or a chat message."
                   action={
                     <button className="btn-primary" onClick={openCreate} disabled={!fleet.isLive}>
-                      <Plus className="h-3.5 w-3.5" /> Add the first webhook
+                      <Plus className="h-3.5 w-3.5" /> Add the first channel
                     </button>
                   }
                 />
@@ -278,15 +304,20 @@ export function Alerts() {
                           <Badge tone={channel.enabled ? "accent" : "neutral"} dot>
                             {channel.enabled ? "Enabled" : "Paused"}
                           </Badge>
-                          {channel.secret_set ? (
-                            <Badge tone="neutral">
-                              <ShieldCheck className="h-3 w-3" /> Signed
-                            </Badge>
-                          ) : (
-                            <Badge tone="amber">Unsigned</Badge>
-                          )}
+                          <Badge tone="neutral">{providerLabel(channel.kind)}</Badge>
+                          {(channel.kind === "custom" || channel.kind === "webhook") &&
+                            (channel.secret_set ? (
+                              <Badge tone="neutral">
+                                <ShieldCheck className="h-3 w-3" /> Signed
+                              </Badge>
+                            ) : (
+                              <Badge tone="amber">Unsigned</Badge>
+                            ))}
                         </div>
                         <div className="mt-1 truncate font-mono text-[10.5px] text-muted">{channel.url}</div>
+                        {channel.kind === "telegram" && channel.chat_id && (
+                          <div className="mt-0.5 text-[10px] text-muted">Chat ID: <span className="font-mono">{channel.chat_id}</span></div>
+                        )}
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {channel.events.map((event) => (
                             <span
@@ -390,7 +421,7 @@ export function Alerts() {
         </div>
 
         <div className="space-y-4">
-          <Card title="What arrives" subtitle="One JSON body per event, sent as POST.">
+          <Card title="What arrives" subtitle="Custom webhooks get signed JSON; chat providers get a formatted message.">
             <div className="space-y-3 text-[11px] leading-relaxed text-muted">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber" />
@@ -434,6 +465,10 @@ export function Alerts() {
               </li>
               <li className="flex gap-2">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                Slack, Discord and Telegram channels post their native message format; no signing secret is required.
+              </li>
+              <li className="flex gap-2">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
                 Signing secrets are sealed with the server master key and never shown after creation.
               </li>
             </ul>
@@ -444,8 +479,8 @@ export function Alerts() {
       <Modal
         open={Boolean(draft)}
         onClose={() => setDraft(null)}
-        title={draft?.id ? "Edit webhook" : "Add webhook"}
-        subtitle="Send selected fleet events to an HTTPS or HTTP endpoint on your network."
+        title={draft?.id ? "Edit channel" : "Add channel"}
+        subtitle="Choose a native chat provider or a custom signed webhook for your own relay."
         footer={
           <>
             <button className="btn" onClick={() => setDraft(null)} disabled={busy}>
@@ -473,17 +508,59 @@ export function Alerts() {
               />
             </div>
             <div>
+              <div className="label">Provider</div>
+              <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {PROVIDERS.map((provider) => (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, kind: provider.id })}
+                    className={`rounded-lg border px-2.5 py-2 text-left text-[10.5px] transition ${
+                      draft.kind === provider.id
+                        ? "border-accent/50 bg-accent/10 text-ink"
+                        : "border-line bg-raised/40 text-muted hover:text-soft"
+                    }`}
+                  >
+                    <div className="font-medium">{provider.label}</div>
+                    <div className="mt-0.5 text-[9px] opacity-75">{provider.hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
               <label className="label" htmlFor="alert-url">
-                Webhook URL
+                {draft.kind === "custom" ? "Webhook URL" : draft.kind === "telegram" ? "Telegram Bot API URL" : `${providerLabel(draft.kind)} webhook URL`}
               </label>
               <input
                 id="alert-url"
                 className="input mt-1 font-mono text-[11px]"
                 value={draft.url}
                 onChange={(event) => setDraft({ ...draft, url: event.target.value })}
-                placeholder="http://alerts.internal:9090/openpatch"
+                placeholder={PROVIDERS.find((item) => item.id === draft.kind)?.urlHint ?? ""}
               />
+              {draft.kind === "telegram" && (
+                <p className="mt-1 text-[10px] leading-relaxed text-muted">
+                  Use your bot token in the URL: <span className="font-mono">https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage</span>
+                </p>
+              )}
             </div>
+            {draft.kind === "telegram" && (
+              <div>
+                <label className="label" htmlFor="alert-chat-id">
+                  Chat ID
+                </label>
+                <input
+                  id="alert-chat-id"
+                  className="input mt-1 font-mono text-[11px]"
+                  value={draft.chat_id}
+                  onChange={(event) => setDraft({ ...draft, chat_id: event.target.value })}
+                  placeholder="123456789 or @channelname"
+                />
+                <p className="mt-1 text-[10px] leading-relaxed text-muted">
+                  Telegram numeric chat ID or channel username. Send a message to the bot first, or add the bot to the channel.
+                </p>
+              </div>
+            )}
             <div>
               <div className="label">Send me</div>
               <div className="mt-1 flex flex-wrap gap-2">
@@ -513,6 +590,7 @@ export function Alerts() {
                 })}
               </div>
             </div>
+            {draft.kind === "custom" && (
             <div>
               <label className="label" htmlFor="alert-secret">
                 Signing secret {draft.id ? "(leave blank to keep)" : "(optional)"}
@@ -531,11 +609,12 @@ export function Alerts() {
                 once.
               </p>
             </div>
+            )}
             <Toggle
               checked={draft.enabled}
               onChange={(next) => setDraft({ ...draft, enabled: next })}
               label="Enabled"
-              description="Paused webhooks keep their settings and history but receive nothing."
+              description="Paused channels keep their settings and history but receive nothing."
             />
           </div>
         )}

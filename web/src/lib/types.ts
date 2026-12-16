@@ -482,6 +482,7 @@ export interface NotificationChannel {
   id: string;
   name: string;
   kind: string;
+  chat_id?: string;
   url: string;
   events: string[];
   enabled: boolean;
@@ -513,7 +514,9 @@ export interface AlertSettings {
 
 export interface AlertChannelInput {
   name: string;
+  kind: string;
   url: string;
+  chat_id?: string;
   secret?: string;
   events: string[];
   enabled?: boolean;

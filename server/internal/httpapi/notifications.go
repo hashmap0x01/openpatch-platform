@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/openpatch/server/internal/model"
+	"github.com/openpatch/server/internal/notify"
 	"github.com/openpatch/server/internal/store"
 )
 
@@ -38,12 +39,24 @@ func validateNotification(input *model.NotificationChannelInput) string {
 	input.Name = strings.TrimSpace(input.Name)
 	input.URL = strings.TrimSpace(input.URL)
 	input.Secret = strings.TrimSpace(input.Secret)
+	input.ChatID = strings.TrimSpace(input.ChatID)
+	input.Kind = notify.NormaliseKind(input.Kind, input.URL)
 	if input.Name == "" {
 		input.Name = "Operations webhook"
 	}
 	parsed, err := url.Parse(input.URL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "the webhook URL must start with http:// or https:// and include a host"
+		return "the channel URL must start with http:// or https:// and include a host"
+	}
+	if input.Kind == "telegram" {
+		if input.ChatID == "" {
+			return "Telegram channels require a chat_id (for example 123456789 or @channelname)"
+		}
+		if len(input.ChatID) > 200 {
+			return "chat_id must be 200 characters or fewer"
+		}
+	} else {
+		input.ChatID = ""
 	}
 	if len(input.Events) == 0 {
 		input.Events = append([]string{}, SupportedAlertEvents...)
@@ -87,7 +100,7 @@ func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	generated := ""
-	if input.Secret == "" {
+	if input.Secret == "" && input.Kind == "custom" {
 		secret, err := newSigningSecret()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "secret_error", "could not generate a signing secret")
@@ -96,15 +109,19 @@ func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		input.Secret = secret
 		generated = secret
 	}
-	if a.secrets == nil {
-		writeError(w, http.StatusConflict, "master_key_missing",
-			"OPENPATCH_MASTER_KEY is required to seal webhook signing secrets")
-		return
-	}
-	ciphertext, err := a.secrets.Encrypt(input.Secret)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "secret_error", "could not seal the signing secret")
-		return
+	ciphertext := ""
+	if input.Secret != "" {
+		if a.secrets == nil {
+			writeError(w, http.StatusConflict, "master_key_missing",
+				"OPENPATCH_MASTER_KEY is required to seal webhook signing secrets")
+			return
+		}
+		var err error
+		ciphertext, err = a.secrets.Encrypt(input.Secret)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "secret_error", "could not seal the signing secret")
+			return
+		}
 	}
 	channel, err := a.store.CreateNotificationChannel(r.Context(), input, ciphertext)
 	if err != nil {
@@ -114,13 +131,14 @@ func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) 
 	}
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "alerts.channel_created", "notification_channel", channel.ID,
-		clientIP(r), map[string]any{"name": channel.Name, "events": channel.Events})
+		clientIP(r), map[string]any{"name": channel.Name, "kind": channel.Kind, "events": channel.Events})
 	a.publish("alerts.changed", map[string]any{"channel_id": channel.ID, "action": "created"})
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"channel":        channel,
-		"signing_secret": generated,
-		"notice":         "Copy the signing secret into the receiver now; it is not shown again.",
-	})
+	response := map[string]any{"channel": channel}
+	if generated != "" {
+		response["signing_secret"] = generated
+		response["notice"] = "Copy the signing secret into the receiver now; it is not shown again."
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (a *API) updateNotificationChannel(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +177,7 @@ func (a *API) updateNotificationChannel(w http.ResponseWriter, r *http.Request) 
 	}
 	actor, _ := a.actor(r)
 	_ = a.store.RecordAudit(r.Context(), actor, "user", "alerts.channel_updated", "notification_channel", channel.ID,
-		clientIP(r), map[string]any{"name": channel.Name, "events": channel.Events, "enabled": channel.Enabled})
+		clientIP(r), map[string]any{"name": channel.Name, "kind": channel.Kind, "events": channel.Events, "enabled": channel.Enabled})
 	a.publish("alerts.changed", map[string]any{"channel_id": channel.ID, "action": "updated"})
 	writeJSON(w, http.StatusOK, map[string]any{"channel": channel})
 }

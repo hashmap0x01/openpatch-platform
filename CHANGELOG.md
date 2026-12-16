@@ -8,6 +8,15 @@ semantic versioning.
 
 ### Fixed
 
+- Alert delivery now formats payloads per provider: Discord receives
+  `{"content": ...}` (was posting the generic JSON body and failing with
+  `400 Cannot send an empty message`), Slack receives `{"text": ...}` and
+  Telegram receives `{"chat_id": ..., "text": ...}` to its Bot API URL. Custom
+  webhooks keep the signed Event JSON and HMAC headers. Migration 0027 adds
+  `chat_id`, allows Kind `custom/slack/discord/telegram` and auto-identifies
+  existing Discord/Slack URLs; channel UI has a provider picker, Telegram chat
+  id field and hides signing-secret controls for native providers. Tested with
+  unit tests and the live saved Discord channel.
 - OS update reconciliation: the agent now sends a fresh inventory immediately
   after an install succeeds (not the pre-install snapshot) and reports whether
   its package-manager scan completed; the server never tracks an update whose

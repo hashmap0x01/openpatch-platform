@@ -12,6 +12,7 @@ type NotificationChannel struct {
 	Name      string    `json:"name"`
 	Kind      string    `json:"kind"`
 	URL       string    `json:"url"`
+	ChatID    string    `json:"chat_id,omitempty"`
 	Events    []string  `json:"events"`
 	Enabled   bool      `json:"enabled"`
 	SecretSet bool      `json:"secret_set"`
@@ -22,7 +23,9 @@ type NotificationChannel struct {
 // NotificationChannelInput is the create/update payload.
 type NotificationChannelInput struct {
 	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
 	URL     string   `json:"url"`
+	ChatID  string   `json:"chat_id"`
 	Secret  string   `json:"secret"`
 	Events  []string `json:"events"`
 	Enabled *bool    `json:"enabled"`
