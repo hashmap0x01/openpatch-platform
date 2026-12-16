@@ -403,6 +403,8 @@ type Ring struct {
 	Timezone              string     `json:"timezone"`
 	MaxFailurePercent     float64    `json:"max_failure_percent_threshold"`
 	RebootPolicy          string     `json:"reboot_policy"`
+	RequireSecondApproval bool       `json:"require_second_approval"`
+	RequireChangeTicket   bool       `json:"require_change_ticket"`
 	NodeCount             int        `json:"node_count"`
 	State                 string     `json:"state"`
 	PauseReason           string     `json:"pause_reason"`
@@ -491,6 +493,36 @@ type RingUpdate struct {
 	Timezone              string  `json:"timezone"`
 	MaxFailurePercent     float64 `json:"max_failure_percent_threshold"`
 	RebootPolicy          string  `json:"reboot_policy"`
+	RequireSecondApproval *bool   `json:"require_second_approval"`
+	RequireChangeTicket   *bool   `json:"require_change_ticket"`
+}
+
+// ApprovalRequest is a gated operator action awaiting a second approver.
+// RequestedBy and DecidedBy must differ; the store enforces four-eyes by
+// rejecting self-approval even for super_admin. ChangeTicket holds the
+// optional or ring-required Jira/ServiceNow reference.
+type ApprovalRequest struct {
+	ID           string          `json:"id"`
+	Action       string          `json:"action"`
+	TargetType   string          `json:"target_type"`
+	TargetID     string          `json:"target_id"`
+	TargetName   string          `json:"target_name"`
+	RingID       string          `json:"ring_id,omitempty"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+	Summary      string          `json:"summary"`
+	ChangeTicket string          `json:"change_ticket,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Status       string          `json:"status"`
+	RequestedBy  string          `json:"requested_by"`
+	RequestedIP  string          `json:"requested_ip,omitempty"`
+	DecidedBy    string          `json:"decided_by,omitempty"`
+	DecidedIP    string          `json:"decided_ip,omitempty"`
+	DecisionNote string          `json:"decision_note,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	DecidedAt    *time.Time      `json:"decided_at,omitempty"`
+	ExecutedAt   *time.Time      `json:"executed_at,omitempty"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 
 // EvidencePackRecord is the stored signed evidence pack metadata plus the

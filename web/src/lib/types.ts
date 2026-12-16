@@ -7,6 +7,7 @@ export type ViewId =
   | "cache"
   | "deploy"
   | "security"
+  | "approvals"
   | "alerts"
   | "audit"
   | "copilot";
@@ -142,6 +143,8 @@ export interface Ring {
   timezone: string;
   max_failure_percent_threshold: number;
   reboot_policy: string;
+  require_second_approval: boolean;
+  require_change_ticket: boolean;
   node_count: number;
   state: string;
   pause_reason: string;
@@ -563,3 +566,37 @@ export interface FleetSnapshot {
 }
 
 export type Mode = "live";
+
+
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "executed" | "failed";
+
+export interface ApprovalRequest {
+  id: string;
+  action: "patch.push" | "node.reboot" | "node.host_reboot" | string;
+  target_type: string;
+  target_id: string;
+  target_name: string;
+  ring_id?: string;
+  payload?: Record<string, unknown>;
+  summary: string;
+  change_ticket?: string;
+  reason?: string;
+  status: ApprovalStatus | string;
+  requested_by: string;
+  requested_ip?: string;
+  decided_by?: string;
+  decided_ip?: string;
+  decision_note?: string;
+  created_at: string;
+  decided_at?: string | null;
+  executed_at?: string | null;
+  result?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface ApprovalListResponse {
+  requests: ApprovalRequest[];
+  approvals: ApprovalRequest[];
+  pending: number;
+  total: number;
+}

@@ -6,6 +6,25 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Four-eyes approval workflow and external change tickets (P1.4, migration
+  0028): per-ring `require_second_approval` and `require_change_ticket` flags
+  gate patch pushes, endpoint reboots and Proxmox host restarts. Gated actions
+  create pending approval requests instead of executing; a different operator
+  approves or rejects via `GET /api/v1/approvals` and
+  `POST /api/v1/approvals/{id}/approve|reject` (self-approval refused with 409
+  `self_approval_forbidden`, missing required ticket with 400
+  `change_ticket_required`). Approving executes the stored action under the
+  approver's identity; rejecting cancels it. Approval queue UI (provider badges,
+  ticket links, decision note, approve & execute / reject), ring change-control
+  settings, change-ticket fields in the endpoint drawer footer and reboot/host
+  restart modals. Audit actions `approval.requested`, `approval.approved`,
+  `approval.rejected`, `approval.executed`, `approval.failed`,
+  `approval.self_approval_blocked`, `change_ticket.linked`; signed evidence
+  packs now extract real four-eyes identities and Jira/ServiceNow ticket
+  references into `change_management`.
+
 ### Fixed
 
 - Alert delivery now formats payloads per provider: Discord receives

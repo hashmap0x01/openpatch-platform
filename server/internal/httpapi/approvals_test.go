@@ -1,0 +1,61 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/openpatch/server/internal/model"
+	"github.com/openpatch/server/internal/store"
+)
+
+func TestChangeTicketForRequiresTicketWhenRingPolicyAsks(t *testing.T) {
+	api := &API{}
+	rec := httptest.NewRecorder()
+	policy := &store.ApprovalPolicy{RingName: "Production", RequireChangeTicket: true}
+	if _, ok := api.changeTicketFor(rec, policy, "   "); ok {
+		t.Fatal("blank ticket must be refused when the ring requires one")
+	}
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "change_ticket_required") {
+		t.Fatalf("unexpected response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	ticket, ok := api.changeTicketFor(rec, policy, "  https://jira.example/browse/CHG-123  ")
+	if !ok || ticket != "https://jira.example/browse/CHG-123" {
+		t.Fatalf("valid ticket not accepted/trimmed: ok=%v ticket=%q", ok, ticket)
+	}
+	if _, ok := api.changeTicketFor(httptest.NewRecorder(), policy, strings.Repeat("x", 501)); ok {
+		t.Fatal("over-long ticket must be refused")
+	}
+}
+
+func TestGateSecondApprovalNoopWithoutPolicy(t *testing.T) {
+	api := &API{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	if api.gateSecondApproval(rec, req, nil, "patch.push", "summary", "", "", nil, "a", "127.0.0.1") {
+		t.Fatal("nil policy must not gate")
+	}
+	if api.gateSecondApproval(rec, req, &store.ApprovalPolicy{RequireSecondApproval: false}, "patch.push", "summary", "", "", nil, "a", "127.0.0.1") {
+		t.Fatal("disabled policy must not gate")
+	}
+}
+
+func TestValidateRingUpdateChangeControl(t *testing.T) {
+	update := model.RingUpdate{Name: "Prod"}
+	if err := normalizeRingUpdate(&update, true); err != nil {
+		t.Fatalf("normalize ring: %v", err)
+	}
+	if update.RequireSecondApproval != nil || update.RequireChangeTicket != nil {
+		t.Fatal("unset change-control flags must remain nil so create defaults apply and PATCH preserves values")
+	}
+	yes, no := true, false
+	update = model.RingUpdate{Name: "Prod", RequireSecondApproval: &yes, RequireChangeTicket: &no}
+	if err := normalizeRingUpdate(&update, true); err != nil {
+		t.Fatalf("normalize ring: %v", err)
+	}
+	if update.RequireSecondApproval == nil || !*update.RequireSecondApproval || update.RequireChangeTicket == nil || *update.RequireChangeTicket {
+		t.Fatal("change-control flags were not preserved")
+	}
+}

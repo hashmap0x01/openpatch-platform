@@ -384,10 +384,11 @@ func (a *API) issueRotatedCertificate(r *http.Request, nodeID, hostname string) 
 
 func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Action  string `json:"action"`
-		NodeID  string `json:"node_id"`
-		PatchID string `json:"patch_id"`
-		RunNow  bool   `json:"run_now"`
+		Action       string `json:"action"`
+		NodeID       string `json:"node_id"`
+		PatchID      string `json:"patch_id"`
+		RunNow       bool   `json:"run_now"`
+		ChangeTicket string `json:"change_ticket"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -404,8 +405,42 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := a.actor(r)
+	ip := clientIP(r)
+	if action == store.ActionPush {
+		var policy *store.ApprovalPolicy
+		if found, err := a.store.GetApprovalPolicy(r.Context(), nodeID); err == nil {
+			policy = found
+		}
+		ticket, ok := a.changeTicketFor(w, policy, req.ChangeTicket)
+		if !ok {
+			return
+		}
+		if policy != nil && policy.RequireSecondApproval {
+			patchLabel := " all eligible patches"
+			if trimmed := strings.TrimSpace(req.PatchID); trimmed != "" {
+				if len(trimmed) > 8 {
+					trimmed = trimmed[:8]
+				}
+				patchLabel = " " + trimmed + "…"
+			}
+			summary := "Push patch" + patchLabel + " on " + policy.Hostname
+			if policy.RingName != "" {
+				summary += " (" + policy.RingName + ")"
+			}
+			if a.gateSecondApproval(w, r, policy, "patch.push", summary, ticket,
+				"Patch push", map[string]any{
+					"patch_id": strings.TrimSpace(req.PatchID), "run_now": req.RunNow,
+				}, actor, ip) {
+				return
+			}
+		}
+		if ticket != "" {
+			a.store.ApprovalAuditTicket(r.Context(), actor, nodeID, "patch.push", ticket,
+				map[string]any{"patch_id": strings.TrimSpace(req.PatchID), "run_now": req.RunNow}, ip)
+		}
+	}
 	outcome, err := a.store.ApplyPatchAction(r.Context(), nodeID, action,
-		strings.TrimSpace(req.PatchID), req.RunNow, a.cfg.WindowJitter, actor, clientIP(r))
+		strings.TrimSpace(req.PatchID), req.RunNow, a.cfg.WindowJitter, actor, ip)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "node not found")

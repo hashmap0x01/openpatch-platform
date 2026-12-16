@@ -91,6 +91,7 @@ export function Endpoints() {
   const [sorting, setSorting] = useState<SortingState>([
     { id: "critical_vulnerabilities_count", desc: true },
   ]);
+  const [changeTicket, setChangeTicket] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyPatch, setBusyPatch] = useState<string | null>(null);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -311,22 +312,34 @@ export function Endpoints() {
     setBusyPatch(action);
     try {
       let updated = 0;
+      let approvals = 0;
       let reason = "";
       for (const patchId of patchIds) {
-        const result = (await patchAction(detail.id, action, { patchId, runNow })) as {
+        const result = (await patchAction(detail.id, action, { patchId, runNow, changeTicket: changeTicket.trim() })) as {
           updated?: number;
           reason?: string;
+          approval_required?: boolean;
         };
+        if (result?.approval_required) approvals += 1;
         updated += result?.updated ?? 0;
         reason = result?.reason || reason;
       }
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      await queryClient.invalidateQueries({ queryKey: ["approvals"] });
       await detailQuery.refetch();
-      toast.push(
-        `Patch ${action} requested`,
-        reason || `${updated} selected update(s) on ${detail.hostname}.`,
-        updated === 0 ? "info" : "success",
-      );
+      if (approvals > 0) {
+        toast.push(
+          "Push awaiting approval",
+          `${approvals} request${approvals === 1 ? "" : "s"} created. A second operator must approve in Approvals before anything is dispatched.`,
+          "info",
+        );
+      } else {
+        toast.push(
+          `Patch ${action} requested`,
+          reason || `${updated} selected update(s) on ${detail.hostname}.`,
+          updated === 0 ? "info" : "success",
+        );
+      }
     } catch (error) {
       toast.push(`Could not ${action}`, error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -353,16 +366,22 @@ export function Endpoints() {
     }
     setBusyPatch(action);
     try {
-      const result = (await patchAction(detail.id, action, { runNow })) as {
+      const result = (await patchAction(detail.id, action, { runNow, changeTicket: changeTicket.trim() })) as {
         updated?: number;
         reason?: string;
+        approval_required?: boolean;
       };
       await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      await queryClient.invalidateQueries({ queryKey: ["approvals"] });
       await detailQuery.refetch();
       const message =
         result?.reason ||
         `${result?.updated ?? patches.length} eligible patch(es) on ${detail.hostname}.`;
-      toast.push(`Patch ${action} requested`, message, result?.updated === 0 ? "info" : "success");
+      if (result?.approval_required) {
+        toast.push("Push awaiting approval", message, "info");
+      } else {
+        toast.push(`Patch ${action} requested`, message, result?.updated === 0 ? "info" : "success");
+      }
     } catch (error) {
       toast.push(`Could not ${action}`, error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -565,6 +584,8 @@ export function Endpoints() {
         onBulk={bulk}
         onSelected={selectedPatches}
         busy={busyPatch}
+        changeTicket={changeTicket}
+        onChangeTicket={setChangeTicket}
       />
     </>
   );
@@ -579,6 +600,8 @@ function EndpointDrawer({
   onBulk,
   onSelected,
   busy,
+  changeTicket,
+  onChangeTicket,
 }: {
   node: Node | null;
   open: boolean;
@@ -588,6 +611,8 @@ function EndpointDrawer({
   onBulk: (action: "approve" | "cache" | "push" | "rollback", runNow?: boolean) => void;
   onSelected: (patchIds: string[], action: "approve" | "push", runNow?: boolean) => Promise<void>;
   busy: string | null;
+  changeTicket: string;
+  onChangeTicket: (value: string) => void;
 }) {
   const [tab, setTab] = useState("overview");
   const [forceNow, setForceNow] = useState(false);
@@ -667,15 +692,20 @@ function EndpointDrawer({
     setRebootBusy(true);
     setRebootError(null);
     try {
-      const result = await rebootNode(node.id, { runNow: rebootNow, reason: rebootReason.trim() });
-      toast.push(
-        result.already_queued ? "Reboot already queued" : "Reboot requested",
-        result.message || "The endpoint will report the task result and then restart.",
-        "success",
-      );
+      const result = await rebootNode(node.id, { runNow: rebootNow, reason: rebootReason.trim(), changeTicket: changeTicket.trim() });
+      if (result.approval_required) {
+        toast.push("Reboot awaiting approval", result.message || "A second operator must approve this reboot in Approvals.", "info");
+      } else {
+        toast.push(
+          result.already_queued ? "Reboot already queued" : "Reboot requested",
+          result.message || "The endpoint will report the task result and then restart.",
+          "success",
+        );
+      }
       setRebootOpen(false);
       setRebootNow(false);
       setRebootReason("");
+      queryClient.invalidateQueries({ queryKey: ["approvals"] });
       for (const delay of [3_000, 8_000, 15_000, 30_000, 60_000]) {
         window.setTimeout(() => {
           queryClient.invalidateQueries({ queryKey: ["fleet"] });
@@ -698,10 +728,15 @@ function EndpointDrawer({
     setHostRebootBusy(true);
     setHostRebootError(null);
     try {
-      const result = await hostRebootNode(node.id, hostRebootReason.trim());
-      toast.push("Proxmox restart requested", result.message || "The hypervisor is restarting the guest.", "success");
+      const result = await hostRebootNode(node.id, hostRebootReason.trim(), changeTicket.trim());
+      if (result.approval_required) {
+        toast.push("Host restart awaiting approval", result.message || "A second operator must approve this restart in Approvals.", "info");
+      } else {
+        toast.push("Proxmox restart requested", result.message || "The hypervisor is restarting the guest.", "success");
+      }
       setHostRebootOpen(false);
       setHostRebootReason("");
+      queryClient.invalidateQueries({ queryKey: ["approvals"] });
       for (const delay of [3_000, 8_000, 15_000, 30_000, 60_000]) {
         window.setTimeout(() => {
           queryClient.invalidateQueries({ queryKey: ["fleet"] });
@@ -785,6 +820,15 @@ function EndpointDrawer({
             Actions are sent to the control plane and audited.
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <input
+              aria-label="Change ticket"
+              className="input h-8 w-44 font-mono text-[10px]"
+              value={changeTicket}
+              maxLength={500}
+              onChange={(event) => onChangeTicket(event.target.value)}
+              placeholder="Ticket (CHG-123 / URL)"
+              title="Jira/ServiceNow change ticket reference, required when the ring's change-control policy asks for it"
+            />
             <label className="flex items-center gap-1.5 text-[10px] text-muted" title="Dispatch immediately even when the ring's maintenance window is closed">
               <input
                 type="checkbox"
@@ -1281,6 +1325,17 @@ function EndpointDrawer({
           />
           <p className="mt-1 text-[9.5px] text-muted">Shown in the audit trail and the task ledger.</p>
         </div>
+        <div>
+          <label className="label" htmlFor="reboot-ticket">Change ticket (required only when ring policy asks)</label>
+          <input
+            id="reboot-ticket"
+            className="input mt-1 font-mono text-[11px]"
+            value={changeTicket}
+            maxLength={500}
+            onChange={(event) => onChangeTicket(event.target.value)}
+            placeholder="CHG-123 or https://jira.example/browse/CHG-123"
+          />
+        </div>
         {rebootError && (
           <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">
             {rebootError}
@@ -1329,6 +1384,17 @@ function EndpointDrawer({
             placeholder="Kernel update finished in LXC"
           />
           <p className="mt-1 text-[9.5px] text-muted">Recorded in the audit trail with the Proxmox task id.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="host-reboot-ticket">Change ticket (required only when ring policy asks)</label>
+          <input
+            id="host-reboot-ticket"
+            className="input mt-1 font-mono text-[11px]"
+            value={changeTicket}
+            maxLength={500}
+            onChange={(event) => onChangeTicket(event.target.value)}
+            placeholder="CHG-123 or https://jira.example/browse/CHG-123"
+          />
         </div>
         {hostRebootError && (
           <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">

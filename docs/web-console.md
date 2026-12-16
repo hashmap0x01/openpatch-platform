@@ -22,6 +22,7 @@ deployment needs no CORS settings and no nginx tier.
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs, AD/LDAP discovery and the Proxmox host power adapter with endpoint-to-guest mappings |
 | Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions and CRL download |
+| Approvals | Four-eyes approval queue for gated patch pushes, endpoint reboots and Proxmox host restarts; each request shows requester, decision, change ticket and execution result, with Approve & execute / Reject actions |
 | Alerts | Custom signed webhook channels plus Slack, Discord and Telegram providers, event subscriptions, test delivery and the last 50 delivery attempts |
 | Audit & reports | Compliance score, benchmark breakdown, append-only audit trail and CSV/PDF exports |
 | AI copilot | Saved OpenAI-compatible endpoint, model and sealed API key, live chat, fleet and endpoint briefs, root-cause analysis and recipe generation |
@@ -159,6 +160,17 @@ blank the server generates one and shows it once. The receiver verifies
 against `X-OpenPatch-Timestamp`. Failed deliveries retry twice and every attempt
 is visible in the delivery log. Channel settings are stored in PostgreSQL and
 the signing secret is sealed with the server master key.
+
+**Approvals** is the four-eyes queue. Enable **Require a second approver** or
+**Require a Jira/ServiceNow change ticket** in **Patch rings** → edit ring →
+**Change control**. Push, reboot and host-restart requests from that ring then
+wait in Approvals; enter the ticket reference in the endpoint drawer footer (or
+the reboot/host-restart modal). The requester sees a 409
+`self_approval_forbidden` if they try to approve their own request, so a second
+operator account is required. **Approve & execute** runs the original action
+immediately with the stored arguments; **Reject** cancels it. The audit trail and
+signed evidence packs record the requester, approver, decision note, change
+ticket and execution result.
 
 ## Exports
 

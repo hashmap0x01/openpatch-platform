@@ -383,8 +383,9 @@ for an endpoint (`POST /api/v1/nodes/{id}/evidence-packs`; permission
 - open CVE posture with CVSS, EPSS and CISA KEV flags; hardening checks with
   pass/fail evidence and score;
 - audit excerpt, change-management section (captures `approved_by` /
-  `change_ticket` metadata when present; enforced four-eyes approvals and
-  Jira/ServiceNow ticket fields are roadmap P1.4), and mappings for **RBI Cyber
+  `change_ticket` metadata from enforced four-eyes approvals and
+  Jira/ServiceNow change-ticket links; ring-level policy flags are in Patch
+  rings), and mappings for **RBI Cyber
   Security Framework**, **ISO/IEC 27001:2022 Annex A** (A.8.8, A.8.9, A.8.32,
   A.8.15) and **PCI DSS v4.0** (6.3.3, 2.2, 6.5, 10.2). The pack carries an
   explicit disclaimer: mappings organise evidence by control theme and are not
