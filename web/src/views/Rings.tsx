@@ -31,7 +31,7 @@ import {
 } from "@/lib/format";
 import type { Ring } from "@/lib/types";
 import { Badge, Card, EmptyState, Modal, ProgressBar, toneBg } from "@/components/ui";
-import { PageHeader } from "@/components/Layout";
+import { PageHeader, usePermission } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
 
 function windowLabel(ring: Ring): string {
@@ -86,6 +86,7 @@ function firstLine(text?: string): string {
 
 export function Rings() {
   const fleet = useFleet();
+  const canWrite = usePermission("rings:write");
   const shell = useShell();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -227,9 +228,9 @@ export function Rings() {
             <button className="btn" onClick={() => shell.navigate("deploy")}>
               <ShieldCheck className="h-3.5 w-3.5" /> Rollout settings
             </button>
-            <button className="btn-primary" onClick={openNew}>
+            {canWrite && <button className="btn-primary" onClick={openNew}>
               <Plus className="h-3.5 w-3.5" /> New ring
-            </button>
+            </button>}
           </>
         }
       />
@@ -387,38 +388,46 @@ export function Rings() {
 
                 <div className="mt-auto flex gap-2 pt-4">
                   {paused ? (
-                    <>
-                      <button className="btn-primary h-8 flex-1" onClick={() => act(ring, "resume")} disabled={busy !== null}>
-                        {busy === `${ring.id}:resume` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                        Resume
-                      </button>
-                      <button
-                        className="btn h-8"
-                        onClick={() => act(ring, "resume", true)}
-                        disabled={busy !== null}
-                        title="Resume and release queued tasks immediately, overriding the maintenance window"
-                      >
-                        <Zap className="h-3 w-3" /> Run now
-                      </button>
-                    </>
+                    canWrite ? (
+                      <>
+                        <button className="btn-primary h-8 flex-1" onClick={() => act(ring, "resume")} disabled={busy !== null}>
+                          {busy === `${ring.id}:resume` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                          Resume
+                        </button>
+                        <button
+                          className="btn h-8"
+                          onClick={() => act(ring, "resume", true)}
+                          disabled={busy !== null}
+                          title="Resume and release queued tasks immediately, overriding the maintenance window"
+                        >
+                          <Zap className="h-3 w-3" /> Run now
+                        </button>
+                      </>
+                    ) : null
                   ) : live ? (
-                    <button className="btn h-8 flex-1" onClick={() => act(ring, "pause")} disabled={busy !== null}>
-                      {busy === `${ring.id}:pause` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CirclePause className="h-3 w-3" />}
-                      Pause
-                    </button>
+                    canWrite ? (
+                      <button className="btn h-8 flex-1" onClick={() => act(ring, "pause")} disabled={busy !== null}>
+                        {busy === `${ring.id}:pause` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CirclePause className="h-3 w-3" />}
+                        Pause
+                      </button>
+                    ) : null
                   ) : canStart ? (
-                    <button className="btn-primary h-8 flex-1" onClick={() => act(ring, startAction)} disabled={busy !== null}>
-                      {busy === `${ring.id}:${startAction}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                      {ring.state === "rolled_back" ? "Retry rollout" : "Start rollout"}
-                    </button>
+                    canWrite ? (
+                      <button className="btn-primary h-8 flex-1" onClick={() => act(ring, startAction)} disabled={busy !== null}>
+                        {busy === `${ring.id}:${startAction}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                        {ring.state === "rolled_back" ? "Retry rollout" : "Start rollout"}
+                      </button>
+                    ) : null
                   ) : (
                     <button className="btn h-8 flex-1" disabled title="Push a new approved patch to start this ring again">
                       Rollout complete
                     </button>
                   )}
-                  <button className="btn h-8" onClick={() => act(ring, "rollback")} disabled={busy !== null} title="Rollback installed and scheduled patches in this ring">
-                    <History className="h-3 w-3" /> Rollback
-                  </button>
+                  {canWrite && (
+                    <button className="btn h-8" onClick={() => act(ring, "rollback")} disabled={busy !== null} title="Rollback installed and scheduled patches in this ring">
+                      <History className="h-3 w-3" /> Rollback
+                    </button>
+                  )}
                   <button className="btn h-8" onClick={() => shell.navigate("endpoints")} title="Review endpoints">
                     <ChevronRight className="h-3 w-3" />
                   </button>

@@ -10,6 +10,7 @@ import {
   Layers3,
   LayoutDashboard,
   Loader2,
+  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -32,11 +33,20 @@ import {
 } from "lucide-react";
 import type { ViewId } from "@/lib/types";
 import { useFleet } from "@/lib/fleet";
-import { login, verifyMfa } from "@/lib/api";
+import { login, logout, verifyMfa } from "@/lib/api";
 import { useShell } from "@/lib/shell";
 import { fmtDateTime, relTime } from "@/lib/format";
 import { Badge, Modal } from "@/components/ui";
 import { useToast } from "@/components/Toast";
+
+// usePermission mirrors the server RBAC decision for progressive disclosure in
+// the console. It never replaces server enforcement; a hidden button is also
+// rejected by the API for a read-only role.
+export function usePermission(permission: string): boolean {
+  const fleet = useFleet();
+  const permissions = fleet.snapshot.permissions ?? [];
+  return permissions.includes("*") || permissions.includes(permission);
+}
 
 const NAV: Array<{
   id: ViewId;
@@ -80,7 +90,21 @@ export function Layout({ children }: { children: ReactNode }) {
   const shell = useShell();
   const toast = useToast();
   const view = shell.view;
+  const canReadAlerts = fleet.snapshot.permissions.includes("*");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+    } catch {
+      // The local session still ends if the server session already expired.
+    } finally {
+      fleet.disconnect();
+      setSigningOut(false);
+      shell.openConnect();
+    }
+  };
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searchFocus, setSearchFocus] = useState(false);
@@ -188,7 +212,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="label">Workspace</div>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-          {NAV.map((item) => {
+          {NAV.filter((item) => item.id !== "alerts" || canReadAlerts).map((item) => {
             const active = item.id === view;
             const Icon = item.icon;
             return (
@@ -256,10 +280,21 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[11.5px] font-medium text-ink">Local operator</div>
-              <div className="truncate text-[9.5px] text-muted">Self-hosted workspace</div>
+              <div className="truncate text-[9.5px] text-muted">
+                {fleet.snapshot.role ? `${fleet.snapshot.role.replace(/_/g, " ")} · self-hosted` : "Self-hosted workspace"}
+              </div>
             </div>
             <button className="btn-ghost" aria-label="Workspace settings" onClick={() => shell.navigate("security")}>
               <Settings2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              className="btn-ghost"
+              aria-label="Sign out"
+              title="Sign out and revoke this session"
+              onClick={() => void signOut()}
+              disabled={signingOut}
+            >
+              {signingOut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>

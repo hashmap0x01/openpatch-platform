@@ -20,11 +20,13 @@ import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
 import { bytes, compact, humanAction, humanStatus, pct, relTime, ringLabel, severityTone, statusTone } from "@/lib/format";
 import { Badge, Card, EmptyState, KeyValue, ProgressBar, StatCard } from "@/components/ui";
-import { PageHeader } from "@/components/Layout";
+import { PageHeader, usePermission } from "@/components/Layout";
 
 export function Overview() {
   const fleet = useFleet();
   const shell = useShell();
+  const canDeploy = usePermission("deployment:write");
+  const canSync = usePermission("cache:write");
   const { nodes, totals, rings, vulnerabilities, audit, cache, feeds, certificates } = fleet.snapshot;
 
   const stats = useMemo(() => {
@@ -117,14 +119,20 @@ export function Overview() {
           </>
         }
         actions={
-          <>
-            <button className="btn" onClick={() => shell.navigate("deploy")}>
-              <CloudDownload className="h-3.5 w-3.5" /> Deploy agent
-            </button>
-            <button className="btn-primary" onClick={() => shell.navigate("cache")}>
-              <Zap className="h-3.5 w-3.5" /> Sync upstream
-            </button>
-          </>
+          canDeploy || canSync ? (
+            <>
+              {canDeploy && (
+                <button className="btn" onClick={() => shell.navigate("deploy")}>
+                  <CloudDownload className="h-3.5 w-3.5" /> Deploy agent
+                </button>
+              )}
+              {canSync && (
+                <button className="btn-primary" onClick={() => shell.navigate("cache")}>
+                  <Zap className="h-3.5 w-3.5" /> Sync upstream
+                </button>
+              )}
+            </>
+          ) : undefined
         }
       />
 
@@ -138,9 +146,11 @@ export function Overview() {
             They can inventory a host and run the safe self-test, but real OS package updates will fail.
             Reinstall with the root installer from <span className="text-soft">Deploy &amp; directory</span>.
           </div>
-          <button className="btn h-8" onClick={() => shell.navigate("deploy")}>
-            Open deploy
-          </button>
+          {canDeploy && (
+            <button className="btn h-8" onClick={() => shell.navigate("deploy")}>
+              Open deploy
+            </button>
+          )}
         </div>
       )}
 
@@ -154,9 +164,11 @@ export function Overview() {
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
-            <button className="btn-primary h-8" onClick={() => shell.navigate("deploy")}>
-              <CloudDownload className="h-3.5 w-3.5" /> Deploy an agent
-            </button>
+            {canDeploy && (
+              <button className="btn-primary h-8" onClick={() => shell.navigate("deploy")}>
+                <CloudDownload className="h-3.5 w-3.5" /> Deploy an agent
+              </button>
+            )}
             <button className="btn h-8" onClick={() => shell.navigate("endpoints")}>
               Open endpoints
             </button>
@@ -501,9 +513,11 @@ export function Overview() {
             </div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button className="btn-primary h-8" onClick={() => shell.navigate("deploy")}>
-              <RocketIcon /> Open deploy
-            </button>
+            {canDeploy && (
+              <button className="btn-primary h-8" onClick={() => shell.navigate("deploy")}>
+                <RocketIcon /> Open deploy
+              </button>
+            )}
             <button className="btn h-8" onClick={() => shell.navigate("endpoints")}>
               Review endpoints
             </button>

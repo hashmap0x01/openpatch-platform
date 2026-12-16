@@ -100,6 +100,15 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   count and deferred-until in `reboot_proof`; automatic reboots remain opt-in
   through the existing policy and are never silently scheduled by this
   feature.
+- **Session-aware console.** The dashboard shows the signed-in role and
+  permission-derived controls: read-only auditors see fleet, patch, ring,
+  vulnerability, approval, evidence and audit data without operator write
+  actions (deploy, push, pause/resume/rollback, approve/reject, publish
+  release), and the alert-channel page is hidden because channels are
+  super-admin only. **Sign out** in the sidebar footer revokes the server
+  session (`POST /api/v1/auth/logout`), clears the local/session token and
+  returns to the connection dialog. Server RBAC still enforces every route, so
+  hiding a control is convenience, never the security boundary.
 - **Alert channels for chat and automation.** Custom webhooks receive signed
   `application/json` events (`patch.failed`, `rollout.paused`) with
   `X-OpenPatch-Signature`; Slack, Discord and Telegram are supported natively

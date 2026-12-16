@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, Loader2, Package, Plus, RefreshCw, ShieldCheck } from "lucide-react";
-import { PageHeader } from "@/components/Layout";
+import { PageHeader, usePermission } from "@/components/Layout";
 import { Badge, Card, EmptyState, Modal } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 import { useFleet } from "@/lib/fleet";
@@ -25,6 +25,7 @@ function platformTone(platform: string): "blue" | "accent" | "neutral" {
 
 export function AppCatalogue() {
   const fleet = useFleet();
+  const canWrite = usePermission("apps:write");
   const toast = useToast();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -149,13 +150,17 @@ export function AppCatalogue() {
             <button className="btn" onClick={() => void downloadManifest()}>
               <Download className="h-3.5 w-3.5" /> Signed manifest
             </button>
-            <button className="btn" onClick={() => void sync()} disabled={busy !== null}>
-              {busy === "sync" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Sync endpoints
-            </button>
-            <button className="btn-primary" onClick={() => openRelease()}>
-              <Plus className="h-3.5 w-3.5" /> Publish release
-            </button>
+            {canWrite && (
+              <>
+                <button className="btn" onClick={() => void sync()} disabled={busy !== null}>
+                  {busy === "sync" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Sync endpoints
+                </button>
+                <button className="btn-primary" onClick={() => openRelease()}>
+                  <Plus className="h-3.5 w-3.5" /> Publish release
+                </button>
+              </>
+            )}
           </>
         }
       />
@@ -258,9 +263,11 @@ export function AppCatalogue() {
                       <CheckCircle2 className="h-3.5 w-3.5 text-accent" />
                     </span>
                   )}
-                  <button className="btn h-7" onClick={() => openRelease(app)}>
-                    <Plus className="h-3 w-3" /> Release
-                  </button>
+                  {canWrite && (
+                    <button className="btn h-7" onClick={() => openRelease(app)}>
+                      <Plus className="h-3 w-3" /> Release
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
