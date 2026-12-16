@@ -1436,7 +1436,7 @@ func (s *Store) queueRollback(ctx context.Context, nodeID, patchID string) (int,
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO agent_tasks (node_id, patch_id, kind, payload, available_at)
-			SELECT p.node_id, p.id, 'ROLLBACK_PATCH',
+			SELECT $1::uuid, p.id, 'ROLLBACK_PATCH',
 			       CASE WHEN COALESCE(p.recipe, '{}'::jsonb) <> '{}'::jsonb
 			            THEN p.recipe || jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,''))
 			            ELSE '{}'::jsonb END,
