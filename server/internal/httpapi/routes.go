@@ -169,6 +169,13 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodGet, Path: "/api/v1/evidence-packs/{id}/report", Auth: routeOperator, Permission: "reports:read", Handler: a.evidencePackReport},
 		{Method: http.MethodGet, Path: "/api/v1/reports/gpo", Auth: routeOperator, Permission: "reports:read", Handler: a.exportGPO},
 
+		{Method: http.MethodGet, Path: "/api/v1/app-catalogue", Auth: routeOperator, Permission: "apps:read", Handler: a.listAppCatalogue},
+		{Method: http.MethodGet, Path: "/api/v1/app-catalogue/manifest", Auth: routeOperator, Permission: "apps:read", Handler: a.catalogueManifest},
+		{Method: http.MethodGet, Path: "/api/v1/app-catalogue/signing-key", Auth: routeOperator, Permission: "apps:read", Handler: a.catalogueSigningKey},
+		{Method: http.MethodPost, Path: "/api/v1/app-catalogue/apps", Auth: routeOperator, Permission: "apps:write", Handler: a.createCatalogueApp},
+		{Method: http.MethodPost, Path: "/api/v1/app-catalogue/releases", Auth: routeOperator, Permission: "apps:write", Handler: a.createAppRelease},
+		{Method: http.MethodPost, Path: "/api/v1/app-catalogue/sync", Auth: routeOperator, Permission: "apps:write", Handler: a.syncAppCatalogue},
+
 		{Method: http.MethodGet, Path: "/api/v1/notifications", Auth: routeOperator, Permission: "*", Handler: a.listNotificationChannels},
 		{Method: http.MethodPost, Path: "/api/v1/notifications/channels", Auth: routeOperator, Permission: "*", Handler: a.createNotificationChannel},
 		{Method: http.MethodPatch, Path: "/api/v1/notifications/channels/{id}", Auth: routeOperator, Permission: "*", Handler: a.updateNotificationChannel},

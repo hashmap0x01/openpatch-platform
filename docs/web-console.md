@@ -19,6 +19,7 @@ deployment needs no CORS settings and no nginx tier.
 | Endpoints | Sortable inventory with OS/ring/status filters, ring moves for selected endpoints and a slide-over for system info, software, missing patches, CVEs, hardening checks and an AI risk brief |
 | Vulnerabilities | CVE, CISA KEV and EPSS prioritisation, affected endpoints and remediation detail |
 | Patch rings | Create and edit rings, maintenance windows and failure budgets, live job progress and pause/resume/rollback actions |
+| App catalogue | Starter third-party app definitions, operator-published cached release installers with silent/rollback recipes, signed manifest and endpoint sync |
 | Patch cache | Cached binaries, platform split, upstream sync, manual upload and signed air-gap export/import |
 | Deploy & directory | Enrollment tokens, copy-paste installers, GPO package, WinRM/SSH/Ansible jobs, AD/LDAP discovery and the Proxmox host power adapter with endpoint-to-guest mappings |
 | Security & access | Internal CA, agent certificates, revocation, authenticator two-step sign-in, scoped API tokens, users, roles, active sessions and CRL download |

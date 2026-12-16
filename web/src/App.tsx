@@ -11,6 +11,7 @@ import { Endpoints } from "@/views/Endpoints";
 import { Vulnerabilities } from "@/views/Vulnerabilities";
 import { Rings } from "@/views/Rings";
 import { Cache } from "@/views/Cache";
+import { AppCatalogue } from "@/views/AppCatalogue";
 import { Deploy } from "@/views/Deploy";
 import { Security } from "@/views/Security";
 import { Approvals } from "@/views/Approvals";
@@ -31,6 +32,7 @@ const VIEWS: ViewId[] = [
   "vulnerabilities",
   "rings",
   "cache",
+  "catalogue",
   "deploy",
   "security",
   "approvals",
@@ -109,6 +111,7 @@ export default function App() {
               {view === "vulnerabilities" && <Vulnerabilities />}
               {view === "rings" && <Rings />}
               {view === "cache" && <Cache />}
+              {view === "catalogue" && <AppCatalogue />}
               {view === "deploy" && <Deploy />}
               {view === "security" && <Security />}
               {view === "approvals" && <Approvals />}

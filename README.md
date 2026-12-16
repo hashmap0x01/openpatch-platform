@@ -67,6 +67,25 @@ their licenses are listed in [docs/feeds.md](docs/feeds.md).
   identities and the ticket reference (`approval.requested`, `approval.approved`,
   `approval.rejected`, `approval.executed`, `approval.failed`,
   `approval.self_approval_blocked`, `change_ticket.linked`).
+- **Third-party application catalogue v1.** A signed Ed25519 manifest and
+  starter catalogue of 29 high-value app definitions (browsers, Java/.NET
+  runtimes, archive/PDF tools, office, media, remote access, collaboration and
+  developer utilities). Definitions ship metadata/detection names only — no
+  versions, URLs or checksums are invented. Operators upload the real vendor
+  installer to **Patch cache** (SHA-256 computed on upload), then publish a
+  release in **App catalogue** for app/platform/version with silent install
+  args, optional uninstall args and a rollback mode (`script`, `msi` or
+  `none`). Publishing evaluates endpoints: installed apps whose detected name
+  matches the catalogue and version differs get a pending third-party patch
+  that flows through the normal approval, cache, maintenance-window and ring
+  controls. Agents run recipes only from the checksum-verified local cache
+  using argv arrays (never a shell-interpolated string): Linux `.sh/.deb/.rpm/
+  .apk`, Windows `.msi/.ps1/.exe`, macOS `.pkg/.sh`; rollback is supported for
+  Linux/macOS script recipes and Windows MSI (unsupported installers report a
+  clear failure instead of guessing). The signed manifest is at
+  `GET /api/v1/app-catalogue/manifest`, the public key at
+  `/api/v1/app-catalogue/signing-key`; API allows operator-defined apps and
+  releases. Inventory sync also refreshes catalogue patches automatically.
 - **Alert channels for chat and automation.** Custom webhooks receive signed
   `application/json` events (`patch.failed`, `rollout.paused`) with
   `X-OpenPatch-Signature`; Slack, Discord and Telegram are supported natively
@@ -395,6 +414,8 @@ make check       # full release guard: secrets, builds, tests, Compose
 | Reboot an endpoint that reports a pending reboot | **Endpoints** → endpoint → **Overview** → **Reboot endpoint** (VMs/bare metal) or **Restart via Proxmox** (mapped containers) |
 | Check reboot completion evidence | Endpoint **Overview** → *Last reboot completed*; **Audit & reports** → `node.reboot_completed` / node CSV (`kernel_before`, `rebooted_at`, `boot_id`) |
 | Generate or verify an auditor evidence pack | Endpoint drawer → **Evidence** → Generate & sign; download JSON / printable Report; verify offline with `server/cmd/verify-evidence` |
+| Publish a third-party app release | **Patch cache** → upload vendor installer → **App catalogue** → **Publish release** |
+| Download/verify the signed third-party catalogue | **App catalogue** → **Signed manifest** (public key on the same page) |
 | Send failed-patch or paused-rollout webhooks | **Alerts** |
 | Manage users, certificates and sessions | **Security & access** |
 | Search the audit trail or export CSV/PDF | **Audit & reports** |
@@ -492,7 +513,8 @@ tested. The following are **not** in this version:
   network only);
 - an embedded APT/RPM mirror proxy (Linux agents use host repositories);
 - macOS `.pkg`/Installomator/MDM PPPC packaging;
-- winget manifest sync with silent install;
+- winget manifest sync with silent install (third-party catalogue uses
+  operator-uploaded cached installers; winget inventory/CLI fallback remains);
 - automatic reboots without an operator or a user deferral dialog (operator
   confirmation is always required; reboot completion evidence is recorded);
 - VMware vSphere and Hyper-V host power adapters (Proxmox VE is supported now;

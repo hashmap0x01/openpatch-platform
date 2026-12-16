@@ -23,6 +23,9 @@ import type {
   MfaStatus,
   MfaEnrollment,
   MfaConfirmResult,
+  AppCatalogueResponse,
+  AppRelease,
+  AppReleaseInput,
   ApprovalListResponse,
   ApprovalRequest,
   AlertSettings,
@@ -925,4 +928,23 @@ export async function openEvidenceReport(packId: string) {
   const url = URL.createObjectURL(blob);
   window.open(url, "_blank", "noopener");
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+
+export async function loadAppCatalogue(): Promise<AppCatalogueResponse> {
+  return request<AppCatalogueResponse>("/api/v1/app-catalogue");
+}
+
+export async function createAppRelease(input: AppReleaseInput) {
+  return request<{ release: AppRelease; nodes_evaluated: number; patches_created: number }>(
+    "/api/v1/app-catalogue/releases",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export async function syncCatalogue() {
+  return request<{ nodes_evaluated: number; patches_created: number }>("/api/v1/app-catalogue/sync", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
 }

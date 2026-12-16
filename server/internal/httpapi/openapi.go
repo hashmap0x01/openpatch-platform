@@ -248,6 +248,8 @@ func tagForPath(path string) string {
 		return "Air-gap"
 	case strings.HasPrefix(path, "/api/v1/reports"):
 		return "Reports"
+	case strings.HasPrefix(path, "/api/v1/app-catalogue"):
+		return "App catalogue"
 	case strings.HasPrefix(path, "/api/v1/notifications"):
 		return "Alerts"
 	case strings.HasPrefix(path, "/api/v1/events"):
@@ -910,6 +912,12 @@ var openAPIRouteSummary = map[string]string{
 	"GET /api/v1/evidence-packs/{id}/download":      "Download the signed evidence pack JSON",
 	"GET /api/v1/evidence-packs/{id}/report":        "Printable evidence pack report (HTML/PDF)",
 	"GET /api/v1/reports/gpo":                       "Export a GPO/MSI package",
+	"GET /api/v1/app-catalogue":                     "List third-party apps, published releases and recipe metadata",
+	"GET /api/v1/app-catalogue/manifest":            "Download the Ed25519-signed third-party application manifest",
+	"GET /api/v1/app-catalogue/signing-key":         "Read the catalogue manifest verification public key",
+	"POST /api/v1/app-catalogue/apps":               "Add an operator-defined app to the third-party catalogue",
+	"POST /api/v1/app-catalogue/releases":           "Publish a cached installer release with silent install and rollback recipe",
+	"POST /api/v1/app-catalogue/sync":               "Evaluate endpoints against the catalogue and create pending third-party patches",
 	"GET /api/v1/notifications":                     "List alert channels and recent deliveries",
 	"POST /api/v1/notifications/channels":           "Create an alert channel",
 	"PATCH /api/v1/notifications/channels/{id}":     "Update an alert channel",

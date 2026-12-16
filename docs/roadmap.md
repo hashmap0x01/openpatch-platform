@@ -661,10 +661,27 @@ agent/package changes ship together and the live/disposable proof is recorded.
    - MSI/MSIX packaging, service recovery, Windows Update/WSUS depth, AD/OU
      targeting, reboot semantics; verified on a real Windows 11/Server VM
      (closes roadmap T0.3 Windows half).
-6. **Third-party application patching catalogue v1** (L)
-   - Signed manifest catalogue with checksum/cache, silent install/uninstall
-     and rollback where supported; start with 20–30 high-value apps (browsers,
-     Java, runtimes, archive/PDF tools) and expand iteratively.
+6. **Third-party application patching catalogue v1** (L) — **Done in 0.4.8**
+   - Migration 0029 adds `app_catalogue`, `app_releases` and
+     `available_patches.app_key/recipe`; 29 seeded definitions (browsers, Java
+     runtimes, archive/PDF, office, media, remote, collaboration, developer)
+     ship metadata/detection names only. Operators upload vendor installers to
+     `patch_cache` (computed SHA-256) and publish app/platform/version releases
+     with silent args, uninstall args and rollback mode `script|msi|none`.
+   - Ed25519-signed manifest (`server/internal/catalogue`, persistent
+     `catalogue-signing.key`), `/api/v1/app-catalogue` list/apps/releases/sync/
+     manifest/signing-key routes, `apps:read`/`apps:write` permissions.
+     Release publishing and inventory sync create pending third-party patches
+     for installed apps whose version differs; they follow normal approve,
+     cache, push, ring-window and four-eyes/change-ticket controls.
+   - Agent executes cached artifacts using recipe argv arrays: Linux
+     `.sh/.deb/.rpm/.apk`, Windows `.msi/.ps1/.exe`, macOS `.pkg/.sh`;
+     rollback supported for Linux/macOS script recipes (`artifact rollback`)
+     and Windows MSI (`msiexec /x`), otherwise clear failure. UI **App
+     catalogue** lists apps/releases/recipes, publishes releases and downloads
+     the signed manifest. Proof: signed-manifest unit tests, recipe command
+     tests, disposable/live API + agent task install/rollback of a signed test
+     script artifact; no real vendor binary/checksum is fabricated.
 7. **Reboot deferral/maintenance policies** (S)
    - Per-ring reboot windows, deferral counts/notifications, reboot-required
      SLA evidence; automatic reboot remains opt-in.
