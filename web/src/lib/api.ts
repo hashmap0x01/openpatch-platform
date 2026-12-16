@@ -567,6 +567,8 @@ export interface RingInput {
   reboot_policy: string;
   require_second_approval: boolean;
   require_change_ticket: boolean;
+  reboot_window_cron: string;
+  reboot_sla_hours: number;
 }
 
 export function browserTimezone(): string {
@@ -947,4 +949,12 @@ export async function syncCatalogue() {
     method: "POST",
     body: JSON.stringify({}),
   });
+}
+
+
+export async function deferReboot(nodeId: string, hours: number, reason: string) {
+  return request<{ deferred: boolean; deferrals: number; deferred_until: string; hours: number; reason?: string }>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/reboot/defer`,
+    { method: "POST", body: JSON.stringify({ hours, reason }) },
+  );
 }

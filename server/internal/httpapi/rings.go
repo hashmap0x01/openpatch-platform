@@ -19,6 +19,7 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 	update.MaintenanceWindowCron = strings.TrimSpace(update.MaintenanceWindowCron)
 	update.Timezone = strings.TrimSpace(update.Timezone)
 	update.RebootPolicy = strings.TrimSpace(update.RebootPolicy)
+	update.RebootWindowCron = strings.TrimSpace(update.RebootWindowCron)
 
 	if creating && update.Name == "" {
 		return errors.New("ring name is required")
@@ -41,6 +42,20 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 	}
 	if update.MaintenanceWindowCron == "" {
 		update.MaintenanceWindowCron = "0 2 * * 6"
+	}
+	if update.RebootWindowCron != "" {
+		if fields := strings.Fields(update.RebootWindowCron); len(fields) != 5 {
+			return errors.New("reboot window must be empty (use maintenance window) or a five-field cron expression")
+		}
+		if _, err := orchestrator.ParseSchedule(update.RebootWindowCron); err != nil {
+			return fmt.Errorf("reboot window: %w", err)
+		}
+	}
+	if update.RebootSLAHours < 0 || update.RebootSLAHours > 168 {
+		return errors.New("reboot SLA hours must be between 1 and 168 (0 keeps the default)")
+	}
+	if creating && update.RebootSLAHours == 0 {
+		update.RebootSLAHours = 24
 	}
 	if fields := strings.Fields(update.MaintenanceWindowCron); len(fields) != 5 {
 		return errors.New("maintenance window must be a five-field cron expression, for example 0 2 * * 6")

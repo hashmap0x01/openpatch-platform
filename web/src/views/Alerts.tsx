@@ -33,7 +33,7 @@ const EVENT_LABELS: Record<string, string> = {
   "rollout.paused": "Rollout paused",
 };
 
-const ALL_EVENTS = ["patch.failed", "rollout.paused"];
+const ALL_EVENTS = ["patch.failed", "rollout.paused", "reboot.overdue"];
 
 const PROVIDERS = [
   { id: "custom", label: "Custom webhook", hint: "Signed JSON to any endpoint", urlHint: "http://alerts.internal:9090/openpatch" },

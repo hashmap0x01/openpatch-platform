@@ -77,12 +77,19 @@ func (a *API) generateEvidencePack(w http.ResponseWriter, r *http.Request) {
 	if framework == "" {
 		framework = "all"
 	}
+	slaHours := 24
+	if strings.TrimSpace(node.RingID) != "" {
+		if ring, ringErr := a.store.GetRing(r.Context(), node.RingID); ringErr == nil && ring.RebootSLAHours > 0 {
+			slaHours = ring.RebootSLAHours
+		}
+	}
 	actor, actorType := a.actor(r)
 	pack := evidence.BuildPack(evidence.BuildInput{
 		Node: node, AuditLogs: auditLogs, GeneratedAt: now,
 		ExpiresAt: now.AddDate(0, 0, retention), GeneratedBy: actor, Note: req.Note,
 		RetentionDays: retention, ServerVersion: version.Version,
 		SignerKeyID: a.evidenceSigner.KeyID, FrameworkFilter: framework,
+		RebootSLAHours: slaHours,
 	})
 	env, body, err := a.evidenceSigner.SignEnvelope(pack)
 	if err != nil {

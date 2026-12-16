@@ -682,9 +682,25 @@ agent/package changes ship together and the live/disposable proof is recorded.
      the signed manifest. Proof: signed-manifest unit tests, recipe command
      tests, disposable/live API + agent task install/rollback of a signed test
      script artifact; no real vendor binary/checksum is fabricated.
-7. **Reboot deferral/maintenance policies** (S)
-   - Per-ring reboot windows, deferral counts/notifications, reboot-required
-     SLA evidence; automatic reboot remains opt-in.
+7. **Reboot deferral/maintenance policies** (S) — **Done in 0.4.9**
+   - Migration 0030 adds per-ring `reboot_window_cron` (optional separate cron,
+     empty uses maintenance window) and `reboot_sla_hours` (default 24, 1–168),
+     plus node `pending_reboot_since` (set on false→true transition, cleared
+     when completion is reported), `reboot_deferrals`,
+     `reboot_deferred_until` and `reboot_overdue_notified_at`.
+   - `POST /api/v1/nodes/{id}/reboot/defer` records deferral hours (1–168) and
+     reason, increments count, sets deferred-until and audits
+     `node.reboot_deferred`. The maintenance worker claims overdue pending
+     reboots past ring SLA (excluding active deferrals), notifies alert channel
+     channels subscribed to `reboot.overdue` at most once per 24h per node and
+     audits `node.reboot_overdue_notified`. UI shows pending since / SLA /
+     deferral count and a Defer modal; rings edit modal exposes reboot window
+     and SLA; signed evidence packs include pending since/for hours, SLA,
+     overdue, deferral count and deferred-until. Automatic reboot remains
+     opt-in via existing ring policy; no silent automatic reboot was added.
+   - Proof: unit tests for ring validation and evidence fields; live defer,
+     overdue notification/audit (worker restart) and signed evidence pack on
+     CT132.
 
 ### P3 — Enterprise integrations
 

@@ -109,6 +109,11 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				boot_id = CASE WHEN $18 <> '' THEN $18 ELSE boot_id END,
 				network_mode = CASE WHEN $13 = '' THEN network_mode ELSE $13 END,
 				pending_reboot = $14,
+				pending_reboot_since = CASE WHEN $14 AND NOT pending_reboot THEN now()
+				                             WHEN $14 THEN pending_reboot_since ELSE NULL END,
+				reboot_deferrals = CASE WHEN $14 THEN reboot_deferrals ELSE 0 END,
+				reboot_deferred_until = CASE WHEN $14 THEN reboot_deferred_until ELSE NULL END,
+				reboot_overdue_notified_at = CASE WHEN $14 THEN reboot_overdue_notified_at ELSE NULL END,
 				status = CASE WHEN $15 = '' THEN 'online' ELSE $15 END,
 				last_seen = now(), updated_at = now()
 			WHERE id = $1::uuid`,

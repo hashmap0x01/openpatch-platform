@@ -27,11 +27,14 @@ type Node struct {
 	// heartbeat). Directory sync creates an unenrolled node row for every
 	// discovered computer, which is why a physically reachable LAN host can be
 	// "offline" with no heartbeat until the agent is installed.
-	Enrolled      bool   `json:"enrolled"`
-	NetworkMode   string `json:"network_mode"`
-	RingID        string `json:"ring_id"`
-	Status        string `json:"status"`
-	PendingReboot bool   `json:"pending_reboot"`
+	Enrolled            bool       `json:"enrolled"`
+	NetworkMode         string     `json:"network_mode"`
+	RingID              string     `json:"ring_id"`
+	Status              string     `json:"status"`
+	PendingReboot       bool       `json:"pending_reboot"`
+	PendingRebootSince  *time.Time `json:"pending_reboot_since,omitempty"`
+	RebootDeferrals     int        `json:"reboot_deferrals"`
+	RebootDeferredUntil *time.Time `json:"reboot_deferred_until,omitempty"`
 	// Virtualization is reported by the Linux agent (kvm, lxc, ...), empty on
 	// bare metal/other OSes or older agents. Container endpoints cannot reboot
 	// themselves; the console hides the action and the API rejects it.
@@ -405,6 +408,8 @@ type Ring struct {
 	RebootPolicy          string     `json:"reboot_policy"`
 	RequireSecondApproval bool       `json:"require_second_approval"`
 	RequireChangeTicket   bool       `json:"require_change_ticket"`
+	RebootWindowCron      string     `json:"reboot_window_cron"`
+	RebootSLAHours        int        `json:"reboot_sla_hours"`
 	NodeCount             int        `json:"node_count"`
 	State                 string     `json:"state"`
 	PauseReason           string     `json:"pause_reason"`
@@ -495,6 +500,8 @@ type RingUpdate struct {
 	RebootPolicy          string  `json:"reboot_policy"`
 	RequireSecondApproval *bool   `json:"require_second_approval"`
 	RequireChangeTicket   *bool   `json:"require_change_ticket"`
+	RebootWindowCron      string  `json:"reboot_window_cron"`
+	RebootSLAHours        int     `json:"reboot_sla_hours"`
 }
 
 // ApprovalRequest is a gated operator action awaiting a second approver.

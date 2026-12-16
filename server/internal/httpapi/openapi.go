@@ -856,6 +856,7 @@ var openAPIRouteSummary = map[string]string{
 	"POST /api/v1/nodes/{id}/pipeline-test":         "Queue the harmless patch pipeline self-test",
 	"POST /api/v1/nodes/{id}/agent-update":          "Queue a signed agent self-update",
 	"POST /api/v1/nodes/{id}/reboot":                "Queue a reboot for an endpoint that reports pending_reboot",
+	"POST /api/v1/nodes/{id}/reboot/defer":          "Defer a pending reboot with hours and reason (audited, SLA evidence)",
 	"POST /api/v1/nodes/{id}/host-reboot":           "Restart a mapped container endpoint via its host hypervisor",
 	"GET /api/v1/nodes/{id}/vulnerabilities":        "Open vulnerability findings for an endpoint",
 	"POST /api/v1/nodes/{id}/certificate":           "Rotate the endpoint certificate",

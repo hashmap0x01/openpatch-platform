@@ -39,7 +39,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { askCopilot, downloadEvidencePack, generateEvidencePack, hostRebootNode, listEvidencePacks, loadNode, moveNodesToRing, openEvidenceReport, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
+import { askCopilot, downloadEvidencePack, generateEvidencePack, deferReboot, hostRebootNode, listEvidencePacks, loadNode, moveNodesToRing, openEvidenceReport, patchAction, rebootNode, runPipelineTest } from "@/lib/api";
 import {
   fmtDateTime,
   humanStatus,
@@ -615,6 +615,11 @@ function EndpointDrawer({
   onChangeTicket: (value: string) => void;
 }) {
   const [tab, setTab] = useState("overview");
+  const [deferOpen, setDeferOpen] = useState(false);
+  const [deferHours, setDeferHours] = useState(24);
+  const [deferReason, setDeferReason] = useState("");
+  const [deferBusy, setDeferBusy] = useState(false);
+  const [deferError, setDeferError] = useState<string | null>(null);
   const [forceNow, setForceNow] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [busyTest, setBusyTest] = useState<string | null>(null);
@@ -680,6 +685,23 @@ function EndpointDrawer({
   );
   const showSelfTest = selfTestOpen ?? autoOpenSelfTest;
   const ring = fleet.snapshot.rings.find((item) => item.id === node.ring_id);
+
+  const submitDefer = async () => {
+    if (!node) return;
+    setDeferBusy(true);
+    setDeferError(null);
+    try {
+      const result = await deferReboot(node.id, deferHours, deferReason.trim());
+      toast.push("Reboot deferred", `Deferred until ${fmtDateTime(result.deferred_until)} (deferral #${result.deferrals}). SLA timer continues.`, "info");
+      setDeferOpen(false);
+      setDeferReason("");
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+    } catch (error) {
+      setDeferError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDeferBusy(false);
+    }
+  };
 
   const openRebootModal = () => {
     setRebootError(null);
@@ -901,6 +923,19 @@ function EndpointDrawer({
                       <Power className="h-3.5 w-3.5" /> Reboot endpoint
                     </button>
                   ))}
+                {node.pending_reboot && (
+                  <button className="btn h-8 shrink-0" onClick={() => { setDeferError(null); setDeferReason(""); setDeferHours(24); setDeferOpen(true); }}>
+                    Defer
+                  </button>
+                )}
+                {node.pending_reboot_since && (
+                  <div className="w-full text-[10px] leading-relaxed text-muted">
+                    Required since {fmtDateTime(node.pending_reboot_since)}
+                    {ring ? ` · SLA ${ring.reboot_sla_hours || 24}h` : ""}
+                    {node.reboot_deferrals ? ` · deferred ${node.reboot_deferrals} time${node.reboot_deferrals === 1 ? "" : "s"}` : ""}
+                    {node.reboot_deferred_until ? ` · until ${fmtDateTime(node.reboot_deferred_until)}` : ""}
+                  </div>
+                )}
               </div>
             )}
             {node.rebooted_at && (
@@ -1261,6 +1296,35 @@ function EndpointDrawer({
         {tab === "ai" && <AiBrief node={node} />}
       </div>
     </Drawer>
+
+    <Modal
+      open={deferOpen}
+      onClose={() => { if (!deferBusy) setDeferOpen(false); }}
+      title="Defer pending reboot"
+      subtitle={`${node.hostname} will remain pending; the SLA timer keeps running.`}
+      footer={
+        <>
+          <button className="btn" onClick={() => setDeferOpen(false)} disabled={deferBusy}>Cancel</button>
+          <button className="btn-primary" onClick={() => void submitDefer()} disabled={deferBusy}>
+            {deferBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            Defer reboot
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <label className="label" htmlFor="defer-hours">Defer for (hours)</label>
+          <input id="defer-hours" className="input mt-1" type="number" min={1} max={168} value={deferHours} onChange={(event) => setDeferHours(Number(event.target.value))} />
+          <p className="mt-1 text-[9.5px] text-muted">Overdue notifications are suppressed until this time; the pending reboot remains visible and auditable.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="defer-reason">Reason (audit trail)</label>
+          <input id="defer-reason" className="input mt-1" value={deferReason} maxLength={200} onChange={(event) => setDeferReason(event.target.value)} placeholder="Business hours; defer to maintenance window" />
+        </div>
+        {deferError && <div className="rounded-lg border border-danger/25 bg-danger/[0.05] px-3 py-2 text-[10.5px] text-danger">{deferError}</div>}
+      </div>
+    </Modal>
 
     <Modal
       open={rebootOpen}

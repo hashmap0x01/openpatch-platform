@@ -109,7 +109,9 @@ func (s *Store) EnqueueReboot(ctx context.Context, nodeID string, runNow bool, d
 	policy, cron, timezone := "", "", "local"
 	if ringID != "" {
 		err := s.pool.QueryRow(ctx, `
-			SELECT COALESCE(reboot_policy, ''), COALESCE(maintenance_window_cron, ''), COALESCE(timezone, 'local')
+			SELECT COALESCE(reboot_policy, ''),
+			       COALESCE(NULLIF(reboot_window_cron, ''), maintenance_window_cron, ''),
+			       COALESCE(timezone, 'local')
 			FROM patch_rings WHERE id = $1`, ringID).Scan(&policy, &cron, &timezone)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err

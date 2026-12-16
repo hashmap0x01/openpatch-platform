@@ -8,6 +8,19 @@ semantic versioning.
 
 ### Added
 
+- Reboot deferral/maintenance policies and SLA evidence (P2.7, migration 0030):
+  per-ring `reboot_window_cron` (optional; empty falls back to maintenance
+  window) and `reboot_sla_hours` (default 24, 1–168); node
+  `pending_reboot_since`, `reboot_deferrals`, `reboot_deferred_until`,
+  `reboot_overdue_notified_at`. `POST /api/v1/nodes/{id}/reboot/defer` records
+  1–168 hour deferral with reason and audits `node.reboot_deferred`. Maintenance
+  worker notifies channels subscribed to new `reboot.overdue` event once per
+  24h and audits `node.reboot_overdue_notified`. Rings UI adds reboot window/SLA
+  fields; endpoint pending-reboot banner shows required-since, SLA, deferral
+  count and a Defer modal; evidence pack `reboot_proof` adds pending_since,
+  pending_for_hours, sla_hours, overdue, deferral_count, deferred_until.
+  Automatic reboot remains opt-in (no silent automatic action added).
+
 - Third-party application patching catalogue v1 (P2.6, migration 0029):
   `app_catalogue` with 29 seeded high-value app definitions (metadata and
   detection names only — no invented versions/URLs/checksums), `app_releases`
