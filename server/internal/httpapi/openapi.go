@@ -872,6 +872,9 @@ var openAPIRouteSummary = map[string]string{
 	"GET /api/v1/patch-cache/{id}/download":         "Download a cached artifact",
 	"GET /api/v1/vulnerabilities":                   "List vulnerability findings with CVSS, KEV and EPSS context",
 	"GET /api/v1/rings":                             "List patch rings and live rollout state",
+	"GET /api/v1/approvals":                         "List four-eyes approval requests (filter by status)",
+	"POST /api/v1/approvals/{id}/approve":           "Approve a pending request as a second approver (not the requester)",
+	"POST /api/v1/approvals/{id}/reject":            "Reject a pending request with a reason",
 	"GET /api/v1/rings/{id}/probes":                 "List operator-defined health probes for a ring",
 	"POST /api/v1/rings/{id}/probes":                "Add a typed health probe to a ring (validated, audited)",
 	"DELETE /api/v1/rings/{id}/probes/{probeId}":    "Remove a health probe from a ring (audited)",
@@ -1088,6 +1091,18 @@ func openAPIRouteDocs() map[string]routeDoc {
 		RequestBody: jsonRequestBody(oasRef("NodeIDsRequest"), map[string]any{
 			"promote": map[string]any{"node_ids": []string{"c3d4e5f6-0000-4000-8000-000000000003"}, "ring": "pilot"},
 		}, true),
+	}
+	docs["GET /api/v1/approvals"] = routeDoc{
+		Summary:     openAPIRouteSummary["GET /api/v1/approvals"],
+		Description: "Requires patches:read. Gated actions (patch pushes, node reboots, host restarts in rings that require four-eyes) appear here as pending requests. Requires an operator other than the requester to approve. Self-approval is refused even for super_admin (409 self_approval_forbidden).",
+	}
+	docs["POST /api/v1/approvals/{id}/approve"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/approvals/{id}/approve"],
+		Description: "Requires patches:write. Approving executes the queued action, records approval.approved in the audit log, and links any change ticket. Returns 409 self_approval_forbidden when the approver is the requester.",
+	}
+	docs["POST /api/v1/approvals/{id}/reject"] = routeDoc{
+		Summary:     openAPIRouteSummary["POST /api/v1/approvals/{id}/reject"],
+		Description: "Requires patches:write. Rejecting closes the request without executing it and records approval.rejected in the audit log.",
 	}
 	docs["POST /api/v1/nodes/{id}/reboot"] = routeDoc{
 		Summary:     openAPIRouteSummary["POST /api/v1/nodes/{id}/reboot"],
