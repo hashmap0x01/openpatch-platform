@@ -122,6 +122,9 @@ func (a *API) routeSpecs() []routeSpec {
 		{Method: http.MethodPost, Path: "/api/v1/rings", Auth: routeOperator, Permission: "rings:write", Handler: a.createRing},
 		{Method: http.MethodPatch, Path: "/api/v1/rings/{id}", Auth: routeOperator, Permission: "rings:write", Handler: a.updateRing},
 		{Method: http.MethodPost, Path: "/api/v1/rings/{id}/actions", Auth: routeOperator, Permission: "rings:write", Handler: a.ringAction},
+		{Method: http.MethodGet, Path: "/api/v1/rings/{id}/probes", Auth: routeOperator, Permission: "rings:read", Handler: a.listRingProbes},
+		{Method: http.MethodPost, Path: "/api/v1/rings/{id}/probes", Auth: routeOperator, Permission: "rings:write", Handler: a.createRingProbe},
+		{Method: http.MethodDelete, Path: "/api/v1/rings/{id}/probes/{probeId}", Auth: routeOperator, Permission: "rings:write", Handler: a.deleteRingProbe},
 		{Method: http.MethodGet, Path: "/api/v1/feeds", Auth: routeOperator, Permission: "feeds:read", Handler: a.listFeeds},
 		{Method: http.MethodPost, Path: "/api/v1/feeds/sync", Auth: routeOperator, Permission: "feeds:write", Handler: a.syncFeeds},
 

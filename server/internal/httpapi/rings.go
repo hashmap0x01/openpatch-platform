@@ -51,6 +51,13 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 			return fmt.Errorf("reboot window: %w", err)
 		}
 	}
+	if update.AutoRollback != nil && *update.AutoRollback && (update.Transactional == nil || !*update.Transactional) {
+		// auto_rollback only has meaning inside a transactional patch; PATCH sends
+		// unrelated fields too, so the store also keeps the stored flag if omitted.
+		if creating {
+			return errors.New("auto_rollback requires transactional to be enabled")
+		}
+	}
 	if update.RebootSLAHours < 0 || update.RebootSLAHours > 168 {
 		return errors.New("reboot SLA hours must be between 1 and 168 (0 keeps the default)")
 	}

@@ -410,6 +410,8 @@ type Ring struct {
 	RequireChangeTicket   bool       `json:"require_change_ticket"`
 	RebootWindowCron      string     `json:"reboot_window_cron"`
 	RebootSLAHours        int        `json:"reboot_sla_hours"`
+	Transactional         bool       `json:"transactional"`
+	AutoRollback          bool       `json:"auto_rollback"`
 	NodeCount             int        `json:"node_count"`
 	State                 string     `json:"state"`
 	PauseReason           string     `json:"pause_reason"`
@@ -502,6 +504,24 @@ type RingUpdate struct {
 	RequireChangeTicket   *bool   `json:"require_change_ticket"`
 	RebootWindowCron      string  `json:"reboot_window_cron"`
 	RebootSLAHours        int     `json:"reboot_sla_hours"`
+	Transactional         *bool   `json:"transactional"`
+	AutoRollback          *bool   `json:"auto_rollback"`
+}
+
+// HealthProbe is an operator-defined post-install check. Kinds are typed so
+// the server never stores or runs free-form shell text.
+type HealthProbe struct {
+	ID             string    `json:"id"`
+	RingID         string    `json:"ring_id"`
+	Name           string    `json:"name"`
+	Kind           string    `json:"kind"`
+	Target         string    `json:"target"`
+	Expected       string    `json:"expected,omitempty"`
+	TimeoutSeconds int       `json:"timeout_seconds"`
+	Retries        int       `json:"retries"`
+	Enabled        bool      `json:"enabled"`
+	CreatedBy      string    `json:"created_by,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ApprovalRequest is a gated operator action awaiting a second approver.
