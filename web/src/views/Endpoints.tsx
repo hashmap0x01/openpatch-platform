@@ -978,6 +978,15 @@ function EndpointDrawer({
                   { label: "MAC address", value: node.mac_address, mono: true },
                   { label: "Agent version", value: node.agent_version || "Not enrolled", mono: true },
                   {
+                    label: "Rollback points",
+                    value:
+                      node.os_type !== "linux"
+                        ? "Not available on this OS yet"
+                        : (node.snapshot_providers ?? []).length > 0
+                          ? `${(node.snapshot_providers ?? []).join(", ")} — transactional patches can take a rollback point`
+                          : "None detected — transactional patches are refused in rings that require a rollback point",
+                  },
+                  {
                     label: "Agent privilege",
                     value:
                       node.os_type === "android"

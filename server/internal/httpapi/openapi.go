@@ -532,6 +532,7 @@ func openAPISchemas() map[string]any {
 			"status":                         oasString(),
 			"pending_reboot":                 oasBool(),
 			"virtualization":                 oasString(),
+			"snapshot_providers":             oasArray(oasString()),
 			"kernel_before":                  oasString(),
 			"rebooted_at":                    oasNullableTime(),
 			"boot_id":                        oasString(),

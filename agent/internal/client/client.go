@@ -94,6 +94,10 @@ type Host struct {
 	// BootID identifies the current OS boot (Linux boot_id). A change tells the
 	// server the endpoint rebooted and lets it record reboot evidence.
 	BootID string `json:"boot_id,omitempty"`
+	// SnapshotProviders lists the rollback-point providers available on this
+	// endpoint (btrfs, zfs, lvm-thin, apt-checkpoint). Empty means none; the
+	// server refuses transactional patches in rings that require a provider.
+	SnapshotProviders []string `json:"snapshot_providers,omitempty"`
 }
 
 type App struct {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -104,6 +105,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 				agent_version = COALESCE(NULLIF($12,''), agent_version),
 				agent_privilege = COALESCE(NULLIF($16,''), agent_privilege),
 				virtualization = COALESCE(NULLIF($17,''), virtualization),
+				snapshot_providers = $19::text[],
 				kernel_before = CASE WHEN $18 <> '' AND boot_id <> '' AND boot_id <> $18 THEN kernel_version ELSE kernel_before END,
 				rebooted_at = CASE WHEN $18 <> '' AND boot_id <> '' AND boot_id <> $18 THEN now() ELSE rebooted_at END,
 				boot_id = CASE WHEN $18 <> '' THEN $18 ELSE boot_id END,
@@ -121,7 +123,7 @@ func (s *Store) SaveInventory(ctx context.Context, secret string, req model.Inve
 			host.OSBuild, host.OSEcosystem, host.KernelVersion, host.Arch, host.IPAddress,
 			host.MACAddress, host.AgentVersion, normaliseNetworkMode(host.NetworkMode),
 			host.PendingReboot, status, host.AgentPrivilege, strings.ToLower(strings.TrimSpace(host.Virtualization)),
-			newBootID); err != nil {
+			newBootID, normaliseSnapshotProviders(host.SnapshotProviders)); err != nil {
 			return 0, 0, 0, err
 		}
 	}
@@ -1671,4 +1673,21 @@ func jsonOrEmpty(raw []byte) json.RawMessage {
 		return json.RawMessage(`[]`)
 	}
 	return json.RawMessage(raw)
+}
+
+// normaliseSnapshotProviders keeps only the known provider kinds, in a stable
+// order, so a buggy or hostile agent cannot write arbitrary text into the column.
+func normaliseSnapshotProviders(in []string) []string {
+	known := map[string]bool{"btrfs": true, "zfs": true, "lvm-thin": true, "apt-checkpoint": true}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, v := range in {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if known[v] && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
