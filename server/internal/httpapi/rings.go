@@ -13,7 +13,7 @@ import (
 	"github.com/openpatch/server/internal/store"
 )
 
-func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
+func normalizeRingUpdate(update *model.RingUpdate, creating, effectiveTransactional bool) error {
 	update.Name = strings.TrimSpace(update.Name)
 	update.AutoApproveSeverity = strings.TrimSpace(update.AutoApproveSeverity)
 	update.MaintenanceWindowCron = strings.TrimSpace(update.MaintenanceWindowCron)
@@ -51,10 +51,18 @@ func normalizeRingUpdate(update *model.RingUpdate, creating bool) error {
 			return fmt.Errorf("reboot window: %w", err)
 		}
 	}
-	if update.AutoRollback != nil && *update.AutoRollback && (update.Transactional == nil || !*update.Transactional) {
-		// auto_rollback only has meaning inside a transactional patch; PATCH sends
-		// unrelated fields too, so the store also keeps the stored flag if omitted.
-		if creating {
+	// auto_rollback only has meaning inside a transactional patch. On create the
+	// request is the whole state; on update a nil transactional means "keep the
+	// stored value", so the handler passes the effective value in via
+	// effectiveTransactional before this check runs.
+	if update.AutoRollback != nil && *update.AutoRollback {
+		if update.Transactional != nil && !*update.Transactional {
+			return errors.New("auto_rollback requires transactional to be enabled")
+		}
+		if update.Transactional == nil && !creating && !effectiveTransactional {
+			return errors.New("auto_rollback requires transactional to be enabled")
+		}
+		if update.Transactional == nil && creating {
 			return errors.New("auto_rollback requires transactional to be enabled")
 		}
 	}
@@ -93,7 +101,7 @@ func (a *API) createRing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if err := normalizeRingUpdate(&req, true); err != nil {
+	if err := normalizeRingUpdate(&req, true, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_ring", err.Error())
 		return
 	}
@@ -117,11 +125,20 @@ func (a *API) updateRing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if err := normalizeRingUpdate(&req, false); err != nil {
+	id := r.PathValue("id")
+	stored, err := a.store.GetRing(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "ring not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "database_error", "could not load ring")
+		return
+	}
+	if err := normalizeRingUpdate(&req, false, stored.Transactional); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_ring", err.Error())
 		return
 	}
-	id := r.PathValue("id")
 	ring, err := a.store.UpdateRing(r.Context(), id, req)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

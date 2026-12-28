@@ -44,7 +44,7 @@ func TestGateSecondApprovalNoopWithoutPolicy(t *testing.T) {
 
 func TestValidateRingUpdateChangeControl(t *testing.T) {
 	update := model.RingUpdate{Name: "Prod"}
-	if err := normalizeRingUpdate(&update, true); err != nil {
+	if err := normalizeRingUpdate(&update, true, false); err != nil {
 		t.Fatalf("normalize ring: %v", err)
 	}
 	if update.RequireSecondApproval != nil || update.RequireChangeTicket != nil {
@@ -52,7 +52,7 @@ func TestValidateRingUpdateChangeControl(t *testing.T) {
 	}
 	yes, no := true, false
 	update = model.RingUpdate{Name: "Prod", RequireSecondApproval: &yes, RequireChangeTicket: &no}
-	if err := normalizeRingUpdate(&update, true); err != nil {
+	if err := normalizeRingUpdate(&update, true, false); err != nil {
 		t.Fatalf("normalize ring: %v", err)
 	}
 	if update.RequireSecondApproval == nil || !*update.RequireSecondApproval || update.RequireChangeTicket == nil || *update.RequireChangeTicket {
@@ -62,26 +62,26 @@ func TestValidateRingUpdateChangeControl(t *testing.T) {
 
 func TestValidateRingUpdateRebootPolicy(t *testing.T) {
 	bad := model.RingUpdate{Name: "Prod", RebootWindowCron: "not a cron"}
-	if err := normalizeRingUpdate(&bad, true); err == nil {
+	if err := normalizeRingUpdate(&bad, true, false); err == nil {
 		t.Fatal("invalid reboot window cron accepted")
 	}
 	tooLong := model.RingUpdate{Name: "Prod", RebootSLAHours: 169}
-	if err := normalizeRingUpdate(&tooLong, true); err == nil {
+	if err := normalizeRingUpdate(&tooLong, true, false); err == nil {
 		t.Fatal("reboot SLA above 168h accepted")
 	}
 	ok := model.RingUpdate{Name: "Prod", RebootWindowCron: "0 3 * * 0", RebootSLAHours: 12}
-	if err := normalizeRingUpdate(&ok, true); err != nil {
+	if err := normalizeRingUpdate(&ok, true, false); err != nil {
 		t.Fatalf("valid reboot policy rejected: %v", err)
 	}
 	created := model.RingUpdate{Name: "Prod"}
-	if err := normalizeRingUpdate(&created, true); err != nil || created.RebootSLAHours != 24 {
+	if err := normalizeRingUpdate(&created, true, false); err != nil || created.RebootSLAHours != 24 {
 		t.Fatalf("default reboot SLA not 24: %+v err=%v", created, err)
 	}
 }
 
 func TestValidateRingUpdateClearRebootWindow(t *testing.T) {
 	update := model.RingUpdate{Name: "Prod"}
-	if err := normalizeRingUpdate(&update, false); err != nil {
+	if err := normalizeRingUpdate(&update, false, false); err != nil {
 		t.Fatalf("empty reboot window must be accepted to clear/fallback: %v", err)
 	}
 	if update.RebootWindowCron != "" {

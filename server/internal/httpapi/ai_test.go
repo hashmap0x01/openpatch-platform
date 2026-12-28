@@ -66,14 +66,14 @@ func TestTrimHistoryRejectsUnknownRolesAndBoundsContent(t *testing.T) {
 
 func TestNormalizeRingUpdate(t *testing.T) {
 	update := model.RingUpdate{Name: " Branch office ", MaintenanceWindowCron: "0 3 * * 1", MaxFailurePercent: 5}
-	if err := normalizeRingUpdate(&update, true); err != nil {
+	if err := normalizeRingUpdate(&update, true, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if update.Name != "Branch office" || update.AutoApproveSeverity != "critical" || update.RebootPolicy != "prompt_user_deferrable" {
 		t.Fatalf("defaults were not applied: %+v", update)
 	}
 	bad := model.RingUpdate{Name: "x", MaintenanceWindowCron: "every day"}
-	if err := normalizeRingUpdate(&bad, true); err == nil {
+	if err := normalizeRingUpdate(&bad, true, false); err == nil {
 		t.Fatal("invalid cron should be rejected")
 	}
 }
