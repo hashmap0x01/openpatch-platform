@@ -93,6 +93,7 @@ export interface Node {
   kernel_before?: string;
   rebooted_at?: string | null;
   boot_id?: string;
+  snapshot_providers?: string[];
   hypervisor?: HypervisorLink;
   last_seen?: string | null;
   last_seen_seconds_ago?: number | null;

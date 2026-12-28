@@ -335,7 +335,7 @@ then extend to Windows VSS and macOS APFS in Phase 3.
     policy reference. API + dashboard controls on the rings screen.
   - Existing pipeline self-test remains the safe probe path.
 
-- [ ] **T1.2 Agent snapshot providers** (L)
+- [x] **T1.2 Agent snapshot providers** (L)
   - Go interfaces: `Snapshotter { Create() (ref, error); Restore(ref) error; Delete(ref) error }`.
   - Linux providers: BTRFS subvolume snapshot, ZFS snapshot, LVM thin snapshot,
     and an APT/package-level checkpoint fallback (record installed versions and

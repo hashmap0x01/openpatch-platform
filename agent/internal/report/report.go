@@ -94,6 +94,7 @@ func baseHost() client.Host {
 	host.OSVersion, host.OSBuild, host.KernelVersion, host.OSEcosystem = osDetails(context.Background())
 	host.Virtualization = detectVirtualization(context.Background())
 	host.BootID = bootID()
+	host.SnapshotProviders = snapshotProviders(context.Background())
 	return host
 }
 

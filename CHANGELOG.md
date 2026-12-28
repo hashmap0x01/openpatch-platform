@@ -8,6 +8,15 @@ semantic versioning.
 
 ### Added
 
+- Agent rollback-point providers (T1.2): a new `agent/internal/snapshot`
+  package with a `Snapshotter` contract and four Linux providers: BTRFS
+  read-only subvolume snapshots, ZFS dataset snapshots, LVM thin snapshots, and
+  an APT package checkpoint that records installed versions and restores from
+  the local `.deb` cache. Every command runs as an argv array, never a shell
+  string, and snapshot names are validated. Endpoints report available
+  providers in inventory (`snapshot_providers`, stored per node by migration
+  0032 and shown on the endpoint overview). Taking or restoring a snapshot is
+  not triggered by any task yet; transactional execution follows in T1.3–T1.4.
 - Transactional patching foundation (T1.1): rings gain `transactional` and
   `auto_rollback` policy flags (`auto_rollback` requires `transactional`), and
   operators can define typed health probes per ring
