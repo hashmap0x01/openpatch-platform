@@ -204,6 +204,8 @@ export interface Ring {
   require_change_ticket: boolean;
   reboot_window_cron: string;
   reboot_sla_hours: number;
+  transactional: boolean;
+  auto_rollback: boolean;
   node_count: number;
   state: string;
   pause_reason: string;
@@ -660,4 +662,18 @@ export interface ApprovalListResponse {
   approvals: ApprovalRequest[];
   pending: number;
   total: number;
+}
+
+export interface HealthProbe {
+  id: string;
+  ring_id: string;
+  name: string;
+  kind: "systemd-active" | "tcp-port" | "http-get" | "process-alive";
+  target: string;
+  expected?: string;
+  timeout_seconds: number;
+  retries: number;
+  enabled: boolean;
+  created_by?: string;
+  created_at: string;
 }

@@ -20,7 +20,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { browserTimezone, createRing, loadRingActivity, ringAction, updateRing } from "@/lib/api";
+import { browserTimezone, createRing, createRingProbe, deleteRingProbe, listRingProbes, loadRingActivity, ringAction, updateRing } from "@/lib/api";
 import {
   cronDescription,
   humanStatus,
@@ -29,7 +29,7 @@ import {
   ringLabel,
   statusTone,
 } from "@/lib/format";
-import type { Ring } from "@/lib/types";
+import type { HealthProbe, Ring } from "@/lib/types";
 import { Badge, Card, EmptyState, Modal, ProgressBar, toneBg } from "@/components/ui";
 import { PageHeader, usePermission } from "@/components/Layout";
 import { useToast } from "@/components/Toast";
@@ -107,7 +107,12 @@ export function Rings() {
     require_change_ticket: false,
     reboot_window_cron: "",
     reboot_sla_hours: 24,
+    transactional: false,
+    auto_rollback: false,
   });
+  const [probes, setProbes] = useState<HealthProbe[]>([]);
+  const [probeDraft, setProbeDraft] = useState({ name: "", kind: "systemd-active" as HealthProbe["kind"], target: "", expected: "", timeout_seconds: 10, retries: 0 });
+  const [probeBusy, setProbeBusy] = useState(false);
 
   const activityQuery = useQuery({
     queryKey: ["ring-activity"],
@@ -135,7 +140,10 @@ export function Rings() {
       require_change_ticket: false,
       reboot_window_cron: "",
       reboot_sla_hours: 24,
+      transactional: false,
+      auto_rollback: false,
     });
+    setProbes([]);
     setEditing("new");
   };
 
@@ -152,8 +160,12 @@ export function Rings() {
       require_change_ticket: Boolean(ring.require_change_ticket),
       reboot_window_cron: ring.reboot_window_cron || "",
       reboot_sla_hours: ring.reboot_sla_hours || 24,
+      transactional: Boolean(ring.transactional),
+      auto_rollback: Boolean(ring.auto_rollback),
     });
     setEditing(ring);
+    setProbes([]);
+    void listRingProbes(ring.id).then((res) => setProbes(res.probes)).catch(() => setProbes([]));
   };
 
   const submit = async () => {
@@ -179,6 +191,34 @@ export function Rings() {
       toast.push("Could not save ring", error instanceof Error ? error.message : String(error), "error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const addProbe = async () => {
+    if (editing === "new" || editing === null) return;
+    setProbeBusy(true);
+    try {
+      const res = await createRingProbe(editing.id, { ...probeDraft, enabled: true });
+      setProbes((current) => [...current, res.probe]);
+      setProbeDraft({ ...probeDraft, name: "", target: "", expected: "" });
+      toast.push("Health probe added", `${res.probe.name} will run after each patch in this ring.`, "success");
+    } catch (error) {
+      toast.push("Could not add probe", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setProbeBusy(false);
+    }
+  };
+
+  const removeProbe = async (probe: HealthProbe) => {
+    if (editing === "new" || editing === null) return;
+    setProbeBusy(true);
+    try {
+      await deleteRingProbe(editing.id, probe.id);
+      setProbes((current) => current.filter((item) => item.id !== probe.id));
+    } catch (error) {
+      toast.push("Could not remove probe", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setProbeBusy(false);
     }
   };
 
@@ -705,6 +745,54 @@ export function Rings() {
                 </span>
               </span>
             </label>
+            <label className="mt-2 flex items-start gap-2 text-[10.5px] text-soft">
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" checked={form.transactional} onChange={(event) => setForm({ ...form, transactional: event.target.checked, auto_rollback: event.target.checked ? form.auto_rollback : false })} />
+              <span>
+                <span className="font-medium text-ink">Transactional patching</span>
+                <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted">
+                  Records a rollback point before each install and runs the ring's health probes afterwards. Probes are configured below; execution and rollback arrive in the next release.
+                </span>
+              </span>
+            </label>
+            <label className={`mt-2 flex items-start gap-2 text-[10.5px] ${form.transactional ? "text-soft" : "text-muted opacity-60"}`}>
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" disabled={!form.transactional} checked={form.auto_rollback} onChange={(event) => setForm({ ...form, auto_rollback: event.target.checked })} />
+              <span>
+                <span className="font-medium text-ink">Automatically roll back on probe failure</span>
+                <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted">
+                  Requires transactional patching. A failed probe restores the rollback point and pauses the ring.
+                </span>
+              </span>
+            </label>
+            {editing !== "new" && editing !== null && (
+              <div className="mt-3 rounded-lg border border-line bg-raised/40 p-3">
+                <div className="mb-2 text-[10.5px] font-medium text-ink">Health probes</div>
+                {probes.length === 0 ? (
+                  <div className="text-[9.5px] text-muted">No probes yet. Add checks such as a service unit or HTTP health endpoint.</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {probes.map((probe) => (
+                      <li key={probe.id} className="flex items-center justify-between gap-2 text-[10px] text-soft">
+                        <span className="truncate"><span className="font-medium text-ink">{probe.name}</span> · {probe.kind} · {probe.target}</span>
+                        <button className="btn h-6 px-2 text-[9.5px]" disabled={probeBusy} onClick={() => void removeProbe(probe)}>Remove</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input className="input h-7 text-[10px]" placeholder="Probe name" value={probeDraft.name} onChange={(event) => setProbeDraft({ ...probeDraft, name: event.target.value })} />
+                  <select className="input h-7 text-[10px]" value={probeDraft.kind} onChange={(event) => setProbeDraft({ ...probeDraft, kind: event.target.value as HealthProbe["kind"] })}>
+                    <option value="systemd-active">systemd unit active</option>
+                    <option value="process-alive">process alive</option>
+                    <option value="tcp-port">TCP port open</option>
+                    <option value="http-get">HTTP GET returns 2xx</option>
+                  </select>
+                  <input className="input h-7 text-[10px]" placeholder={probeDraft.kind === "systemd-active" ? "nginx.service" : probeDraft.kind === "tcp-port" ? "127.0.0.1:8080" : probeDraft.kind === "http-get" ? "http://127.0.0.1:8080/healthz" : "process name"} value={probeDraft.target} onChange={(event) => setProbeDraft({ ...probeDraft, target: event.target.value })} />
+                  <button className="btn-primary h-7 text-[10px]" disabled={probeBusy || !probeDraft.name || !probeDraft.target} onClick={() => void addProbe()}>
+                    {probeBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Add probe
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="rounded-lg border border-line bg-raised/40 px-3 py-2 text-[10px] leading-relaxed text-muted">
             Changing the window or timezone re-times every queued install in this ring to the new opening.

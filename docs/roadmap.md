@@ -324,7 +324,7 @@ Our faster/different design:
 Goal: the signature capability. Ship it on Linux where the lab can prove it,
 then extend to Windows VSS and macOS APFS in Phase 3.
 
-- [ ] **T1.1 Data model and policy** (M)
+- [x] **T1.1 Data model and policy** (M)
   - Migration: `node_snapshots` (id, node_id, kind, reference, size_bytes,
     status, created_at, expires_at), `patch_transactions` (id, task_id,
     node_id, snapshot_id, phase, outcome, rollback_reason, started_at,

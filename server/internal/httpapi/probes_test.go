@@ -1,0 +1,49 @@
+package httpapi
+
+import (
+	"testing"
+
+	"github.com/openpatch/server/internal/model"
+)
+
+func TestValidateHealthProbeKinds(t *testing.T) {
+	good := []model.HealthProbe{
+		{Name: "nginx unit", Kind: "systemd-active", Target: "nginx.service", TimeoutSeconds: 10},
+		{Name: "app process", Kind: "process-alive", Target: "gunicorn", TimeoutSeconds: 5},
+		{Name: "web port", Kind: "tcp-port", Target: "127.0.0.1:8080", TimeoutSeconds: 3, Retries: 2},
+		{Name: "health", Kind: "http-get", Target: "http://127.0.0.1:8080/healthz", Expected: "ok", TimeoutSeconds: 5},
+	}
+	for _, p := range good {
+		p := p
+		if err := ValidateHealthProbe(&p); err != nil {
+			t.Fatalf("valid %s probe rejected: %v", p.Kind, err)
+		}
+	}
+	// Default timeout applied when omitted.
+	def := model.HealthProbe{Name: "unit", Kind: "systemd-active", Target: "sshd.service"}
+	if err := ValidateHealthProbe(&def); err != nil || def.TimeoutSeconds != 10 {
+		t.Fatalf("default timeout not applied: %+v err=%v", def, err)
+	}
+}
+
+func TestValidateHealthProbeRejectsInjectionAndBadInput(t *testing.T) {
+	bad := []model.HealthProbe{
+		{Name: "x", Kind: "command", Target: "/bin/sh -c id"},
+		{Name: "x", Kind: "systemd-active", Target: "nginx.service; rm -rf /"},
+		{Name: "x", Kind: "systemd-active", Target: "nginx.service", Expected: "active"},
+		{Name: "x", Kind: "process-alive", Target: "/usr/bin/nginx"},
+		{Name: "x", Kind: "tcp-port", Target: "localhost"},
+		{Name: "x", Kind: "tcp-port", Target: "localhost:70000"},
+		{Name: "x", Kind: "http-get", Target: "file:///etc/passwd"},
+		{Name: "x", Kind: "http-get", Target: "http://"},
+		{Name: "bad;name", Kind: "systemd-active", Target: "nginx.service"},
+		{Name: "x", Kind: "systemd-active", Target: "nginx.service", TimeoutSeconds: 61},
+		{Name: "x", Kind: "systemd-active", Target: "nginx.service", Retries: 6},
+	}
+	for i, p := range bad {
+		p := p
+		if err := ValidateHealthProbe(&p); err == nil {
+			t.Fatalf("case %d accepted but must be rejected: %+v", i, p)
+		}
+	}
+}

@@ -34,6 +34,7 @@ import type {
   NotificationTestResult,
   UserRecord,
   Vulnerability,
+  HealthProbe,
 } from "@/lib/types";
 
 const BASE_KEY = "openpatch.base";
@@ -583,6 +584,25 @@ export interface RingInput {
   require_change_ticket: boolean;
   reboot_window_cron: string;
   reboot_sla_hours: number;
+  transactional?: boolean;
+  auto_rollback?: boolean;
+}
+
+export async function listRingProbes(ringId: string) {
+  return request<{ probes: HealthProbe[]; total: number }>(`/api/v1/rings/${encodeURIComponent(ringId)}/probes`);
+}
+
+export async function createRingProbe(ringId: string, input: Omit<HealthProbe, "id" | "ring_id" | "created_at" | "created_by">) {
+  return request<{ probe: HealthProbe }>(`/api/v1/rings/${encodeURIComponent(ringId)}/probes`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteRingProbe(ringId: string, probeId: string) {
+  return request<{ deleted: boolean }>(`/api/v1/rings/${encodeURIComponent(ringId)}/probes/${encodeURIComponent(probeId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function browserTimezone(): string {

@@ -8,6 +8,14 @@ semantic versioning.
 
 ### Added
 
+- Transactional patching foundation (T1.1): rings gain `transactional` and
+  `auto_rollback` policy flags (`auto_rollback` requires `transactional`), and
+  operators can define typed health probes per ring
+  (`systemd-active`, `process-alive`, `tcp-port`, `http-get`) through
+  `GET/POST /api/v1/rings/{id}/probes` and
+  `DELETE /api/v1/rings/{id}/probes/{probeId}`. Probe input is validated
+  server-side and never executed as shell text. Probe execution and automatic
+  rollback follow in T1.2–T1.4.
 - Console session lifecycle and role-aware visibility: the sidebar now has a
   **Sign out** action that revokes the current server session
   (`POST /api/v1/auth/logout`), clears the local/session token and reopens the
