@@ -8,6 +8,13 @@ semantic versioning.
 
 ### Added
 
+- Health probes run after patch installs (T1.3): each `INSTALL_PATCH` task
+  carries the ring's enabled probes (kinds `systemd-active`, `process-alive`,
+  `tcp-port`, `http-get`), and the agent runs them after a successful install
+  with per-probe retries and linear backoff. Every probe's outcome (pass/fail,
+  attempts, latency, output) is written to the task ledger. A failing probe
+  marks the task `failed`, which counts toward the ring's failure budget. The
+  install itself is not reverted; automatic rollback is T1.4.
 - Agent rollback-point providers (T1.2): a new `agent/internal/snapshot`
   package with a `Snapshotter` contract and four Linux providers: BTRFS
   read-only subvolume snapshots, ZFS dataset snapshots, LVM thin snapshots, and

@@ -344,7 +344,7 @@ then extend to Windows VSS and macOS APFS in Phase 3.
     transactional task) if no provider and policy requires one.
   - Retention/cleanup policy driven by server-side expiry.
 
-- [ ] **T1.3 Health probes** (M)
+- [x] **T1.3 Health probes** (M)
   - Probe kinds: `systemd-active`, `tcp-port`, `http-get` (expect status/body
     substring), `command` (exit code, timeout), `process-alive`.
   - Run after install before marking the task succeeded; retries with delay to
