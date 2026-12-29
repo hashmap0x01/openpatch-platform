@@ -909,9 +909,20 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		INSERT INTO agent_tasks (node_id, patch_id, kind, payload, available_at)
 		SELECT p.node_id, p.id,
 		       CASE WHEN p.status = 'scheduled' THEN 'INSTALL_PATCH' ELSE 'DOWNLOAD_PATCH' END,
-		       CASE WHEN COALESCE(p.recipe, '{}'::jsonb) <> '{}'::jsonb
+		       (CASE WHEN COALESCE(p.recipe, '{}'::jsonb) <> '{}'::jsonb
 		            THEN p.recipe || jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,''))
-		            ELSE jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')) END,
+		            ELSE jsonb_build_object('package', p.package_name, 'version', COALESCE(p.target_version,'')) END)
+		       || CASE WHEN p.status = 'scheduled' AND $6::text <> '' THEN
+		            jsonb_build_object('probes', COALESCE((
+		              SELECT jsonb_agg(jsonb_build_object(
+		                'name', hp.name, 'kind', hp.kind, 'target', hp.target,
+		                'expected', hp.expected, 'timeout_seconds', hp.timeout_seconds,
+		                'retries', hp.retries)
+		                ORDER BY hp.created_at, hp.name)
+		              FROM health_probes hp
+		              WHERE hp.ring_id = $6::text AND hp.enabled
+		            ), '[]'::jsonb))
+		          ELSE '{}'::jsonb END,
 		       CASE WHEN p.status = 'scheduled' THEN
 		            $2::timestamptz + make_interval(secs => CASE WHEN $5::bigint > 0
 		              THEN MOD(ABS(hashtext($1::text)::bigint), $5::bigint) ELSE 0 END)
@@ -930,7 +941,7 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		  AND NOT EXISTS (
 		      SELECT 1 FROM agent_tasks t
 		      WHERE t.patch_id = p.id AND t.status IN ('pending','claimed','running','succeeded')
-		  )`, nodeID, installAt, allowInstall, patchID, windowOffsetSeconds)
+		  )`, nodeID, installAt, allowInstall, patchID, windowOffsetSeconds, ringID)
 	return err
 }
 

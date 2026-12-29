@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/openpatch/agent/internal/client"
+	"github.com/openpatch/agent/internal/probe"
 	"github.com/openpatch/agent/internal/selfupdate"
 )
 
@@ -159,7 +160,56 @@ func (r *Runner) install(ctx context.Context, task client.Task) Result {
 			}
 		}
 	}
-	return Result{Status: status, ExitCode: intPtr(exitCode), Output: truncate(text, 8000)}
+	res := Result{Status: status, ExitCode: intPtr(exitCode), Output: truncate(text, 8000)}
+	if status == "succeeded" {
+		res = applyProbes(ctx, task, res)
+	}
+	return res
+}
+
+// applyProbes runs the ring's health probes (T1.3) after a successful install
+// and records every outcome in the task output. A failing probe marks the task
+// failed so the ledger and the ring's failure budget see it. The install is not
+// reverted here; automatic rollback is T1.4.
+func applyProbes(ctx context.Context, task client.Task, res Result) Result {
+	probes := parseProbes(task)
+	if len(probes) == 0 {
+		return res
+	}
+	exec := &probe.Executor{Exec: probe.ExecRunner}
+	var lines []string
+	results := make([]probe.Result, 0, len(probes))
+	for _, p := range probes {
+		r := exec.Run(ctx, p)
+		results = append(results, r)
+		state := "PASS"
+		if !r.Passed {
+			state = "FAIL"
+		}
+		lines = append(lines, fmt.Sprintf("probe %s [%s %s] %s attempts=%d latency=%dms %s",
+			r.Name, r.Kind, r.Target, state, r.Attempts, r.LatencyMS, r.Output))
+	}
+	res.Output = truncate(res.Output+"\n\nOpenPatch health probes:\n"+strings.Join(lines, "\n"), 8000)
+	if !probe.Summarise(results) {
+		res.Status = "failed"
+		res.Output += "\nOpenPatch: one or more health probes failed after the install."
+	}
+	return res
+}
+
+// parseProbes reads the probe definitions the server embedded at queue time.
+// Unknown or malformed entries are dropped; the probe package validates the rest.
+func parseProbes(task client.Task) []probe.Probe {
+	if len(task.Payload) == 0 {
+		return nil
+	}
+	var body struct {
+		Probes []probe.Probe `json:"probes"`
+	}
+	if err := json.Unmarshal(task.Payload, &body); err != nil {
+		return nil
+	}
+	return body.Probes
 }
 
 func isSystemUpdate(task client.Task) bool {
