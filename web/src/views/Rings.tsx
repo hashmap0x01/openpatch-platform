@@ -230,9 +230,7 @@ export function Rings() {
 
   const openFailedTask = (nodeId: string) => {
     if (!nodeId) return;
-    shell.navigate("endpoints");
-    // open node details by selecting it; endpoint view reads query/hash? fallback: set hash
-    window.location.hash = `#/endpoints?node=${encodeURIComponent(nodeId)}`;
+    shell.openNode(nodeId);
   };
 
   const ignoreFailedPatch = async (task: { node_id: string; patch_id?: string; id: string; package_name: string }) => {
