@@ -32,10 +32,10 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` deferred
 
 ## P1 — Product reliability (patch/VA)
 
-- [ ] **Failed-task clarity**: distinguish patch failure vs task-runtime failure vs historical/unknown-task-kind; show package/advisory/severity/host/action everywhere.
-- [ ] **Retry failed patch** action (re-queue same patch) + bulk retry/ignore in Endpoints.
-- [ ] **Unknown task kind handling**: don’t surface raw “Unknown task kind REBOOT” as user-facing failure without explanation; mark unsupported/legacy task cleanly.
-- [ ] **Reconcile counters**: global task errors vs ring patch errors labeled clearly in UI.
+- [x] **Failed-task clarity** (reason + raw output + advisory/severity + inspect/ignore) : distinguish patch failure vs task-runtime failure vs historical/unknown-task-kind; show package/advisory/severity/host/action everywhere.
+- [~] **Retry/ignore failed patches**: bulk ignore/select-failed in Endpoints (PR #61); retry/re-queue action still todo.
+- [x] **Unknown task kind handling** (clear explanation shown; task-only failures labeled): don’t surface raw “Unknown task kind REBOOT” as user-facing failure without explanation; mark unsupported/legacy task cleanly.
+- [~] **Reconcile counters** (UI labels clarified; global vs ring patch-task counters still need explicit UI note): global task errors vs ring patch errors labeled clearly in UI.
 - [ ] **Patch source/caching errors**: show missing artifact/404 download reason with fix action (re-cache/upload).
 - [ ] **Agent update management**: show outdated agents, push update, compatibility.
 - [ ] **Scheduling/timezone**: global default timezone setting; clear local/server/browser display (partly done).
