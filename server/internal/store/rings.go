@@ -164,7 +164,7 @@ func (s *Store) ListRingActivity(ctx context.Context, limit int) ([]model.RingAc
 		SELECT t.id::text, COALESCE(t.patch_id::text,''), COALESCE(n.ring_id, ''), COALESCE(r.name, 'Unassigned'),
 		       n.id::text, n.hostname, COALESCE(n.os_type, 'unknown'),
 		       COALESCE(p.package_name, ''), COALESCE(p.current_version, ''),
-		       COALESCE(p.target_version, ''), COALESCE(p.advisory_id, ''),
+		       COALESCE(p.target_version, ''), COALESCE(p.advisory_id, ''), COALESCE(p.severity, ''),
 		       t.kind, t.status, t.exit_code, left(COALESCE(t.output, ''), 4000),
 		       t.available_at, t.created_at, t.claimed_at, t.finished_at
 		FROM agent_tasks t
@@ -182,7 +182,7 @@ func (s *Store) ListRingActivity(ctx context.Context, limit int) ([]model.RingAc
 		var item model.RingActivity
 		if err := rows.Scan(&item.ID, &item.PatchID, &item.RingID, &item.RingName, &item.NodeID,
 			&item.Hostname, &item.OSType, &item.PackageName, &item.CurrentVersion,
-			&item.TargetVersion, &item.AdvisoryID, &item.Kind, &item.Status,
+			&item.TargetVersion, &item.AdvisoryID, &item.Severity, &item.Kind, &item.Status,
 			&item.ExitCode, &item.Output, &item.AvailableAt, &item.CreatedAt,
 			&item.ClaimedAt, &item.FinishedAt); err != nil {
 			return nil, counts, err

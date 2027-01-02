@@ -452,6 +452,7 @@ type RingActivity struct {
 	CurrentVersion string     `json:"current_version"`
 	TargetVersion  string     `json:"target_version"`
 	AdvisoryID     string     `json:"advisory_id"`
+	Severity       string     `json:"severity,omitempty"`
 	Kind           string     `json:"kind"`
 	Status         string     `json:"status"`
 	ExitCode       *int       `json:"exit_code,omitempty"`

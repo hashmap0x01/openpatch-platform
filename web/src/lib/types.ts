@@ -239,6 +239,7 @@ export interface RingActivity {
   current_version: string;
   target_version: string;
   advisory_id: string;
+  severity?: string;
   kind: string;
   status: string;
   exit_code?: number | null;

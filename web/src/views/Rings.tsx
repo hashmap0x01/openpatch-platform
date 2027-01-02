@@ -84,6 +84,28 @@ function firstLine(text?: string): string {
   return (text ?? "").split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
 }
 
+function failureReason(task: { kind: string; output?: string; exit_code?: number | null; package_name?: string; advisory_id?: string }): string {
+  const out = (task.output || "").trim();
+  const lower = out.toLowerCase();
+  if (task.kind === "REBOOT" && lower.includes("unknown task kind")) {
+    return "Old agent/handler mismatch: queued reboot task type not supported on this node. Update the agent or ignore this historical task.";
+  }
+  if (lower.includes("download failed") && lower.includes("404")) {
+    return "Patch file could not be downloaded (404). Re-cache the artifact or ignore if it was a test/obsolete patch.";
+  }
+  if (lower.includes("install_failed_invalid_apk") || lower.includes("inconsistent with")) {
+    return "APK package mismatch. Upload the correct APK for this package and retry.";
+  }
+  if (lower.includes("not allowed to install apps")) {
+    return "Android permission missing: allow installs for OpenPatch Agent on the device, then retry.";
+  }
+  if (task.exit_code === 0 && out) {
+    return "Command exited 0 but verification failed (package version/source mismatch). Check package source/mirror, then retry.";
+  }
+  if (out) return firstLine(out);
+  return "Failed with no output. Open endpoint details for logs.";
+}
+
 export function Rings() {
   const fleet = useFleet();
   const canWrite = usePermission("rings:write");
@@ -383,7 +405,7 @@ export function Rings() {
                     <div className="mt-1 text-[10px] text-muted">{ring.completed_patches} of {ring.total_patches} patches installed</div>
                   </div>
                   <div className="text-right text-[10px] text-muted">
-                    <div className={ring.failed_tasks > 0 ? "text-danger" : ""}>{ring.failed_tasks} failed task{ring.failed_tasks === 1 ? "" : "s"}</div>
+                    <button className={ring.failed_tasks > 0 ? "text-danger hover:underline" : ""} onClick={() => { setFilter("errors"); setActivityPage(0); }} title="Show failed tasks">{ring.failed_tasks} failed task{ring.failed_tasks === 1 ? "" : "s"}</button>
                     <div>{ring.max_failure_percent_threshold}% budget</div>
                   </div>
                 </div>
@@ -627,19 +649,29 @@ export function Rings() {
                   <div key={task.id} className="rounded-lg border border-danger/25 bg-danger/[0.04] px-2.5 py-2">
                     <div className="flex items-start justify-between gap-2">
                       <button className="min-w-0 text-left" onClick={() => openFailedTask(task.node_id)} title="Open endpoint details">
-                        <div className="truncate text-[10.5px] font-medium text-danger hover:underline">{task.package_name || task.kind}</div>
-                        <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)}{task.advisory_id ? ` · ${task.advisory_id}` : ""} · {relTime(task.finished_at ?? task.claimed_at)}</div>
+                        <div className="truncate text-[10.5px] font-medium text-danger hover:underline">{task.package_name || taskKind(task.kind)}</div>
+                        <div className="mt-0.5 text-[9.5px] text-muted">
+                          {task.hostname} · {taskKind(task.kind)}
+                          {task.advisory_id ? ` · ${task.advisory_id}` : ""}
+                          {task.severity ? ` · ${task.severity}` : ""}
+                          {" · "}{relTime(task.finished_at ?? task.claimed_at)}
+                        </div>
                       </button>
                       <span className="shrink-0 font-mono text-[9.5px] text-danger">{task.status === "failed" && task.exit_code === 0 ? "verify failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
                     </div>
-                    <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] leading-relaxed text-danger/90">{firstLine(task.output || "The agent reported a failure without an output message.")}</pre>
+                    <div className="mt-2 text-[9.5px] leading-relaxed text-soft">{failureReason(task as any)}</div>
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-[9px] text-muted">Raw output</summary>
+                      <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-relaxed text-danger/90">{task.output || "No output reported by agent."}</pre>
+                    </details>
                     <div className="mt-2 flex items-center gap-2">
                       <button className="btn h-6 px-2 text-[9.5px]" onClick={() => openFailedTask(task.node_id)}>Inspect</button>
                       {canWrite && task.patch_id ? (
-                        <button className="btn h-6 px-2 text-[9.5px]" disabled={taskBusy === task.id} onClick={() => void ignoreFailedPatch(task as any)}>
+                        <button className="btn h-6 px-2 text-[9.5px]" disabled={taskBusy === task.id} onClick={() => void ignoreFailedPatch(task as any)} title="Mark as ignored (keeps audit history, removes from failed rollout counts)">
                           {taskBusy === task.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Ignore
                         </button>
                       ) : null}
+                      {canWrite && !task.patch_id ? <span className="text-[9px] text-faint">No patch record (task-only)</span> : null}
                     </div>
                   </div>
                 ))}
