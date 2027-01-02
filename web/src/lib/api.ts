@@ -517,7 +517,7 @@ export async function moveNodesToRing(nodeIds: string[], ring: string) {
 
 export async function patchAction(
   nodeId: string,
-  action: "approve" | "cache" | "push" | "rollback",
+  action: "approve" | "cache" | "push" | "rollback" | "ignore",
   options?: { patchId?: string; runNow?: boolean; changeTicket?: string },
 ) {
   return request<unknown>(`/api/v1/patches/${encodeURIComponent(nodeId)}/actions`, {

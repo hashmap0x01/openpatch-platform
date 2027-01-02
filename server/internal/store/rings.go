@@ -161,7 +161,7 @@ func (s *Store) ListRingActivity(ctx context.Context, limit int) ([]model.RingAc
 		return nil, counts, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, COALESCE(n.ring_id, ''), COALESCE(r.name, 'Unassigned'),
+		SELECT t.id::text, COALESCE(t.patch_id::text,''), COALESCE(n.ring_id, ''), COALESCE(r.name, 'Unassigned'),
 		       n.id::text, n.hostname, COALESCE(n.os_type, 'unknown'),
 		       COALESCE(p.package_name, ''), COALESCE(p.current_version, ''),
 		       COALESCE(p.target_version, ''), COALESCE(p.advisory_id, ''),
@@ -180,7 +180,7 @@ func (s *Store) ListRingActivity(ctx context.Context, limit int) ([]model.RingAc
 	out := []model.RingActivity{}
 	for rows.Next() {
 		var item model.RingActivity
-		if err := rows.Scan(&item.ID, &item.RingID, &item.RingName, &item.NodeID,
+		if err := rows.Scan(&item.ID, &item.PatchID, &item.RingID, &item.RingName, &item.NodeID,
 			&item.Hostname, &item.OSType, &item.PackageName, &item.CurrentVersion,
 			&item.TargetVersion, &item.AdvisoryID, &item.Kind, &item.Status,
 			&item.ExitCode, &item.Output, &item.AvailableAt, &item.CreatedAt,

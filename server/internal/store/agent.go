@@ -1198,6 +1198,7 @@ const (
 	ActionCache    PatchAction = "cache"
 	ActionPush     PatchAction = "push"
 	ActionRollback PatchAction = "rollback"
+	ActionIgnore   PatchAction = "ignore"
 )
 
 // ApplyPatchAction applies one operator action to a node. patchID limits the
@@ -1301,10 +1302,15 @@ func (s *Store) ApplyPatchAction(ctx context.Context, nodeID string, action Patc
 		} else {
 			outcome.Reason = "rollback tasks queued; each agent reports the package manager or wusa result"
 		}
+	case ActionIgnore:
+		query = `UPDATE available_patches SET status = 'ignored', error_log = COALESCE(error_log,''), updated_at = now()
+		         WHERE node_id = $1::uuid AND status = 'failed'
+		           AND ($2 = '' OR id = $2::uuid)`
+		outcome.Reason = "failed patch marked as ignored (kept for audit, removed from failed rollout stats)"
 	default:
 		return nil, fmt.Errorf("unknown patch action %q", action)
 	}
-	if action == ActionApprove || action == ActionPush {
+	if action == ActionApprove || action == ActionPush || action == ActionIgnore {
 		tag, err := s.pool.Exec(ctx, query, nodeID, patchID)
 		if err != nil {
 			return nil, err

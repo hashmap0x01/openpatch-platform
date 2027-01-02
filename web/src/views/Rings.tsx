@@ -20,7 +20,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFleet } from "@/lib/fleet";
 import { useShell } from "@/lib/shell";
-import { browserTimezone, createRing, createRingProbe, deleteRingProbe, listRingProbes, loadRingActivity, ringAction, updateRing } from "@/lib/api";
+import { browserTimezone, createRing, createRingProbe, deleteRingProbe, listRingProbes, loadRingActivity, patchAction, ringAction, updateRing } from "@/lib/api";
 import {
   cronDescription,
   humanStatus,
@@ -92,6 +92,7 @@ export function Rings() {
   const queryClient = useQueryClient();
   const { rings } = fleet.snapshot;
   const [busy, setBusy] = useState<string | null>(null);
+  const [taskBusy, setTaskBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<Ring | "new" | null>(null);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<"all" | "active" | "errors">("all");
@@ -224,6 +225,30 @@ export function Rings() {
       toast.push("Could not remove probe", error instanceof Error ? error.message : String(error), "error");
     } finally {
       setProbeBusy(false);
+    }
+  };
+
+  const openFailedTask = (nodeId: string) => {
+    if (!nodeId) return;
+    shell.navigate("endpoints");
+    // open node details by selecting it; endpoint view reads query/hash? fallback: set hash
+    window.location.hash = `#/endpoints?node=${encodeURIComponent(nodeId)}`;
+  };
+
+  const ignoreFailedPatch = async (task: { node_id: string; patch_id?: string; id: string; package_name: string }) => {
+    if (!task.node_id || !task.patch_id) {
+      toast.push("Cannot ignore", "This task has no patch record to ignore.", "error");
+      return;
+    }
+    setTaskBusy(task.id);
+    try {
+      await patchAction(task.node_id, "ignore", { patchId: task.patch_id });
+      await Promise.all([activityQuery.refetch(), fleet.refresh()]);
+      toast.push("Marked ignored", `${task.package_name || "Patch"} was marked ignored and removed from failed rollout counts.`, "success");
+    } catch (error) {
+      toast.push("Ignore failed", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setTaskBusy(null);
     }
   };
 
@@ -600,17 +625,25 @@ export function Rings() {
               </div>
             ) : (
               <div className="space-y-2">
-                {failedTasks.slice(0, 4).map((task) => (
-                  <details key={task.id} className="rounded-lg border border-danger/25 bg-danger/[0.04] px-2.5 py-2">
-                    <summary className="cursor-pointer list-none text-[10.5px] text-danger">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium">{task.package_name || task.kind}</span>
-                        <span className="shrink-0 font-mono text-[9.5px]">{task.status === "failed" && task.exit_code === 0 ? "verification failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
-                      </div>
-                      <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)} · {relTime(task.finished_at ?? task.claimed_at)}</div>
-                    </summary>
-                    <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] leading-relaxed text-danger/90">{task.output || "The agent reported a failure without an output message."}</pre>
-                  </details>
+                {failedTasks.slice(0, 6).map((task) => (
+                  <div key={task.id} className="rounded-lg border border-danger/25 bg-danger/[0.04] px-2.5 py-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <button className="min-w-0 text-left" onClick={() => openFailedTask(task.node_id)} title="Open endpoint details">
+                        <div className="truncate text-[10.5px] font-medium text-danger hover:underline">{task.package_name || task.kind}</div>
+                        <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)} · {relTime(task.finished_at ?? task.claimed_at)}</div>
+                      </button>
+                      <span className="shrink-0 font-mono text-[9.5px] text-danger">{task.status === "failed" && task.exit_code === 0 ? "verification failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
+                    </div>
+                    <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] leading-relaxed text-danger/90">{firstLine(task.output || "The agent reported a failure without an output message.")}</pre>
+                    <div className="mt-2 flex items-center gap-2">
+                      <button className="btn h-6 px-2 text-[9.5px]" onClick={() => openFailedTask(task.node_id)}>Inspect</button>
+                      {canWrite && task.patch_id ? (
+                        <button className="btn h-6 px-2 text-[9.5px]" disabled={taskBusy === task.id} onClick={() => void ignoreFailedPatch(task as any)}>
+                          {taskBusy === task.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Ignore
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}

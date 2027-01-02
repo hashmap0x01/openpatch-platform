@@ -442,6 +442,7 @@ type Ring struct {
 // can be diagnosed from the dashboard without opening the database.
 type RingActivity struct {
 	ID             string     `json:"id"`
+	PatchID        string     `json:"patch_id,omitempty"`
 	RingID         string     `json:"ring_id"`
 	RingName       string     `json:"ring_name"`
 	NodeID         string     `json:"node_id"`

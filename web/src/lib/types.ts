@@ -228,6 +228,7 @@ export interface Ring {
 }
 
 export interface RingActivity {
+  patch_id?: string;
   id: string;
   ring_id: string;
   ring_name: string;
