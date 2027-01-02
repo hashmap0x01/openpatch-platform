@@ -916,7 +916,7 @@ func (s *Store) ensureTasks(ctx context.Context, nodeID string, now time.Time, p
 		            jsonb_build_object('probes', COALESCE((
 		              SELECT jsonb_agg(jsonb_build_object(
 		                'name', hp.name, 'kind', hp.kind, 'target', hp.target,
-		                'expected', hp.expected, 'timeout_seconds', hp.timeout_seconds,
+		                'expected', hp.expected, 'timeout_seconds', hp.timeout_s,
 		                'retries', hp.retries)
 		                ORDER BY hp.created_at, hp.name)
 		              FROM health_probes hp
