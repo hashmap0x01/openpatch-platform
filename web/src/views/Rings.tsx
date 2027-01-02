@@ -483,11 +483,11 @@ export function Rings() {
         </div>
       )}
 
-      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12 items-stretch">
+      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12 items-start">
         <Card
           title="Live rollout activity"
           subtitle="Queued, running and finished agent tasks, refreshed every five seconds"
-          className="xl:col-span-8 h-full flex flex-col"
+          className="xl:col-span-8 flex flex-col"
           bodyClass="p-0 flex flex-col min-h-0"
           action={
             <div className="flex items-center gap-1">
@@ -517,7 +517,7 @@ export function Rings() {
             </div>
           }
         >
-          <div className="overflow-auto min-h-[560px] max-h-[720px] flex-1">
+          <div className="overflow-auto h-[620px]">
             <table className="w-full min-w-[860px]">
               <thead className="sticky top-0 z-10 border-b border-softline bg-raised/95 backdrop-blur">
                 <tr>
@@ -588,7 +588,7 @@ export function Rings() {
           )}
         </Card>
 
-        <div className="space-y-3 xl:col-span-4">
+        <div className="space-y-3 xl:col-span-4 flex flex-col">
           <Card
             title="Rollout errors"
             subtitle="The agent's own output from failed tasks"
