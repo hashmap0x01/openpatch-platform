@@ -79,6 +79,8 @@ export function Copilot() {
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [models, setModels] = useState<string[]>([]);
+  const [modelPage, setModelPage] = useState(0);
+  const MODEL_PAGE_SIZE = 10;
   const [enabled, setEnabled] = useState(true);
   const [endpoint, setEndpoint] = useState("http://localhost:11434/v1");
   const [model, setModel] = useState("llama3.2");
@@ -262,8 +264,10 @@ export function Copilot() {
         model: model || undefined,
         api_key: apiKey || undefined,
       });
-      setModels(result.models);
-      if (result.models.length && !result.models.includes(model)) setModel(result.models[0]);
+      const list = result.models ?? [];
+      setModels(list);
+      setModelPage(0);
+      if (list.length && !list.includes(model)) setModel(list[0]);
       toast.push("Models listed", `${result.total} model(s) reported by the endpoint.`, "success");
     } catch (error) {
       toast.push("Could not list models", error instanceof Error ? error.message : String(error), "error");
@@ -355,16 +359,34 @@ export function Copilot() {
                 <input
                   id="ai-model"
                   className="input mt-1"
-                  list="ai-model-options"
                   value={model}
                   onChange={(event) => setModel(event.target.value)}
                   placeholder="llama3.2"
                 />
-                <datalist id="ai-model-options">
-                  {models.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
+                {models.length > 0 && (
+                  <div className="mt-2 rounded-lg border border-line bg-raised/30 p-2">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] text-muted">{models.length} models · page {modelPage + 1} / {Math.max(1, Math.ceil(models.length / MODEL_PAGE_SIZE))}</span>
+                      <div className="flex items-center gap-1">
+                        <button type="button" className="btn h-6 px-2 text-[9.5px]" disabled={modelPage === 0} onClick={() => setModelPage((p) => Math.max(0, p - 1))}>Prev</button>
+                        <button type="button" className="btn h-6 px-2 text-[9.5px]" disabled={(modelPage + 1) * MODEL_PAGE_SIZE >= models.length} onClick={() => setModelPage((p) => p + 1)}>Next</button>
+                      </div>
+                    </div>
+                    <div className="max-h-56 space-y-1 overflow-auto pr-1">
+                      {models.slice(modelPage * MODEL_PAGE_SIZE, modelPage * MODEL_PAGE_SIZE + MODEL_PAGE_SIZE).map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[10px] font-mono ${model === name ? "bg-accent/15 text-accent" : "text-soft hover:bg-raised"}`}
+                          onClick={() => setModel(name)}
+                        >
+                          <span className="truncate">{name}</span>
+                          {model === name ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="label" htmlFor="ai-key">
