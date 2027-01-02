@@ -628,9 +628,9 @@ export function Rings() {
                     <div className="flex items-start justify-between gap-2">
                       <button className="min-w-0 text-left" onClick={() => openFailedTask(task.node_id)} title="Open endpoint details">
                         <div className="truncate text-[10.5px] font-medium text-danger hover:underline">{task.package_name || task.kind}</div>
-                        <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)} · {relTime(task.finished_at ?? task.claimed_at)}</div>
+                        <div className="mt-0.5 text-[9.5px] text-muted">{task.hostname} · {taskKind(task.kind)}{task.advisory_id ? ` · ${task.advisory_id}` : ""} · {relTime(task.finished_at ?? task.claimed_at)}</div>
                       </button>
-                      <span className="shrink-0 font-mono text-[9.5px] text-danger">{task.status === "failed" && task.exit_code === 0 ? "verification failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
+                      <span className="shrink-0 font-mono text-[9.5px] text-danger">{task.status === "failed" && task.exit_code === 0 ? "verify failed" : task.exit_code != null ? `exit ${task.exit_code}` : "failed"}</span>
                     </div>
                     <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[9.5px] leading-relaxed text-danger/90">{firstLine(task.output || "The agent reported a failure without an output message.")}</pre>
                     <div className="mt-2 flex items-center gap-2">
