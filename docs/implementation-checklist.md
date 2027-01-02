@@ -9,12 +9,12 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` deferred
 
 - [x] Clear failed-task UX: show what failed, why, raw output, Inspect, Ignore (audit-kept). (0.4.13-11/13)
 - [x] Ring/AI/live-activity UI fixes (alignment, paging, model picker). (0.4.13-3..13)
-- [ ] **Quickstart README**: 10-minute path (prereqs, copy env, bootstrap, compose up, first login, enroll first agent, first scan/patch). Add architecture + screenshots + supported OS matrix.
-- [ ] **.env.example cleanup**: documented safe defaults, required vs optional, timezone/public URL/bootstrap/admin token guidance, no confusing placeholders.
-- [ ] **docker-compose.prod.yml** (or prod overlay): TLS/reverse-proxy example (Caddy/Traefik), healthchecks/restart/resource notes, external DB/Redis option, backup volumes.
-- [ ] **bootstrap.sh**: idempotent, validates Docker/Compose, generates secrets/master key/CA-safe dirs, sets UID/GID, prints next steps and URLs.
-- [ ] **Makefile**: `up/down/logs/ps/backup/restore/test/lint/sbom/release-check`.
-- [ ] **Install/upgrade/backup docs**: one page for install, upgrade, backup/restore Postgres+data dirs, rollback, air-gap.
+- [x] **Quickstart README** (quickstart.md + README links): 10-minute path (prereqs, copy env, bootstrap, compose up, first login, enroll first agent, first scan/patch). Add architecture + screenshots + supported OS matrix.
+- [x] **.env.example cleanup** (prod notes/defaults clarified): documented safe defaults, required vs optional, timezone/public URL/bootstrap/admin token guidance, no confusing placeholders.
+- [x] **docker-compose.prod.yml** (prod overlay added) (or prod overlay): TLS/reverse-proxy example (Caddy/Traefik), healthchecks/restart/resource notes, external DB/Redis option, backup volumes.
+- [x] **bootstrap.sh** (docker checks + clearer next steps): idempotent, validates Docker/Compose, generates secrets/master key/CA-safe dirs, sets UID/GID, prints next steps and URLs.
+- [x] **Makefile** (prod-up/backup/restore targets): `up/down/logs/ps/backup/restore/test/lint/sbom/release-check`.
+- [~] **Install/upgrade/backup docs** (backup-restore.md added; upgrade doc still needed): one page for install, upgrade, backup/restore Postgres+data dirs, rollback, air-gap.
 - [ ] **Agent install docs**: Linux/Windows/macOS install, enrollment token, service management, update/troubleshooting.
 - [ ] **Release docs**: versioned images/packages, checksums/signatures/SBOM verification, compatibility matrix.
 

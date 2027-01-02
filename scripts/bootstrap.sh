@@ -16,6 +16,13 @@ if ! command -v openssl >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! command -v docker >/dev/null 2>&1; then
+    echo "Warning: docker not found in PATH. Install Docker Engine + Compose v2 before starting." >&2
+fi
+if command -v docker >/dev/null 2>&1 && ! docker compose version >/dev/null 2>&1; then
+    echo "Warning: 'docker compose' not available. Install Docker Compose v2." >&2
+fi
+
 fresh_env=0
 if [ ! -f .env ]; then
     cp .env.example .env
@@ -85,6 +92,9 @@ chmod 600 .env
 
 echo
 echo "Local secrets and folders are ready (values were not printed)."
-echo "Start the stack:   docker compose up -d --build"
-echo "Health check:      curl -fsS http://localhost:3000/api/v1/health"
-echo "Open the dashboard: http://localhost:3000"
+echo "Next steps:"
+echo "  1) Review .env (set OPENPATCH_PUBLIC_URL / OPENPATCH_ALLOWED_ORIGIN / OPENPATCH_TIMEZONE for real deployments)"
+echo "  2) Start:      docker compose up -d --build"
+echo "  3) Health:     curl -fsS http://localhost:3000/api/v1/health"
+echo "  4) Dashboard:  http://localhost:3000"
+echo "  5) Docs:       docs/quickstart.md"
