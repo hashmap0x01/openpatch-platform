@@ -95,6 +95,8 @@ export function Rings() {
   const [editing, setEditing] = useState<Ring | "new" | null>(null);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<"all" | "active" | "errors">("all");
+  const [activityPage, setActivityPage] = useState(0);
+  const ACTIVITY_PAGE_SIZE = 10;
   const [form, setForm] = useState({
     name: "",
     priority_order: 1,
@@ -126,6 +128,9 @@ export function Rings() {
   const failedTasks = activity.filter((task) => task.status === "failed");
   const activeTasks = activity.filter((task) => task.status === "pending" || task.status === "running");
   const shownTasks = filter === "errors" ? failedTasks : filter === "active" ? activeTasks : activity;
+  const activityPageCount = Math.max(1, Math.ceil(shownTasks.length / ACTIVITY_PAGE_SIZE));
+  const safeActivityPage = Math.min(activityPage, activityPageCount - 1);
+  const pagedTasks = shownTasks.slice(safeActivityPage * ACTIVITY_PAGE_SIZE, safeActivityPage * ACTIVITY_PAGE_SIZE + ACTIVITY_PAGE_SIZE);
 
   const openNew = () => {
     setForm({
@@ -494,7 +499,7 @@ export function Rings() {
                 <button
                   key={String(value)}
                   className={`rounded-md px-2 py-1 text-[9.5px] font-medium ${filter === value ? "bg-raised text-ink" : "text-muted hover:text-soft"}`}
-                  onClick={() => setFilter(value as "all" | "active" | "errors")}
+                  onClick={() => { setFilter(value as "all" | "active" | "errors"); setActivityPage(0); }}
                 >
                   {label} {count}
                 </button>
@@ -512,9 +517,9 @@ export function Rings() {
             </div>
           }
         >
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[420px]">
             <table className="w-full min-w-[860px]">
-              <thead className="border-b border-softline bg-raised/30">
+              <thead className="sticky top-0 z-10 border-b border-softline bg-raised/95 backdrop-blur">
                 <tr>
                   <th className="table-head px-4 py-2.5">Task</th>
                   <th className="table-head px-4 py-2.5">Endpoint</th>
@@ -525,7 +530,7 @@ export function Rings() {
                 </tr>
               </thead>
               <tbody>
-                {shownTasks.map((task) => (
+                {pagedTasks.map((task) => (
                   <tr key={task.id} className="border-b border-softline last:border-0 align-top">
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-1.5">
@@ -563,6 +568,16 @@ export function Rings() {
               </tbody>
             </table>
           </div>
+          {shownTasks.length > 0 && (
+            <div className="flex items-center justify-between gap-2 border-t border-softline px-4 py-2 text-[10px] text-muted">
+              <span>Showing {safeActivityPage * ACTIVITY_PAGE_SIZE + 1}-{Math.min((safeActivityPage + 1) * ACTIVITY_PAGE_SIZE, shownTasks.length)} of {shownTasks.length}</span>
+              <div className="flex items-center gap-1">
+                <button type="button" className="btn h-6 px-2 text-[9.5px]" disabled={safeActivityPage === 0} onClick={() => setActivityPage((p) => Math.max(0, p - 1))}>Prev</button>
+                <span className="px-1">{safeActivityPage + 1} / {activityPageCount}</span>
+                <button type="button" className="btn h-6 px-2 text-[9.5px]" disabled={safeActivityPage >= activityPageCount - 1} onClick={() => setActivityPage((p) => Math.min(activityPageCount - 1, p + 1))}>Next</button>
+              </div>
+            </div>
+          )}
           {shownTasks.length === 0 && (
             <div className="p-4">
               <EmptyState
