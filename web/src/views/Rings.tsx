@@ -96,7 +96,7 @@ export function Rings() {
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<"all" | "active" | "errors">("all");
   const [activityPage, setActivityPage] = useState(0);
-  const ACTIVITY_PAGE_SIZE = 10;
+  const ACTIVITY_PAGE_SIZE = 15;
   const [form, setForm] = useState({
     name: "",
     priority_order: 1,
@@ -517,7 +517,7 @@ export function Rings() {
             </div>
           }
         >
-          <div className="overflow-auto max-h-[420px]">
+          <div className="overflow-auto min-h-[560px] max-h-[720px]">
             <table className="w-full min-w-[860px]">
               <thead className="sticky top-0 z-10 border-b border-softline bg-raised/95 backdrop-blur">
                 <tr>

@@ -149,6 +149,7 @@ func (c *Client) Complete(ctx context.Context, messages []Message, maxTokens int
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "OpenPatch/1.0")
 	if c.settings.APIKey != "" {
 		request.Header.Set("Authorization", "Bearer "+c.settings.APIKey)
 	}
@@ -160,8 +161,12 @@ func (c *Client) Complete(ctx context.Context, messages []Message, maxTokens int
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 8<<20))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		detail := strings.TrimSpace(string(body))
-		if len(detail) > 400 {
-			detail = detail[:400] + "…"
+		// Some providers (e.g. OpenCode) include rate-limit/quota messages in 200/4xx bodies; surface clearly.
+		if len(detail) > 500 {
+			detail = detail[:500] + "…"
+		}
+		if response.StatusCode == 429 {
+			return "", fmt.Errorf("model endpoint rate limited (429): %s", detail)
 		}
 		return "", fmt.Errorf("model endpoint returned %d: %s", response.StatusCode, detail)
 	}
@@ -200,6 +205,8 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "OpenPatch/1.0")
 	if c.settings.APIKey != "" {
 		request.Header.Set("Authorization", "Bearer "+c.settings.APIKey)
 	}
@@ -210,7 +217,12 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 2<<20))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("model endpoint returned %d for /models", response.StatusCode)
+		detail := strings.TrimSpace(string(body))
+		if len(detail) > 300 { detail = detail[:300] + "…" }
+		if response.StatusCode == 429 {
+			return nil, fmt.Errorf("model endpoint rate limited (429) listing models: %s", detail)
+		}
+		return nil, fmt.Errorf("model endpoint returned %d for /models: %s", response.StatusCode, detail)
 	}
 	var decoded struct {
 		Data []struct {
