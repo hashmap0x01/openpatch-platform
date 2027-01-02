@@ -188,12 +188,16 @@ cd openpatch-platform
 # 1. Create .env with random local secrets and the data folders.
 ./scripts/bootstrap.sh
 
-# 2. Build and start PostgreSQL, Redis and the server.
+# 2. Review .env for real deployments (PUBLIC_URL / ALLOWED_ORIGIN / TIMEZONE / autologin)
+
+# 3. Build and start PostgreSQL, Redis and the server.
 docker compose up -d --build
 
-# 3. Wait until the health check says "ok" (usually 20-60 seconds).
-curl -s http://localhost:3000/api/v1/health
+# 4. Wait until the health check says "ok" (usually 20-60 seconds).
+curl -fsS http://localhost:3000/api/v1/health
 ```
+
+Full guide: [docs/quickstart.md](docs/quickstart.md) · Production overlay: `docker-compose.prod.yml` · Backup/restore: [docs/backup-restore.md](docs/backup-restore.md)
 
 A healthy answer looks like this:
 

@@ -4,7 +4,7 @@ LDFLAGS := -X github.com/openpatch/server/internal/version.Version=$(VERSION)
 AGENT_LDFLAGS := -s -w -X github.com/openpatch/agent/internal/config.Version=$(VERSION)
 
 .DEFAULT_GOAL := all
-.PHONY: help all build bundle agents agent agent-root agent-manifest init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom loadtest
+.PHONY: help all build bundle agents agent agent-root agent-manifest init up down logs ps migrate server web web-dev check check-fast deb vulncheck sbom loadtest backup restore prod-up
 
 help:
 	@echo "all        build the dashboard, cross-built agents and ./openpatch-server"
@@ -72,11 +72,22 @@ init:
 up: init
 	docker compose up -d --build
 
+prod-up: init
+	docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
 down:
 	docker compose down
 
 logs:
 	docker compose logs -f server
+
+backup:
+	mkdir -p backups
+	docker compose exec -T postgres pg_dump -U $${POSTGRES_USER:-openpatch} $${POSTGRES_DB:-openpatch} > backups/openpatch-$$(date +%F-%H%M%S).sql
+	@echo "DB backup written to backups/ (also back up .env and ./data/ca)"
+
+restore:
+	@echo "Usage: make restore FILE=backups/openpatch-YYYY-MM-DD.sql" && test -n "$${FILE}" && cat "$${FILE}" | docker compose exec -T postgres psql -U $${POSTGRES_USER:-openpatch} $${POSTGRES_DB:-openpatch}
 
 ps:
 	docker compose ps
