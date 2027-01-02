@@ -483,12 +483,12 @@ export function Rings() {
         </div>
       )}
 
-      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12 items-start">
+      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12 items-stretch">
         <Card
           title="Live rollout activity"
           subtitle="Queued, running and finished agent tasks, refreshed every five seconds"
-          className="xl:col-span-8 flex flex-col"
-          bodyClass="p-0 flex flex-col min-h-0"
+          className="xl:col-span-8 flex min-h-0 flex-col"
+          bodyClass="p-0 flex min-h-0 flex-1 flex-col"
           action={
             <div className="flex items-center gap-1">
               {[
@@ -517,7 +517,7 @@ export function Rings() {
             </div>
           }
         >
-          <div className="overflow-auto h-[620px]">
+          <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full min-w-[860px]">
               <thead className="sticky top-0 z-10 border-b border-softline bg-raised/95 backdrop-blur">
                 <tr>
@@ -588,7 +588,7 @@ export function Rings() {
           )}
         </Card>
 
-        <div className="space-y-3 xl:col-span-4 flex flex-col">
+        <div className="flex min-h-0 flex-col gap-3 xl:col-span-4">
           <Card
             title="Rollout errors"
             subtitle="The agent's own output from failed tasks"
@@ -616,7 +616,7 @@ export function Rings() {
             )}
           </Card>
 
-          <Card title="How a rollout proceeds" subtitle="The orchestrator enforces this order">
+          <Card title="How a rollout proceeds" subtitle="The orchestrator enforces this order" className="shrink-0">
             <ol className="space-y-2.5">
               {[
                 ["Canary", "A few endpoints take the patch first. Any failure pauses the rollout."],
@@ -640,7 +640,7 @@ export function Rings() {
             </div>
           </Card>
 
-          <Card title="Maintenance windows" subtitle="Each ring's own timezone">
+          <Card title="Maintenance windows" subtitle="Each ring's own timezone" className="flex min-h-0 flex-1 flex-col" bodyClass="p-4 flex-1">
             <div className="grid grid-cols-7 gap-1">
               {["M", "T", "W", "T", "F", "S", "S"].map((day, index) => {
                 const slots = windows[index] ?? [];
