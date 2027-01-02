@@ -189,7 +189,7 @@ export function Layout({ children }: { children: ReactNode }) {
         />
       )}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-50 flex w-[236px] shrink-0 flex-col border-r border-softline bg-surface transition-transform lg:static lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-50 flex w-[236px] shrink-0 flex-col border-r border-softline bg-surface transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:self-start ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
