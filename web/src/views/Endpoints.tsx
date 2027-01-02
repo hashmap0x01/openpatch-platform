@@ -305,7 +305,7 @@ export function Endpoints() {
 
   const selectedPatches = async (
     patchIds: string[],
-    action: "approve" | "push",
+    action: "approve" | "push" | "ignore",
     runNow = false,
   ) => {
     if (!detail || patchIds.length === 0) return;
@@ -335,7 +335,7 @@ export function Endpoints() {
         );
       } else {
         toast.push(
-          `Patch ${action} requested`,
+          action === "ignore" ? "Patches ignored" : `Patch ${action} requested`,
           reason || `${updated} selected update(s) on ${detail.hostname}.`,
           updated === 0 ? "info" : "success",
         );
@@ -609,7 +609,7 @@ function EndpointDrawer({
   rings: { id: string; name: string }[];
   onClose: () => void;
   onBulk: (action: "approve" | "cache" | "push" | "rollback", runNow?: boolean) => void;
-  onSelected: (patchIds: string[], action: "approve" | "push", runNow?: boolean) => Promise<void>;
+  onSelected: (patchIds: string[], action: "approve" | "push" | "ignore", runNow?: boolean) => Promise<void>;
   busy: string | null;
   changeTicket: string;
   onChangeTicket: (value: string) => void;
@@ -1079,6 +1079,8 @@ function EndpointDrawer({
                 <span className="text-[10px] text-muted">
                   <span className="font-medium text-ink tabular">{selected.length}</span> selected
                 </span>
+                <button className="btn h-8" onClick={() => setSelected(regularPatches.filter((p) => p.status === "failed").map((p) => p.id))} disabled={busy !== null}>Select failed</button>
+                <button className="btn h-8" onClick={async () => { await onSelected(selected, "ignore", forceNow); setSelected([]); }} disabled={selected.length === 0 || busy !== null}>Ignore selected</button>
                 <button
                   className="btn h-8"
                   onClick={async () => {
