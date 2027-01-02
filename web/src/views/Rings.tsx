@@ -689,8 +689,12 @@ export function Rings() {
             </div>
             <div>
               <label className="label" htmlFor="ring-timezone">Timezone</label>
-              <input id="ring-timezone" className="input mt-1 font-mono text-[11px]" value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} placeholder="Asia/Kolkata" />
-              <p className="mt-1 text-[9.5px] text-muted">IANA name, detected from this browser. The cron is read on this clock.</p>
+              <div className="mt-1 flex gap-2">
+                <input id="ring-timezone" className="input font-mono text-[11px]" value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} placeholder="Asia/Kolkata or local" />
+                <button type="button" className="btn h-9 shrink-0 px-2 text-[10px]" onClick={() => setForm({ ...form, timezone: browserTimezone() })}>Use browser</button>
+                <button type="button" className="btn h-9 shrink-0 px-2 text-[10px]" onClick={() => setForm({ ...form, timezone: "local" })}>System</button>
+              </div>
+              <p className="mt-1 text-[9.5px] text-muted">IANA name (e.g. <span className="font-mono">Asia/Kolkata</span>) or <span className="font-mono">local</span> for the server/system timezone. The cron is read on this clock.</p>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
