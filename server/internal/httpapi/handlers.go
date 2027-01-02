@@ -395,8 +395,8 @@ func (a *API) patchAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := store.PatchAction(strings.ToLower(strings.TrimSpace(req.Action)))
-	if action != store.ActionApprove && action != store.ActionCache && action != store.ActionPush && action != store.ActionRollback {
-		writeError(w, http.StatusBadRequest, "invalid_action", "action must be approve, cache, push or rollback")
+	if action != store.ActionApprove && action != store.ActionCache && action != store.ActionPush && action != store.ActionRollback && action != store.ActionIgnore {
+		writeError(w, http.StatusBadRequest, "invalid_action", "action must be approve, cache, push, rollback or ignore")
 		return
 	}
 	nodeID := strings.TrimSpace(req.NodeID)
