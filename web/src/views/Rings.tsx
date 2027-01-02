@@ -359,7 +359,7 @@ export function Rings() {
           action={<button className="btn-primary" onClick={() => fleet.refresh()}>Refresh rings</button>}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-3">
           {rings.map((ring, index) => {
             const tone = index === 0 ? "violet" : index === 1 ? "blue" : "accent";
             const paused = ring.state === "paused";
@@ -367,7 +367,7 @@ export function Rings() {
             const canStart = ring.state === "scheduled" || ring.state === "rolled_back";
             const startAction = ring.state === "rolled_back" ? "retry" : "resume";
             return (
-              <div key={ring.id} className="panel relative flex flex-col overflow-hidden p-4">
+              <div key={ring.id} className="panel relative flex h-full flex-col overflow-hidden p-4">
                 <div className={`absolute inset-x-0 top-0 h-0.5 ${toneBg[tone]} opacity-80`} />
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -562,7 +562,7 @@ export function Rings() {
             </div>
           }
         >
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="min-h-[360px] flex-1 overflow-auto md:min-h-0">
             <table className="w-full min-w-[860px]">
               <thead className="sticky top-0 z-10 border-b border-softline bg-raised/95 backdrop-blur">
                 <tr>
